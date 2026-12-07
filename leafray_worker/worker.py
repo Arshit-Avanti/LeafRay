@@ -1,0 +1,327 @@
+"""Authoritative central LeafRay worker service and async execution loop."""
+
+import asyncio
+from pathlib import Path
+import os
+import secrets
+from typing import Any
+
+from . import SCHEMA_VERSION, WORKER_VERSION
+from .db import Database, utc_now_iso
+from .errors import WorkerError, WorkerFailure, audit_event
+from .orchestration import OrchestrationRouter
+from .repository import ProjectRepository
+from .resources import ResourceManager, ResourcePolicy
+from .scheduler import JobScheduler
+from .security import PermissionManager
+from .tasks import TaskContext, TaskRegistry
+
+
+class LeafRayWorker:
+    """Single authoritative owner of mutable project and job state."""
+
+    def __init__(
+        self,
+        *,
+        data_root: Path,
+        db_path: Path | None = None,
+        policy: ResourcePolicy | None = None,
+        lease_seconds: float = 10.0,
+    ):
+        self.data_root = data_root
+        self.data_root.mkdir(parents=True, exist_ok=True)
+        self.db_path = db_path or (self.data_root / "projects" / "leafray.sqlite3")
+        self.db = Database(self.db_path)
+        self.worker_id = f"worker-{secrets.token_hex(6)}"
+        self.permissions = PermissionManager(self.db)
+        self.resources = ResourceManager(self.data_root / "temp" / "jobs", policy=policy)
+        self.repo = ProjectRepository(self.db)
+        self.registry = TaskRegistry()
+        self.scheduler = JobScheduler(self.db, self.registry, self.worker_id, lease_seconds=lease_seconds)
+        self.orchestration = OrchestrationRouter()
+
+        self._running = False
+        self._active_tasks: dict[str, asyncio.Task] = {}
+        self._cancel_events: dict[str, asyncio.Event] = {}
+        self._active_procs: dict[str, list[asyncio.subprocess.Process]] = {}
+
+    def startup(self) -> list[str]:
+        """Record worker startup and recover any interrupted jobs from prior runs."""
+        now = utc_now_iso()
+        with self.db.write_transaction() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO worker_state
+                    (worker_id, status, pid, started_at, heartbeat_at, active_heavy_job_id, active_light_count)
+                VALUES (?, 'running', ?, ?, ?, NULL, 0)
+                """,
+                (self.worker_id, os.getpid(), now, now),
+            )
+        recovered = self.scheduler.recover_on_startup()
+        audit_event("worker_started")
+        return recovered
+
+    def shutdown_sync(self) -> None:
+        """Mark worker stopped in SQLite."""
+        now = utc_now_iso()
+        with self.db.write_transaction() as conn:
+            conn.execute(
+                "UPDATE worker_state SET status = 'stopped', heartbeat_at = ? WHERE worker_id = ?",
+                (now, self.worker_id),
+            )
+        audit_event("worker_stopped")
+
+    def health(self) -> dict[str, Any]:
+        """Return sanitized worker health and resource snapshot."""
+        return {
+            "worker_id": self.worker_id,
+            "worker_version": WORKER_VERSION,
+            "schema_version": self.db.current_version(),
+            "expected_schema_version": SCHEMA_VERSION,
+            "integrity_ok": self.db.integrity_check(),
+            "active_counts": self.resources.active_counts(),
+            "registered_tasks": self.registry.list_task_types(),
+            "providers": self.orchestration.list_providers(),
+        }
+
+    # --- Authorized client-facing methods (enforce scoped permissions at execution time) ---
+
+    def client_project_status(self, *, grant_id: str, token: str, project_id: str) -> dict[str, Any]:
+        self.permissions.authorize(
+            grant_id=grant_id, token=token, project_id=project_id, required_scope="project:read"
+        )
+        return self.repo.get_project(project_id)
+
+    def client_advance_revision(
+        self, *, grant_id: str, token: str, project_id: str, expected_revision: int, summary: str
+    ) -> dict[str, Any]:
+        actor = self.permissions.authorize(
+            grant_id=grant_id, token=token, project_id=project_id, required_scope="project:write"
+        )
+        return self.repo.advance_revision(
+            project_id=project_id,
+            expected_revision=expected_revision,
+            summary=summary,
+            actor=actor,
+        )
+
+    def client_submit_job(
+        self,
+        *,
+        grant_id: str,
+        token: str,
+        project_id: str,
+        task_type: str,
+        payload: dict[str, Any],
+        priority: int = 50,
+        max_attempts: int = 3,
+        retry_delay_seconds: float = 0.2,
+        timeout_seconds: float = 30.0,
+        idempotency_key: str | None = None,
+        depends_on: list[str] | None = None,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        self.permissions.authorize(
+            grant_id=grant_id, token=token, project_id=project_id, required_scope="job:submit"
+        )
+        return self.scheduler.submit_job(
+            project_id=project_id,
+            task_type=task_type,
+            payload=payload,
+            priority=priority,
+            max_attempts=max_attempts,
+            retry_delay_seconds=retry_delay_seconds,
+            timeout_seconds=timeout_seconds,
+            idempotency_key=idempotency_key,
+            depends_on=depends_on,
+            expected_revision=expected_revision,
+        )
+
+    def client_job_status(self, *, grant_id: str, token: str, project_id: str, job_id: str) -> dict[str, Any]:
+        self.permissions.authorize(
+            grant_id=grant_id, token=token, project_id=project_id, required_scope="job:read"
+        )
+        job = self.scheduler.get_job(job_id)
+        if job["project_id"] != project_id:
+            raise WorkerError(WorkerFailure.DENIED)
+        return job
+
+    def client_job_list(
+        self, *, grant_id: str, token: str, project_id: str, status: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        self.permissions.authorize(
+            grant_id=grant_id, token=token, project_id=project_id, required_scope="job:read"
+        )
+        return self.scheduler.list_jobs(project_id, status=status, limit=limit)
+
+    def client_cancel_job(self, *, grant_id: str, token: str, project_id: str, job_id: str) -> dict[str, Any]:
+        self.permissions.authorize(
+            grant_id=grant_id, token=token, project_id=project_id, required_scope="job:cancel"
+        )
+        job = self.scheduler.get_job(job_id)
+        if job["project_id"] != project_id:
+            raise WorkerError(WorkerFailure.DENIED)
+        updated = self.scheduler.request_cancel(job_id)
+        ev = self._cancel_events.get(job_id)
+        if ev is not None:
+            ev.set()
+        for proc in self._active_procs.get(job_id, []):
+            if proc.returncode is None:
+                try:
+                    proc.terminate()
+                except ProcessLookupError:
+                    pass
+        return updated
+
+    # --- Execution engine ---
+
+    async def _execute_claimed_job(self, job: dict[str, Any]) -> None:
+        job_id = job["job_id"]
+        resource_class = job["resource_class"]
+        temp_dir = self.resources.job_temp_dir(job_id)
+        cancel_ev = asyncio.Event()
+        self._cancel_events[job_id] = cancel_ev
+        self._active_procs[job_id] = []
+
+        spec = self.registry.get(job["task_type"])
+        validated_payload = self.registry.validate_payload(job["task_type"], job["payload"])
+
+        async def report_progress(progress: float, message: str) -> None:
+            if self.scheduler.update_progress(job_id, progress, message):
+                cancel_ev.set()
+
+        def register_process(proc: asyncio.subprocess.Process) -> None:
+            self._active_procs[job_id].append(proc)
+
+        ctx = TaskContext(
+            job_id=job_id,
+            project_id=job["project_id"],
+            temp_dir=temp_dir,
+            repo=self.repo,
+            cancel_event=cancel_ev,
+            report_progress=report_progress,
+            register_process=register_process,
+        )
+
+        try:
+            result = await asyncio.wait_for(
+                spec.handler(ctx, validated_payload),
+                timeout=job["timeout_seconds"],
+            )
+            if cancel_ev.is_set():
+                raise WorkerError(WorkerFailure.CANCELLED)
+            self.scheduler.complete_success(job_id, job["attempt_number"], result)
+        except TimeoutError:
+            self._terminate_job_procs(job_id)
+            self.scheduler.complete_failure(
+                job_id,
+                job["attempt_number"],
+                job["max_attempts"],
+                job["retry_delay_seconds"],
+                WorkerFailure.TASK_TIMEOUT,
+                retryable=True,
+            )
+        except WorkerError as exc:
+            self._terminate_job_procs(job_id)
+            retryable = exc.failure not in (
+                WorkerFailure.CANCELLED,
+                WorkerFailure.DENIED,
+                WorkerFailure.INVALID_INPUT,
+                WorkerFailure.UNAUTHORIZED,
+            ) and spec.retryable_by_default
+            self.scheduler.complete_failure(
+                job_id,
+                job["attempt_number"],
+                job["max_attempts"],
+                job["retry_delay_seconds"],
+                exc.failure,
+                retryable=retryable,
+            )
+        except Exception:
+            self._terminate_job_procs(job_id)
+            self.scheduler.complete_failure(
+                job_id,
+                job["attempt_number"],
+                job["max_attempts"],
+                job["retry_delay_seconds"],
+                WorkerFailure.INTERNAL,
+                retryable=False,
+            )
+        finally:
+            self._cancel_events.pop(job_id, None)
+            self._active_procs.pop(job_id, None)
+            self.resources.release(resource_class)
+            self.resources.cleanup_job_temp(job_id)
+
+    def _terminate_job_procs(self, job_id: str) -> None:
+        for proc in self._active_procs.get(job_id, []):
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+
+    async def step(self) -> bool:
+        """Attempt to claim and start one ready job if resources allow. Returns True if a job was started."""
+        # Clean up finished tasks
+        done_ids = [jid for jid, t in self._active_tasks.items() if t.done()]
+        for jid in done_ids:
+            self._active_tasks.pop(jid, None)
+
+        job = self.scheduler.claim_next_ready_job()
+        if job is None:
+            return False
+
+        resource_class = job["resource_class"]
+        if not self.resources.try_acquire(resource_class):
+            ok, reason = self.resources.check_capacity(resource_class)
+            # Revert attempt and mark blocked due to resource limits
+            self.scheduler.complete_failure(
+                job["job_id"],
+                job["attempt_number"],
+                job["max_attempts"],
+                job["retry_delay_seconds"],
+                WorkerFailure.RESOURCE_BLOCKED,
+                retryable=False,
+            )
+            audit_event(f"resource_blocked:{reason or 'CAPACITY'}")
+            return False
+
+        task = asyncio.create_task(self._execute_claimed_job(job))
+        self._active_tasks[job["job_id"]] = task
+        return True
+
+    async def drain_until_idle(self, timeout_seconds: float = 15.0) -> None:
+        """Run scheduler steps until all queued/running jobs settle or timeout."""
+        deadline = asyncio.get_running_loop().time() + timeout_seconds
+        while asyncio.get_running_loop().time() < deadline:
+            started = await self.step()
+            active = [t for t in self._active_tasks.values() if not t.done()]
+            if not started and not active:
+                # Check if any queued job is waiting on retry_delay_seconds
+                with self.db.read_connection() as conn:
+                    pending = conn.execute(
+                        "SELECT COUNT(*) AS cnt FROM jobs WHERE status = 'queued'"
+                    ).fetchone()["cnt"]
+                if pending == 0:
+                    return
+            await asyncio.sleep(0.05)
+
+    async def run_loop(self, poll_interval: float = 0.1) -> None:
+        """Continuous worker execution loop until stop() is called."""
+        self._running = True
+        self.startup()
+        try:
+            while self._running:
+                await self.step()
+                await asyncio.sleep(poll_interval)
+        finally:
+            for t in list(self._active_tasks.values()):
+                if not t.done():
+                    t.cancel()
+            if self._active_tasks:
+                await asyncio.gather(*self._active_tasks.values(), return_exceptions=True)
+            self.shutdown_sync()
+
+    def stop(self) -> None:
+        self._running = False

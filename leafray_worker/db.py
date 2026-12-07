@@ -1,0 +1,281 @@
+"""SQLite persistence, versioned migrations, and online backup/restore."""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+import sqlite3
+from typing import Iterator
+
+from .errors import WorkerError, WorkerFailure
+
+MIGRATIONS: list[tuple[int, str, str]] = [
+    (
+        1,
+        "Initial Stage 00-D worker, project, job queue, permission, and artifact schema.",
+        """
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL,
+            description TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS projects (
+            project_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('active', 'archived', 'read_only_fixture')),
+            revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+            workspace_root TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS project_revisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+            revision INTEGER NOT NULL CHECK (revision >= 1),
+            summary TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (project_id, revision)
+        );
+
+        CREATE TABLE IF NOT EXISTS jobs (
+            job_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+            task_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN (
+                'queued', 'running', 'succeeded', 'failed',
+                'cancellation_requested', 'cancelled', 'interrupted', 'blocked'
+            )),
+            priority INTEGER NOT NULL DEFAULT 50 CHECK (priority BETWEEN 0 AND 100),
+            progress REAL NOT NULL DEFAULT 0.0 CHECK (progress >= 0.0 AND progress <= 1.0),
+            attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+            max_attempts INTEGER NOT NULL DEFAULT 3 CHECK (max_attempts BETWEEN 1 AND 10),
+            retry_delay_seconds REAL NOT NULL DEFAULT 0.2 CHECK (retry_delay_seconds >= 0.0),
+            next_run_at TEXT,
+            timeout_seconds REAL NOT NULL DEFAULT 30.0 CHECK (timeout_seconds > 0.0),
+            resource_class TEXT NOT NULL DEFAULT 'light' CHECK (resource_class IN ('light', 'heavy')),
+            idempotency_key TEXT,
+            error_code TEXT,
+            error_message TEXT,
+            result_json TEXT,
+            worker_id TEXT,
+            lease_expires_at TEXT,
+            heartbeat_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            started_at TEXT,
+            completed_at TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_jobs_status_priority
+            ON jobs(status, priority DESC, created_at ASC);
+        CREATE INDEX IF NOT EXISTS idx_jobs_project
+            ON jobs(project_id, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS job_attempts (
+            attempt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+            attempt_number INTEGER NOT NULL CHECK (attempt_number >= 1),
+            worker_id TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+            error_code TEXT,
+            error_message TEXT,
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            UNIQUE (job_id, attempt_number)
+        );
+
+        CREATE TABLE IF NOT EXISTS job_dependencies (
+            job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+            depends_on_job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+            PRIMARY KEY (job_id, depends_on_job_id),
+            CHECK (job_id != depends_on_job_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS job_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+            event_type TEXT NOT NULL,
+            status TEXT,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_job_events_job
+            ON job_events(job_id, event_id ASC);
+
+        CREATE TABLE IF NOT EXISTS scoped_permissions (
+            grant_id TEXT PRIMARY KEY,
+            client_id TEXT NOT NULL,
+            project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+            scopes_json TEXT NOT NULL,
+            token_hash TEXT NOT NULL,
+            revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
+            expires_at TEXT,
+            created_at TEXT NOT NULL,
+            revoked_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS idempotency_records (
+            project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+            idempotency_key TEXT NOT NULL,
+            request_hash TEXT NOT NULL,
+            job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (project_id, idempotency_key)
+        );
+
+        CREATE TABLE IF NOT EXISTS artifacts (
+            artifact_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+            job_id TEXT REFERENCES jobs(job_id) ON DELETE SET NULL,
+            kind TEXT NOT NULL,
+            relative_path TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS worker_state (
+            worker_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL CHECK (status IN ('starting', 'running', 'stopping', 'stopped')),
+            pid INTEGER NOT NULL,
+            started_at TEXT NOT NULL,
+            heartbeat_at TEXT NOT NULL,
+            active_heavy_job_id TEXT,
+            active_light_count INTEGER NOT NULL DEFAULT 0 CHECK (active_light_count >= 0)
+        );
+        """,
+    ),
+]
+
+
+def utc_now_iso() -> str:
+    """Return current UTC timestamp in ISO-8601 format."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Database:
+    """Authoritative SQLite persistence manager with WAL and versioned migrations."""
+
+    def __init__(self, db_path: Path):
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._apply_migrations()
+
+    def connect(self) -> sqlite3.Connection:
+        """Open a configured SQLite connection with foreign keys and busy timeout."""
+        conn = sqlite3.connect(self.db_path, timeout=10.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
+        conn.execute("PRAGMA busy_timeout = 5000;")
+        return conn
+
+    @contextmanager
+    def write_transaction(self) -> Iterator[sqlite3.Connection]:
+        """Execute a serialized IMMEDIATE write transaction."""
+        conn = self.connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            yield conn
+            conn.execute("COMMIT;")
+        except Exception as exc:
+            try:
+                conn.execute("ROLLBACK;")
+            except sqlite3.Error:
+                pass
+            if isinstance(exc, WorkerError):
+                raise
+            if isinstance(exc, sqlite3.Error):
+                raise WorkerError(WorkerFailure.DATABASE_ERROR) from None
+            raise
+        finally:
+            conn.close()
+
+    @contextmanager
+    def read_connection(self) -> Iterator[sqlite3.Connection]:
+        """Open a read-only snapshot connection."""
+        conn = self.connect()
+        try:
+            yield conn
+        except sqlite3.Error:
+            raise WorkerError(WorkerFailure.DATABASE_ERROR) from None
+        finally:
+            conn.close()
+
+    def _apply_migrations(self) -> None:
+        with self.write_transaction() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL,
+                    description TEXT NOT NULL
+                );
+                """
+            )
+            applied = {
+                row["version"]
+                for row in conn.execute("SELECT version FROM schema_migrations").fetchall()
+            }
+            for version, description, sql in MIGRATIONS:
+                if version not in applied:
+                    conn.executescript(sql)
+                    conn.execute("BEGIN IMMEDIATE;")
+                    conn.execute(
+                        "INSERT INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?)",
+                        (version, utc_now_iso(), description),
+                    )
+
+    def current_version(self) -> int:
+        """Return the highest applied migration version."""
+        with self.read_connection() as conn:
+            row = conn.execute("SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations").fetchone()
+            return int(row["v"])
+
+    def integrity_check(self) -> bool:
+        """Run SQLite PRAGMA integrity_check."""
+        with self.read_connection() as conn:
+            row = conn.execute("PRAGMA integrity_check;").fetchone()
+            return row is not None and row[0] == "ok"
+
+    def backup_to(self, target_path: Path) -> None:
+        """Create a consistent online SQLite backup at target_path."""
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_target = target_path.with_suffix(".tmp")
+        if temp_target.exists():
+            temp_target.unlink()
+        src = self.connect()
+        dst = sqlite3.connect(temp_target)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        temp_target.replace(target_path)
+
+    @classmethod
+    def restore_from(cls, backup_path: Path, target_db_path: Path) -> "Database":
+        """Restore a SQLite backup to target_db_path and verify integrity."""
+        if not backup_path.is_file():
+            raise WorkerError(WorkerFailure.NOT_FOUND)
+        target_db_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_target = target_db_path.with_suffix(".restore.tmp")
+        if temp_target.exists():
+            temp_target.unlink()
+        src = sqlite3.connect(backup_path)
+        dst = sqlite3.connect(temp_target)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        temp_target.replace(target_db_path)
+        db = cls(target_db_path)
+        if not db.integrity_check():
+            raise WorkerError(WorkerFailure.DATABASE_ERROR)
+        return db

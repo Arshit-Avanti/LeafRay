@@ -1,5 +1,10 @@
 # Security and privacy
 
+## Stage 00-D worker & IPC controls
+
+- **VERIFIED**: `leafray_worker` enforces same-user Windows Named Pipe IPC (`win32security` current-user SID DACL + `PIPE_REJECT_REMOTE_CLIENTS`), SHA-256-hashed revocable/expiring grants in `scoped_permissions` (no plaintext tokens stored in SQLite), execution-time scope/project verification, strict Pydantic task payload validation (rejecting arbitrary Python/SQL/shell payloads), and optimistic revision checks (`REVISION_CONFLICT`).
+- **VERIFIED**: Write-capable MCP tools (`leafray_job_submit`, `leafray_job_cancel`) are disabled by default and require explicit `--enable-worker-write-tools`. AI agents cannot issue or escalate their own grants.
+
 ## Stage 00-C MCP controls
 
 - The read-only stdio adapter exposes no shell, arbitrary file, or network tools. The operator supplies the absolute FFprobe executable and approved project root. Callers supply only typed IDs and bounded test nonces. Tool errors and logs contain fixed code/message values and omit raw inputs, paths and subprocess stderr.

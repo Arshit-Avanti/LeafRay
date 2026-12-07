@@ -13,6 +13,8 @@ class Failure(str, Enum):
     PROBE_FAILED = "FFprobe could not complete the media probe."
     RESOURCE_LIMIT = "The probe exceeded its output limit."
     BUSY = "A media probe is already running."
+    WORKER_UNAVAILABLE = "The LeafRay worker service is unavailable."
+    WORKER_REJECTED = "The LeafRay worker rejected the request."
     INTERNAL = "The request could not be completed."
 
 

@@ -1,8 +1,12 @@
 from dataclasses import dataclass
 from importlib.metadata import version
 import sys
+from typing import Any
 
 import anyio
+
+from leafray_worker.errors import WorkerError, WorkerFailure
+from leafray_worker.ipc import WorkerPipeClient
 
 from . import SERVER_VERSION
 from .config import Config
@@ -49,3 +53,120 @@ class LeafRayService:
     async def media_probe(self, project_id: str, media_id: str) -> dict:
         payload = await anyio.to_thread.run_sync(self.config.workspace.read_fixture, project_id, media_id)
         return await probe_media(self.config.ffprobe, self.config.workspace.root, payload)
+
+    async def _call_worker(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if self.config.worker is None:
+            raise ToolFailure(Failure.WORKER_UNAVAILABLE)
+        client = WorkerPipeClient(self.config.worker.pipe_name)
+        full_params = {
+            **params,
+            "grant_id": self.config.worker.grant_id,
+            "token": self.config.worker.token,
+        }
+        try:
+            return await anyio.to_thread.run_sync(client.call, method, full_params)
+        except WorkerError as exc:
+            if exc.failure in (WorkerFailure.UNAUTHORIZED, WorkerFailure.DENIED):
+                raise ToolFailure(Failure.DENIED) from None
+            if exc.failure == WorkerFailure.DATABASE_ERROR:
+                raise ToolFailure(Failure.WORKER_UNAVAILABLE) from None
+            raise ToolFailure(Failure.WORKER_REJECTED) from None
+
+    async def worker_health(self) -> dict:
+        if self.config.worker is None:
+            raise ToolFailure(Failure.WORKER_UNAVAILABLE)
+        client = WorkerPipeClient(self.config.worker.pipe_name)
+        try:
+            data = await anyio.to_thread.run_sync(client.call, "worker_health", {})
+        except WorkerError:
+            raise ToolFailure(Failure.WORKER_UNAVAILABLE) from None
+        return {
+            "worker_version": data["worker_version"],
+            "schema_version": data["schema_version"],
+            "integrity_ok": data["integrity_ok"],
+            "active_counts": data["active_counts"],
+            "registered_tasks": data["registered_tasks"],
+        }
+
+    async def worker_project_status(self, project_id: str) -> dict:
+        data = await self._call_worker("project_status", {"project_id": project_id})
+        return {
+            "project_id": data["project_id"],
+            "status": data["status"],
+            "revision": data["revision"],
+            "artifact_count": data["artifact_count"],
+            "job_counts": data["job_counts"],
+        }
+
+    async def job_status(self, project_id: str, job_id: str) -> dict:
+        data = await self._call_worker("job_status", {"project_id": project_id, "job_id": job_id})
+        return {
+            "job_id": data["job_id"],
+            "project_id": data["project_id"],
+            "task_type": data["task_type"],
+            "status": data["status"],
+            "progress": data["progress"],
+            "attempt_count": data["attempt_count"],
+            "error_code": data["error_code"],
+        }
+
+    async def job_list(self, project_id: str, status: str | None = None, limit: int = 20) -> dict:
+        data = await self._call_worker("job_list", {"project_id": project_id, "status": status, "limit": limit})
+        return {
+            "jobs": [
+                {
+                    "job_id": j["job_id"],
+                    "project_id": j["project_id"],
+                    "task_type": j["task_type"],
+                    "status": j["status"],
+                    "progress": j["progress"],
+                    "attempt_count": j["attempt_count"],
+                    "error_code": j["error_code"],
+                }
+                for j in data["jobs"]
+            ]
+        }
+
+    async def job_submit(
+        self,
+        project_id: str,
+        task_type: str,
+        payload: dict[str, Any],
+        idempotency_key: str | None = None,
+        expected_revision: int | None = None,
+    ) -> dict:
+        if not self.config.worker or not self.config.worker.enable_write_tools:
+            raise ToolFailure(Failure.DENIED)
+        data = await self._call_worker(
+            "job_submit",
+            {
+                "project_id": project_id,
+                "task_type": task_type,
+                "payload": payload,
+                "idempotency_key": idempotency_key,
+                "expected_revision": expected_revision,
+            },
+        )
+        return {
+            "job_id": data["job_id"],
+            "project_id": data["project_id"],
+            "task_type": data["task_type"],
+            "status": data["status"],
+            "progress": data["progress"],
+            "attempt_count": data["attempt_count"],
+            "error_code": data["error_code"],
+        }
+
+    async def job_cancel(self, project_id: str, job_id: str) -> dict:
+        if not self.config.worker or not self.config.worker.enable_write_tools:
+            raise ToolFailure(Failure.DENIED)
+        data = await self._call_worker("job_cancel", {"project_id": project_id, "job_id": job_id})
+        return {
+            "job_id": data["job_id"],
+            "project_id": data["project_id"],
+            "task_type": data["task_type"],
+            "status": data["status"],
+            "progress": data["progress"],
+            "attempt_count": data["attempt_count"],
+            "error_code": data["error_code"],
+        }

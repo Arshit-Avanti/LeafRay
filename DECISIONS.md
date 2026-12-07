@@ -18,5 +18,10 @@ Open questions and owners are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Test order 
 ## Stage 00-C decisions
 
 - **VERIFIED** Stage 00-B is checkpointed locally at `49f6af3`. Stage 00-C uses an isolated Python 3.12 environment, official MCP SDK 1.30.0, stdlib unittest and six read-only tools. One writer remains the design when mutable state is introduced in Stage 00-D.
-- **VERIFIED** Codex App Server discovery and direct nonce invocation, Antigravity ACP startup and six-schema discovery, and normal-profile Antigravity desktop discovery and live Hydrogen invocation of all six read-only tools via `%USERPROFILE%\.gemini\config\mcp_config.json`. Stage 00-C connectivity is complete; Stage 00-D remains pending explicit authorization. Use [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md) for the evidence and repeat steps.
+- **VERIFIED** Codex App Server discovery and direct nonce invocation, Antigravity ACP startup and six-schema discovery, and normal-profile Antigravity desktop discovery and live Hydrogen invocation of all six read-only tools via `%USERPROFILE%\.gemini\config\mcp_config.json`. Stage 00-C connectivity is complete.
+
+## Stage 00-D decisions
+
+- **VERIFIED** Stage 00-C is checkpointed locally at `3c43dd3`. Stage 00-D implements `leafray_worker` using Python 3.12 stdlib (`sqlite3` WAL + `BEGIN IMMEDIATE` + `Connection.backup()`), `pywin32` Named Pipes with current-user SID DACL, and `pydantic` strict models — requiring ₹0 additional spend and zero new dependencies.
+- **VERIFIED** Write-capable MCP tools (`leafray_job_submit`, `leafray_job_cancel`) stay disabled by default unless `--enable-worker-write-tools` is explicitly passed. Orchestration separates untrusted `PlanProposal` generation from authorized worker execution, with `deterministic-local-v1` functioning completely offline. Stage 00-E remains pending explicit authorization.
 - **VERIFIED** The local-only D: root was checked before setup. Only project/media and temporary validation directories were needed. Log, cache, model and export directory names remain planned boundaries. The source repository was left in place.
