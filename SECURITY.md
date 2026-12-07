@@ -4,6 +4,7 @@
 
 - **VERIFIED**: `leafray_worker` enforces same-user Windows Named Pipe IPC (`win32security` current-user SID DACL + `PIPE_REJECT_REMOTE_CLIENTS`), SHA-256-hashed revocable/expiring grants in `scoped_permissions` (no plaintext tokens stored in SQLite), execution-time scope/project verification, strict Pydantic task payload validation (rejecting arbitrary Python/SQL/shell payloads), and optimistic revision checks (`REVISION_CONFLICT`).
 - **VERIFIED**: Write-capable MCP tools (`leafray_job_submit`, `leafray_job_cancel`) are disabled by default and require explicit `--enable-worker-write-tools`. AI agents cannot issue or escalate their own grants.
+- **VERIFIED**: Worker media submissions are closed through MCP and raw IPC. System-level isolation, worker endpoint authentication, deadlines for pipe I/O and production artifact reconciliation remain open. Same-user IPC is a trusted development boundary. See [FOUNDATION_AUDIT.md](FOUNDATION_AUDIT.md).
 
 ## Stage 00-C MCP controls
 

@@ -72,21 +72,13 @@ class ResourceManager:
                 return False, "LIGHT_SLOT_BUSY"
         return True, None
 
-    def try_acquire(self, resource_class: str) -> bool:
-        """Atomically check capacity and acquire a slot."""
-        ok, _ = self.check_capacity(resource_class)
-        if not ok:
-            return False
+    def acquire(self, resource_class: str) -> None:
+        """Record the slot for a job admitted by the worker loop."""
         with self._lock:
             if resource_class == "heavy":
-                if self._active_heavy >= self.policy.max_heavy_jobs:
-                    return False
                 self._active_heavy += 1
-                return True
-            if self._active_light >= self.policy.max_light_jobs:
-                return False
-            self._active_light += 1
-            return True
+            else:
+                self._active_light += 1
 
     def release(self, resource_class: str) -> None:
         """Release a previously acquired slot."""

@@ -9,6 +9,7 @@
 credentials*.json
 client_secret*.json
 token*.json
+grant*.json
 *.local.json
 /.codex/config.toml
 /.agents/mcp_config.json

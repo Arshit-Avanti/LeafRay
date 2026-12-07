@@ -1,11 +1,15 @@
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 import re
+import stat
 
 from .errors import Failure, ToolFailure
-from .workspace import FixtureWorkspace, unlinked_path
+from .workspace import FixtureWorkspace, opened_path, unlinked_path
+
+MAX_GRANT_FILE_BYTES = 4096
 
 
 class ServerArguments(argparse.ArgumentParser):
@@ -17,7 +21,7 @@ class ServerArguments(argparse.ArgumentParser):
 class WorkerConfig:
     pipe_name: str
     grant_id: str
-    token: str
+    token: str = field(repr=False)
     enable_write_tools: bool = False
 
 
@@ -53,7 +57,20 @@ class Config:
             grant_path = unlinked_path(args.worker_grant_file)
             if not grant_path.is_file():
                 raise ToolFailure(Failure.INVALID_INPUT)
-            grant_data = json.loads(grant_path.read_text(encoding="utf-8"))
+            with grant_path.open("rb") as grant_file:
+                info = os.fstat(grant_file.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or opened_path(grant_file, grant_path) != grant_path):
+                    raise ToolFailure(Failure.DENIED)
+                raw_grant = grant_file.read(MAX_GRANT_FILE_BYTES + 1)
+            if len(raw_grant) > MAX_GRANT_FILE_BYTES:
+                raise ToolFailure(Failure.INVALID_INPUT)
+            try:
+                grant_data = json.loads(raw_grant.decode("utf-8"))
+            except (ValueError, RecursionError):
+                raise ToolFailure(Failure.INVALID_INPUT) from None
+            if not isinstance(grant_data, dict):
+                raise ToolFailure(Failure.INVALID_INPUT)
             grant_id = grant_data.get("grant_id")
             token = grant_data.get("token")
             if not isinstance(grant_id, str) or not isinstance(token, str) or not grant_id or not token:

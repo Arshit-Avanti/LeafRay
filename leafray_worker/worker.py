@@ -1,10 +1,11 @@
 """Authoritative central LeafRay worker service and async execution loop."""
 
 import asyncio
+import msvcrt
 from pathlib import Path
 import os
 import secrets
-from typing import Any
+from typing import Any, BinaryIO
 
 from . import SCHEMA_VERSION, WORKER_VERSION
 from .db import Database, utc_now_iso
@@ -41,12 +42,33 @@ class LeafRayWorker:
         self.orchestration = OrchestrationRouter()
 
         self._running = False
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._owner_lock: BinaryIO | None = None
         self._active_tasks: dict[str, asyncio.Task] = {}
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._active_procs: dict[str, list[asyncio.subprocess.Process]] = {}
 
     def startup(self) -> list[str]:
         """Record worker startup and recover any interrupted jobs from prior runs."""
+        if self._owner_lock is not None:
+            return []
+        db_path = self.db_path.resolve(strict=True)
+        lock = db_path.with_name(db_path.name + ".worker.lock").open("a+b")
+        try:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            lock.close()
+            raise WorkerError(WorkerFailure.WORKER_BUSY) from None
+        try:
+            recovered = self._startup_owned()
+        except BaseException:
+            lock.close()
+            raise
+        self._owner_lock = lock
+        return recovered
+
+    def _startup_owned(self) -> list[str]:
         now = utc_now_iso()
         with self.db.write_transaction() as conn:
             conn.execute(
@@ -63,6 +85,15 @@ class LeafRayWorker:
 
     def shutdown_sync(self) -> None:
         """Mark worker stopped in SQLite."""
+        if self._owner_lock is None:
+            return
+        try:
+            self._mark_stopped()
+        finally:
+            self._owner_lock.close()
+            self._owner_lock = None
+
+    def _mark_stopped(self) -> None:
         now = utc_now_iso()
         with self.db.write_transaction() as conn:
             conn.execute(
@@ -162,30 +193,26 @@ class LeafRayWorker:
         if job["project_id"] != project_id:
             raise WorkerError(WorkerFailure.DENIED)
         updated = self.scheduler.request_cancel(job_id)
+        if self._loop is not None and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._signal_cancel, job_id)
+        return updated
+
+    def _signal_cancel(self, job_id: str) -> None:
         ev = self._cancel_events.get(job_id)
         if ev is not None:
             ev.set()
-        for proc in self._active_procs.get(job_id, []):
-            if proc.returncode is None:
-                try:
-                    proc.terminate()
-                except ProcessLookupError:
-                    pass
-        return updated
+        self._terminate_job_procs(job_id)
 
     # --- Execution engine ---
 
     async def _execute_claimed_job(self, job: dict[str, Any]) -> None:
         job_id = job["job_id"]
         resource_class = job["resource_class"]
-        temp_dir = self.resources.job_temp_dir(job_id)
         cancel_ev = asyncio.Event()
         self._cancel_events[job_id] = cancel_ev
         self._active_procs[job_id] = []
 
         spec = self.registry.get(job["task_type"])
-        validated_payload = self.registry.validate_payload(job["task_type"], job["payload"])
-
         async def report_progress(progress: float, message: str) -> None:
             if self.scheduler.update_progress(job_id, progress, message):
                 cancel_ev.set()
@@ -193,17 +220,21 @@ class LeafRayWorker:
         def register_process(proc: asyncio.subprocess.Process) -> None:
             self._active_procs[job_id].append(proc)
 
-        ctx = TaskContext(
-            job_id=job_id,
-            project_id=job["project_id"],
-            temp_dir=temp_dir,
-            repo=self.repo,
-            cancel_event=cancel_ev,
-            report_progress=report_progress,
-            register_process=register_process,
-        )
-
+        temp_dir = None
         try:
+            if self.scheduler.is_cancellation_requested(job_id):
+                raise WorkerError(WorkerFailure.CANCELLED)
+            validated_payload = self.registry.validate_payload(job["task_type"], job["payload"])
+            temp_dir = self.resources.job_temp_dir(job_id)
+            ctx = TaskContext(
+                job_id=job_id,
+                project_id=job["project_id"],
+                temp_dir=temp_dir,
+                repo=self.repo,
+                cancel_event=cancel_ev,
+                report_progress=report_progress,
+                register_process=register_process,
+            )
             result = await asyncio.wait_for(
                 spec.handler(ctx, validated_payload),
                 timeout=job["timeout_seconds"],
@@ -248,10 +279,14 @@ class LeafRayWorker:
                 retryable=False,
             )
         finally:
+            self._terminate_job_procs(job_id)
+            for proc in self._active_procs[job_id]:
+                await proc.wait()
             self._cancel_events.pop(job_id, None)
             self._active_procs.pop(job_id, None)
             self.resources.release(resource_class)
-            self.resources.cleanup_job_temp(job_id)
+            if temp_dir is not None:
+                self.resources.cleanup_job_temp(job_id)
 
     def _terminate_job_procs(self, job_id: str) -> None:
         for proc in self._active_procs.get(job_id, []):
@@ -263,30 +298,24 @@ class LeafRayWorker:
 
     async def step(self) -> bool:
         """Attempt to claim and start one ready job if resources allow. Returns True if a job was started."""
+        if self._owner_lock is None:
+            raise WorkerError(WorkerFailure.WORKER_BUSY)
+        self._loop = asyncio.get_running_loop()
         # Clean up finished tasks
         done_ids = [jid for jid, t in self._active_tasks.items() if t.done()]
         for jid in done_ids:
             self._active_tasks.pop(jid, None)
 
-        job = self.scheduler.claim_next_ready_job()
+        resource_blockers = {}
+        for resource_class in ("light", "heavy"):
+            _, reason = self.resources.check_capacity(resource_class)
+            if reason is not None:
+                resource_blockers[resource_class] = reason
+        job = self.scheduler.claim_next_ready_job(resource_blockers)
         if job is None:
             return False
 
-        resource_class = job["resource_class"]
-        if not self.resources.try_acquire(resource_class):
-            ok, reason = self.resources.check_capacity(resource_class)
-            # Revert attempt and mark blocked due to resource limits
-            self.scheduler.complete_failure(
-                job["job_id"],
-                job["attempt_number"],
-                job["max_attempts"],
-                job["retry_delay_seconds"],
-                WorkerFailure.RESOURCE_BLOCKED,
-                retryable=False,
-            )
-            audit_event(f"resource_blocked:{reason or 'CAPACITY'}")
-            return False
-
+        self.resources.acquire(job["resource_class"])
         task = asyncio.create_task(self._execute_claimed_job(job))
         self._active_tasks[job["job_id"]] = task
         return True
@@ -309,8 +338,8 @@ class LeafRayWorker:
 
     async def run_loop(self, poll_interval: float = 0.1) -> None:
         """Continuous worker execution loop until stop() is called."""
-        self._running = True
         self.startup()
+        self._running = True
         try:
             while self._running:
                 await self.step()

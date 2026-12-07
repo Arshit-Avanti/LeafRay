@@ -18,6 +18,7 @@ class WorkerFailure(str, Enum):
     TASK_TIMEOUT = "Registered task exceeded its execution deadline."
     CANCELLED = "Job was cancelled."
     INTERRUPTED = "Job was interrupted by a worker restart."
+    WORKER_BUSY = "An execution worker already owns this database."
     DATABASE_ERROR = "Database operation could not be completed."
     INTERNAL = "Internal worker error."
 

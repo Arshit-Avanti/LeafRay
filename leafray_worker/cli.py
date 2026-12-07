@@ -35,7 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bak = sub.add_parser("backup", help="Create an online SQLite backup.")
     p_bak.add_argument("--target", type=Path, required=True)
 
-    p_res = sub.add_parser("restore", help="Restore SQLite database from a backup.")
+    p_res = sub.add_parser("restore", help="Restore a backup into a new data root.")
     p_res.add_argument("--source", type=Path, required=True)
 
     p_srv = sub.add_parser("serve", help="Run worker execution loop and Named Pipe IPC server.")
@@ -46,6 +46,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     configure_worker_logging()
     args = build_parser().parse_args(argv)
+    if args.command == "restore":
+        restored = Database.restore_from(args.source, args.data_root / "projects" / "leafray.sqlite3")
+        print(json.dumps({"restored": True, "integrity_ok": restored.integrity_check()}))
+        return 0
     worker = LeafRayWorker(data_root=args.data_root)
 
     if args.command == "health":
@@ -70,18 +74,16 @@ def main(argv: list[str] | None = None) -> int:
         worker.db.backup_to(args.target)
         print(json.dumps({"backed_up_to": str(args.target)}))
         return 0
-    if args.command == "restore":
-        restored = Database.restore_from(args.source, worker.db_path)
-        print(json.dumps({"restored": True, "integrity_ok": restored.integrity_check()}))
-        return 0
     if args.command == "serve":
         pipe_server = WorkerPipeServer(worker, args.pipe_name)
-        pipe_server.start()
+        worker.startup()
         try:
+            pipe_server.start()
             asyncio.run(worker.run_loop())
         except KeyboardInterrupt:
             worker.stop()
         finally:
             pipe_server.stop()
+            worker.shutdown_sync()
         return 0
     return 1

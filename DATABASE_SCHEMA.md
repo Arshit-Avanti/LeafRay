@@ -20,4 +20,4 @@
 
 ## Backup and restore
 
-`Database.backup_to()` uses SQLite's online `Connection.backup()` API into a temporary file followed by atomic replace. `Database.restore_from()` restores via `Connection.backup()` and verifies `PRAGMA integrity_check == "ok"`.
+`Database.backup_to()` uses SQLite's online `Connection.backup()` API into a temporary file followed by atomic replace. `Database.restore_from()` checks staged SQLite integrity and foreign keys, revokes historical grants and publishes only to a new database path. The restored database retains original project workspace references. Review those paths before serving it.

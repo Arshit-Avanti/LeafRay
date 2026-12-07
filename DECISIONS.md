@@ -30,3 +30,9 @@ Open questions and owners are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Test order 
 - **VERIFIED** Stage 00-D is checkpointed locally at `3cfd1b8`. Stage 00-E.1 creates eight project-specific skills under `.agents/skills/<name>/SKILL.md` following the open Agent Skills specification natively supported by both OpenAI Codex and Google Antigravity, with supporting `references/` files only where progressive disclosure reduces `SKILL.md` size.
 - **VERIFIED** Defer custom plugin packaging. Workspace `.agents/skills/` + the existing stdio MCP server cover single-repo discovery for both clients at ₹0 cost with zero global configuration edits or Windows symlinks.
 - **VERIFIED** The local-only D: root was checked before setup. Only project/media and temporary validation directories were needed. Log, cache, model and export directory names remain planned boundaries. The source repository was left in place.
+
+## Foundation audit decisions
+
+- **VERIFIED** Keep the current SQLite worker and stdio MCP architecture. Use one execution owner per canonical database, and defer jobs when a resource slot is full.
+- **VERIFIED** Agent submission through MCP and IPC is limited to non-media fixture operations. The approved read-only MCP fixture probe remains available. Restore to a new data root and issue fresh grants for the restored database.
+- **BLOCKED** Readiness requires the production media boundary, reliable IPC and output recovery described in [FOUNDATION_AUDIT.md](FOUNDATION_AUDIT.md). Keep the first validation milestone synthetic and local.

@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import math
 import secrets
 from typing import Any
 
@@ -80,7 +81,9 @@ class JobScheduler:
         expected_revision: int | None = None,
     ) -> dict[str, Any]:
         """Validate and persist a new job, enforcing idempotency, dependencies, and optional revision."""
-        if not 0 <= priority <= 100 or not 1 <= max_attempts <= 10 or timeout_seconds <= 0:
+        if (not 0 <= priority <= 100 or not 1 <= max_attempts <= 10
+                or not math.isfinite(timeout_seconds) or timeout_seconds <= 0
+                or not 0 <= retry_delay_seconds <= timedelta(days=1).total_seconds()):
             raise WorkerError(WorkerFailure.INVALID_INPUT)
         if idempotency_key is not None and (not idempotency_key or len(idempotency_key) > 80):
             raise WorkerError(WorkerFailure.INVALID_INPUT)
@@ -211,6 +214,11 @@ class JobScheduler:
         with self.db.read_connection() as conn:
             return self._get_job_in_conn(conn, job_id)
 
+    def is_cancellation_requested(self, job_id: str) -> bool:
+        with self.db.read_connection() as conn:
+            row = conn.execute("SELECT status FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+            return row is not None and row["status"] == "cancellation_requested"
+
     def list_jobs(self, project_id: str, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         if status is not None and status not in JOB_STATES:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
@@ -322,7 +330,7 @@ class JobScheduler:
             audit_event("worker_recovered_jobs")
         return recovered_ids
 
-    def claim_next_ready_job(self) -> dict[str, Any] | None:
+    def claim_next_ready_job(self, resource_blockers: dict[str, str]) -> dict[str, Any] | None:
         """Select the highest-priority ready job whose dependencies have all succeeded."""
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
@@ -361,6 +369,17 @@ class JobScheduler:
                         )
                     continue
                 if any(s != "succeeded" for s in dep_statuses):
+                    continue
+                if reason := resource_blockers.get(row["resource_class"]):
+                    if row["error_code"] != WorkerFailure.RESOURCE_BLOCKED.name:
+                        conn.execute(
+                            "UPDATE jobs SET status = 'blocked', error_code = ?, error_message = ?, updated_at = ? WHERE job_id = ?",
+                            (WorkerFailure.RESOURCE_BLOCKED.name, reason, now, job_id),
+                        )
+                        conn.execute(
+                            "INSERT INTO job_events (job_id, event_type, status, message, created_at) VALUES (?, 'blocked', 'blocked', ?, ?)",
+                            (job_id, reason, now),
+                        )
                     continue
                 if row["status"] == "blocked":
                     # Unblock if dependencies are now satisfied.
@@ -402,21 +421,6 @@ class JobScheduler:
                     "resource_class": row["resource_class"],
                 }
         return None
-
-    def mark_blocked(self, job_id: str, reason: str) -> None:
-        now = utc_now_iso()
-        with self.db.write_transaction() as conn:
-            row = conn.execute("SELECT status FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
-            if row and row["status"] == "queued":
-                validate_transition("queued", "blocked")
-                conn.execute(
-                    "UPDATE jobs SET status = 'blocked', error_code = ?, error_message = ?, updated_at = ? WHERE job_id = ?",
-                    (WorkerFailure.RESOURCE_BLOCKED.name, reason, now, job_id),
-                )
-                conn.execute(
-                    "INSERT INTO job_events (job_id, event_type, status, message, created_at) VALUES (?, 'blocked', 'blocked', ?, ?)",
-                    (job_id, reason, now),
-                )
 
     def update_progress(self, job_id: str, progress: float, message: str) -> bool:
         """Persist job progress and renew lease; returns True if cancellation was requested."""
@@ -471,6 +475,9 @@ class JobScheduler:
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         with self.db.write_transaction() as conn:
+            row = conn.execute("SELECT status FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+            if row is not None and row["status"] == "cancellation_requested":
+                failure = WorkerFailure.CANCELLED
             if failure == WorkerFailure.CANCELLED:
                 conn.execute(
                     """

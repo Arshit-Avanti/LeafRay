@@ -75,12 +75,13 @@ def resolve_within_root(root: Path, relative_path: str) -> Path:
         if not resolved.is_relative_to(safe_root):
             raise WorkerError(WorkerFailure.DENIED)
         return resolved
-    # Verify existing parent chain has no reparse points or escapes.
-    parent = candidate.parent
-    if parent.exists():
-        resolved_parent = unlinked_path(parent)
-        if not resolved_parent.is_relative_to(safe_root):
-            raise WorkerError(WorkerFailure.DENIED)
+    # Check all existing ancestors even when more than one component is missing.
+    for parent in reversed(candidate.parents):
+        if parent.is_relative_to(safe_root):
+            try:
+                unlinked_path(parent)
+            except FileNotFoundError:
+                break
     return candidate
 
 

@@ -11,7 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .errors import WorkerError, WorkerFailure
 from .repository import ProjectRepository
-from .security import resolve_within_root
+from .security import resolve_within_root, verify_opened_file
+
+MAX_SYNTHETIC_BYTES = 2 * 1024 * 1024
 
 
 class StrictPayload(BaseModel):
@@ -69,14 +71,23 @@ async def _handle_noop_echo(ctx: TaskContext, payload: NoopEchoPayload) -> dict[
     return {"echo": payload.message, "steps_completed": payload.steps}
 
 
+def _read_synthetic_input(root: Path, relative_path: str) -> bytes:
+    path = resolve_within_root(root, relative_path)
+    if not path.is_file():
+        raise WorkerError(WorkerFailure.NOT_FOUND)
+    with path.open("rb") as source:
+        verify_opened_file(source, path)
+        data = source.read(MAX_SYNTHETIC_BYTES + 1)
+    if not 0 < len(data) <= MAX_SYNTHETIC_BYTES:
+        raise WorkerError(WorkerFailure.INVALID_INPUT)
+    return data
+
+
 async def _handle_synthetic_probe(ctx: TaskContext, payload: SyntheticProbePayload) -> dict[str, Any]:
     if not ctx.ffprobe_path:
         raise WorkerError(WorkerFailure.TASK_FAILED)
     root = ctx.repo.get_workspace_root(ctx.project_id)
-    media_path = resolve_within_root(root, payload.relative_media_path)
-    if not media_path.is_file():
-        raise WorkerError(WorkerFailure.NOT_FOUND)
-    media_bytes = media_path.read_bytes()
+    media_bytes = _read_synthetic_input(root, payload.relative_media_path)
     proc = await asyncio.create_subprocess_exec(
         ctx.ffprobe_path, "-v", "error", "-protocol_whitelist", "pipe", "-f", "mov",
         "-enable_drefs", "0", "-use_absolute_path", "0",
@@ -100,25 +111,34 @@ async def _handle_synthetic_preview(ctx: TaskContext, payload: SyntheticPreviewP
     if not ctx.ffmpeg_path:
         raise WorkerError(WorkerFailure.TASK_FAILED)
     root = ctx.repo.get_workspace_root(ctx.project_id)
-    src = resolve_within_root(root, payload.relative_media_path)
-    if not src.is_file():
-        raise WorkerError(WorkerFailure.NOT_FOUND)
+    media_bytes = _read_synthetic_input(root, payload.relative_media_path)
     dest = resolve_within_root(root, payload.output_relative_path)
+    if dest.exists():
+        raise WorkerError(WorkerFailure.DENIED)
     dest.parent.mkdir(parents=True, exist_ok=True)
     staged = ctx.temp_dir / "preview.mp4"
     proc = await asyncio.create_subprocess_exec(
         ctx.ffmpeg_path, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
-        "-i", str(src), "-vf", "scale=160:90", "-c:v", "libx264", "-threads", "1",
+        "-protocol_whitelist", "pipe", "-f", "mov", "-enable_drefs", "0",
+        "-use_absolute_path", "0", "-i", "pipe:0",
+        "-vf", "scale=160:90", "-c:v", "libx264", "-threads", "1",
         "-c:a", "aac", "-ac", "1", "-movflags", "+faststart", str(staged),
+        stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
         cwd=ctx.temp_dir,
     )
     ctx.register_process(proc)
-    await proc.communicate()
+    await proc.communicate(media_bytes)
     if proc.returncode != 0 or not staged.is_file():
         raise WorkerError(WorkerFailure.TASK_FAILED)
-    staged.replace(dest)
+    if ctx.cancel_event.is_set():
+        raise WorkerError(WorkerFailure.CANCELLED)
+    dest = resolve_within_root(root, payload.output_relative_path)
+    try:
+        staged.rename(dest)  # Windows rename fails atomically if dest already exists.
+    except FileExistsError:
+        raise WorkerError(WorkerFailure.DENIED) from None
     artifact = ctx.repo.register_artifact(
         project_id=ctx.project_id,
         job_id=ctx.job_id,

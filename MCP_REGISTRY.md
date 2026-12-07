@@ -23,7 +23,7 @@ Errors return `isError: true` and structured `{code,message}`. Stable codes are 
 | `leafray_worker_project_status` | `{project_id}` | Project status, monotonic revision, artifact count, job counts. | Enabled with `--worker-pipe` |
 | `leafray_job_status` | `{project_id, job_id}` | Job status, progress, attempt count, error code. | Enabled with `--worker-pipe` |
 | `leafray_job_list` | `{project_id, status?, limit?}` | List of job summaries for the authorized project. | Enabled with `--worker-pipe` |
-| `leafray_job_submit` | `{project_id, task_type, payload, idempotency_key?, expected_revision?}` | Submitted or idempotent-hit job summary. | Disabled by default (`--enable-worker-write-tools`) |
+| `leafray_job_submit` | `{project_id, task_type: "noop_echo", payload, idempotency_key?, expected_revision?}` | Submitted or idempotent-hit job summary. | Disabled by default (`--enable-worker-write-tools`) |
 | `leafray_job_cancel` | `{project_id, job_id}` | Cancelled or `cancellation_requested` job summary. | Disabled by default (`--enable-worker-write-tools`) |
 
 See [MCP_DESIGN.md](MCP_DESIGN.md) for the extension boundary and [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md) for client evidence.

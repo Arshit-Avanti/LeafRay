@@ -16,7 +16,7 @@ Read-only when `--worker-pipe` is set:
 - `leafray_job_list({project_id, status?, limit?})` -> `{jobs: [...]}`
 
 Write-capable (**disabled by default**, requires `--enable-worker-write-tools`):
-- `leafray_job_submit({project_id, task_type, payload, idempotency_key?, expected_revision?})` -> `JobSummaryResult` (`task_type` in `noop_echo`, `synthetic_probe`, `synthetic_preview`)
+- `leafray_job_submit({project_id, task_type, payload, idempotency_key?, expected_revision?})` -> `JobSummaryResult` (`task_type` is `noop_echo`)
 - `leafray_job_cancel({project_id, job_id})` -> `JobSummaryResult`
 
 ## Stable Error Codes (`leafray_mcp/errors.py`)

@@ -112,7 +112,7 @@ class JobListArgs(StrictModel):
 
 class JobSubmitArgs(StrictModel):
     project_id: Identifier
-    task_type: Literal["noop_echo", "synthetic_probe", "synthetic_preview"]
+    task_type: Literal["noop_echo"]
     payload: dict[str, object]
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=80)
     expected_revision: int | None = Field(default=None, ge=1)

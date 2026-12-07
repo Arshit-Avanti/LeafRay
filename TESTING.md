@@ -38,3 +38,9 @@ Client-specific validation is recorded separately in [AGENT_INTEGRATION.md](AGEN
 
 - **VERIFIED** Deterministic validation suite (`tests/test_skills.py`) + `tests/skills_eval_fixture.json` (16 evaluation cases across positive, negative, ambiguous, overlapping, unavailable-functionality, and security/cost-conflict categories) verifies directory layout, unique Agent Skills frontmatter, <=100-line `SKILL.md` progressive disclosure, valid internal/repo references, planned-tool disclaimers, and `SECURITY.md` / `ZERO_COST_POLICY.md` consistency.
 - **UNVERIFIED** Live model-selected skill activation in fresh Codex and Antigravity sessions was intentionally deferred to avoid consuming Codex quota during Stage 00-E.1; see [SKILLS_REGISTRY.md](SKILLS_REGISTRY.md) for the reproducible future test.
+
+## Foundation audit, 2026-12-07
+
+- **VERIFIED** Audit baseline `bdb75ea` ran 44 tests with 43 passes and one skip. After corrections, the same full-suite command ran 47 tests with 46 passes, zero failures and one skip (`test_symlink`, Windows error 1314). `pip check` reported no broken requirements in the existing Python 3.12.10 environment.
+- **VERIFIED** Regression checks cover concurrent migration and enqueue, competing worker startup, retry after slot pressure without losing attempts, cancellation from a client thread, immutable preview output, and restore to a fresh database with historical grants revoked. FFmpeg preview, FFprobe metadata and two MCP subprocesses on an actual worker pipe ran locally. Recovery still uses simulated interrupted rows.
+- **VERIFIED** Both saved fixture launch entries negotiated MCP 2025-11-25, discovered six tools and returned the exact audit nonce over direct stdio. The Antigravity desktop cache held six schemas. Model-selected invocation and skills activation were outside this run. [Audit](FOUNDATION_AUDIT.md)

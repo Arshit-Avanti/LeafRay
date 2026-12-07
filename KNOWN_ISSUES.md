@@ -2,6 +2,9 @@
 
 | Status | Finding | Follow-up |
 | --- | --- | --- |
+| BLOCKED | Critical production media isolation gap. Worker media paths are fixture-only and IPC media submission is closed. | Establish approved immutable imports, local-only storage, handle-safe publication and decoder containment. [Foundation audit](FOUNDATION_AUDIT.md) |
+| VERIFIED | Named Pipe identity and I/O deadlines, and durable reconciliation of an artifact with its job result, have gaps. | Bound IPC lifecycle, authenticate the worker endpoint and verify return to a consistent state after a real process crash. [Foundation audit](FOUNDATION_AUDIT.md) |
+| UNVERIFIED | Stage 00-D worker QSV render with forced CPU fallback and measured A/V sync. Prior hardware benchmark ran outside the worker. | Verify one worker-owned synthetic QSV and CPU fallback run before Stage 01. |
 | VERIFIED | Limited free C: storage and 16 GiB shared RAM. C: and D: share one NVMe drive. The source lives in OneDrive. | Recheck the local D: root and verify proposed limits with realistic jobs. See [ARCHITECTURE.md](ARCHITECTURE.md). |
 | UNVERIFIED | Future sync or redirection of D:\LeafRayData and independent backup availability. | Stage 00-C validated the root at setup. Recheck before confidential use and use separately approved backup media if available. |
 | UNVERIFIED | GPU utilization, client/player interoperability, real VFR/4K/HDR output, long-run quality, speed and resource usage. | Expand the one-fixture evidence with repeated authorized tests. See [BENCHMARKS.md](BENCHMARKS.md). |

@@ -55,6 +55,19 @@ class WorkerCoreTests(unittest.IsolatedAsyncioTestCase):
         restored_db = Database.restore_from(backup_file, restored_path)
         self.assertTrue(restored_db.integrity_check())
         self.assertEqual(restored_db.current_version(), SCHEMA_VERSION)
+        with restored_db.read_connection() as conn:
+            self.assertEqual(conn.execute(
+                "SELECT revoked FROM scoped_permissions WHERE grant_id = ?",
+                (self.grant["grant_id"],),
+            ).fetchone()["revoked"], 1)
+        with self.assertRaises(WorkerError) as err:
+            Database.restore_from(backup_file, self.worker.db_path)
+        self.assertEqual(err.exception.failure, WorkerFailure.DENIED)
+
+    async def test_concurrent_database_initialization(self):
+        path = self.data_root / "parallel-init.sqlite3"
+        databases = await asyncio.gather(*(asyncio.to_thread(Database, path) for _ in range(4)))
+        self.assertTrue(all(db.current_version() == SCHEMA_VERSION for db in databases))
 
     def test_lifecycle_transitions_and_payload_validation(self):
         with self.assertRaises(WorkerError) as ctx:
@@ -130,8 +143,23 @@ class WorkerCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(proj["artifact_count"], 1)
         self.assertTrue((self.workspace / "renders" / "preview.mp4").is_file())
 
+        # A second legitimate preview request must preserve the existing export.
+        dest = self.workspace / "renders" / "preview.mp4"
+        first_preview = dest.read_bytes()
+        second = self.worker.scheduler.submit_job(
+            project_id="alpha",
+            task_type="synthetic_preview",
+            payload={
+                "relative_media_path": "media/synthetic.mp4",
+                "output_relative_path": "renders/preview.mp4",
+            },
+        )
+        await self.worker.drain_until_idle()
+        self.assertEqual(self.worker.scheduler.get_job(second["job_id"])["error_code"], "DENIED")
+        self.assertEqual(dest.read_bytes(), first_preview)
+
     async def test_idempotency_and_concurrent_submission(self):
-        async def submit_one():
+        def submit_one():
             return self.worker.client_submit_job(
                 grant_id=self.grant["grant_id"],
                 token=self.grant["token"],
@@ -141,7 +169,7 @@ class WorkerCoreTests(unittest.IsolatedAsyncioTestCase):
                 idempotency_key="idem-key-1",
             )
 
-        results = await asyncio.gather(*(submit_one() for _ in range(5)))
+        results = await asyncio.gather(*(asyncio.to_thread(submit_one) for _ in range(5)))
         job_ids = {r["job_id"] for r in results}
         self.assertEqual(len(job_ids), 1)
 
@@ -213,6 +241,7 @@ class WorkerCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t_done["error_code"], WorkerFailure.TASK_TIMEOUT.name)
 
     async def test_resource_based_blocking(self):
+        self.worker.shutdown_sync()
         tight_worker = LeafRayWorker(
             data_root=self.data_root,
             db_path=self.worker.db_path,
@@ -229,8 +258,37 @@ class WorkerCoreTests(unittest.IsolatedAsyncioTestCase):
         )
         await tight_worker.step()
         blocked = tight_worker.scheduler.get_job(job["job_id"])
-        self.assertEqual(blocked["status"], "failed")
+        self.assertEqual(blocked["status"], "blocked")
         self.assertEqual(blocked["error_code"], WorkerFailure.RESOURCE_BLOCKED.name)
+        self.assertEqual(blocked["attempt_count"], 0)
+
+    async def test_saturated_slots_do_not_consume_attempts(self):
+        jobs = [self.worker.scheduler.submit_job(
+            project_id="alpha", task_type="noop_echo",
+            payload={"message": "slot", "steps": 1, "step_delay_seconds": 0.15},
+            max_attempts=1,
+        ) for _ in range(3)]
+        for _ in range(3):
+            await self.worker.step()
+        self.assertEqual(self.worker.scheduler.get_job(jobs[-1]["job_id"])["status"], "blocked")
+        await self.worker.drain_until_idle()
+        for job in jobs:
+            done = self.worker.scheduler.get_job(job["job_id"])
+            self.assertEqual((done["status"], done["attempt_count"]), ("succeeded", 1))
+
+    async def test_running_job_cancellation_from_client_thread(self):
+        job = self.worker.scheduler.submit_job(
+            project_id="alpha", task_type="noop_echo",
+            payload={"message": "cancel", "steps": 10, "step_delay_seconds": 0.08},
+        )
+        await self.worker.step()
+        await asyncio.sleep(0.12)
+        await asyncio.to_thread(
+            self.worker.client_cancel_job, grant_id=self.grant["grant_id"],
+            token=self.grant["token"], project_id="alpha", job_id=job["job_id"],
+        )
+        await self.worker.drain_until_idle()
+        self.assertEqual(self.worker.scheduler.get_job(job["job_id"])["status"], "cancelled")
 
     async def test_worker_restart_recovery(self):
         job = self.worker.client_submit_job(
@@ -253,6 +311,11 @@ class WorkerCoreTests(unittest.IsolatedAsyncioTestCase):
             )
 
         restarted = LeafRayWorker(data_root=self.data_root, db_path=self.worker.db_path)
+        with self.assertRaises(WorkerError) as err:
+            restarted.startup()
+        self.assertEqual(err.exception.failure, WorkerFailure.WORKER_BUSY)
+        self.assertEqual(self.worker.scheduler.get_job(job["job_id"])["status"], "running")
+        self.worker.shutdown_sync()
         recovered = restarted.startup()
         self.addCleanup(restarted.shutdown_sync)
         self.assertIn(job["job_id"], recovered)
@@ -382,6 +445,10 @@ class DualMCPClientSharedStateTests(unittest.IsolatedAsyncioTestCase):
         tools_b = {t["name"] for t in (await client_b.request("tools/list"))["tools"]}
         self.assertIn("leafray_worker_project_status", tools_b)
         self.assertNotIn("leafray_job_submit", tools_b)
+
+        tools_a = {t["name"]: t for t in (await client_a.request("tools/list"))["tools"]}
+        self.assertEqual(tools_a["leafray_job_submit"]["inputSchema"]["properties"]["task_type"]["const"],
+                         "noop_echo")
 
         sub = (await client_a.call("leafray_job_submit", {
             "project_id": "shared",

@@ -62,6 +62,9 @@ def _dispatch_request(worker: LeafRayWorker, req: dict[str, Any]) -> dict[str, A
             summary=str(params.get("summary", "")),
         )
     if method == "job_submit":
+        if params.get("task_type") in ("synthetic_probe", "synthetic_preview"):
+            # Fixture-only handlers require operator-controlled storage.
+            raise WorkerError(WorkerFailure.DENIED)
         return worker.client_submit_job(
             grant_id=str(params.get("grant_id", "")),
             token=str(params.get("token", "")),

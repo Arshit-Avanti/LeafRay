@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
+from tempfile import TemporaryDirectory
 from typing import Iterator
 
 from .errors import WorkerError, WorkerFailure
@@ -198,9 +199,11 @@ class Database:
 
     @contextmanager
     def read_connection(self) -> Iterator[sqlite3.Connection]:
-        """Open a read-only snapshot connection."""
+        """Read a consistent snapshot across queries on this connection."""
         conn = self.connect()
         try:
+            conn.execute("PRAGMA query_only = ON;")
+            conn.execute("BEGIN;")
             yield conn
         except sqlite3.Error:
             raise WorkerError(WorkerFailure.DATABASE_ERROR) from None
@@ -224,8 +227,15 @@ class Database:
             }
             for version, description, sql in MIGRATIONS:
                 if version not in applied:
-                    conn.executescript(sql)
-                    conn.execute("BEGIN IMMEDIATE;")
+                    # executescript() commits an existing transaction on Python 3.12.
+                    statement = ""
+                    for line in sql.splitlines(keepends=True):
+                        statement += line
+                        if sqlite3.complete_statement(statement):
+                            conn.execute(statement)
+                            statement = ""
+                    if statement.strip():
+                        raise WorkerError(WorkerFailure.DATABASE_ERROR)
                     conn.execute(
                         "INSERT INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?)",
                         (version, utc_now_iso(), description),
@@ -260,22 +270,36 @@ class Database:
 
     @classmethod
     def restore_from(cls, backup_path: Path, target_db_path: Path) -> "Database":
-        """Restore a SQLite backup to target_db_path and verify integrity."""
+        """Validate a staged backup and publish it to a new database path."""
         if not backup_path.is_file():
             raise WorkerError(WorkerFailure.NOT_FOUND)
+        if target_db_path.exists():
+            raise WorkerError(WorkerFailure.DENIED)
         target_db_path.parent.mkdir(parents=True, exist_ok=True)
-        temp_target = target_db_path.with_suffix(".restore.tmp")
-        if temp_target.exists():
-            temp_target.unlink()
-        src = sqlite3.connect(backup_path)
-        dst = sqlite3.connect(temp_target)
-        try:
-            src.backup(dst)
-        finally:
-            dst.close()
-            src.close()
-        temp_target.replace(target_db_path)
-        db = cls(target_db_path)
-        if not db.integrity_check():
-            raise WorkerError(WorkerFailure.DATABASE_ERROR)
-        return db
+        with TemporaryDirectory(prefix=".leafray-restore-", dir=target_db_path.parent) as scratch:
+            staged_path = Path(scratch) / "restored.sqlite3"
+            src = sqlite3.connect(backup_path.resolve().as_uri() + "?mode=ro", uri=True)
+            try:
+                dst = sqlite3.connect(staged_path)
+                try:
+                    src.backup(dst)
+                    if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise WorkerError(WorkerFailure.DATABASE_ERROR)
+                    if dst.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                        raise WorkerError(WorkerFailure.DATABASE_ERROR)
+                finally:
+                    dst.close()
+            finally:
+                src.close()
+            staged = cls(staged_path)
+            # Revoke historical credentials before the restored copy is opened.
+            with staged.write_transaction() as conn:
+                conn.execute(
+                    "UPDATE scoped_permissions SET revoked = 1, revoked_at = ? WHERE revoked = 0",
+                    (utc_now_iso(),),
+                )
+            try:
+                staged_path.rename(target_db_path)  # No replacement on Windows.
+            except FileExistsError:
+                raise WorkerError(WorkerFailure.DENIED) from None
+        return cls(target_db_path)

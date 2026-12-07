@@ -25,4 +25,4 @@ $python = 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe'
 & $python leafray_worker_cli.py --data-root D:\LeafRayData serve --pipe-name '\\.\pipe\leafray_worker_dev'
 ```
 
-On startup, `LeafRayWorker.startup()` records the active worker PID in `worker_state` and calls `recover_on_startup()`, marking any stale `running` attempts `interrupted` and re-queuing jobs with remaining retry budget (or marking `cancellation_requested` jobs `cancelled`).
+On startup, `LeafRayWorker.startup()` acquires a Windows file lock beside the canonical database before recording the active PID in `worker_state` and recovering interrupted runs. Jobs with remaining retry budget are requeued, and jobs with pending cancellation are marked `cancelled`. File publication and job completion still require crash reconciliation before production use. [Foundation audit](FOUNDATION_AUDIT.md)
