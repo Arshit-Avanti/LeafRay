@@ -1,17 +1,18 @@
 # Dependency priorities
 
-Priorities describe the current local prototype path. Verified versions and locations are in [ENVIRONMENT.md](ENVIRONMENT.md).
+See [ENVIRONMENT.md](ENVIRONMENT.md) for observed versions and paths and [ARCHITECTURE.md](ARCHITECTURE.md) for alternatives.
 
-| Priority | Dependencies | Use and status |
+| Priority | Dependencies | Stage and rationale |
 | --- | --- | --- |
-| Essential | Git, FFmpeg, FFprobe, Python 3.12 and pip | Present. Repository, local render/probe, and a candidate scripting baseline. |
-| Recommended | Codex app/CLI, Antigravity App/CLI, Node.js/npm | Present. Development and agent integration research. Node is available if the selected SDK or MCP implementation needs it. |
-| Recommended | One small local speech-to-text engine such as whisper.cpp | Candidate for captions. Verify accuracy, latency and memory with a short fixture before adopting. |
-| Optional | Gemini Developer API, Codex SDK, Google Antigravity Python SDK, future MCP implementation library | Add only after the use case, quotas and authentication route are validated. |
-| Optional | OpenVINO and small quantized models | Compare CPU first, then Intel GPU/NPU if the chosen model and driver support it. |
-| Optional | Kdenlive or Shotcut, Blender, CapCut, DaVinci Resolve | One editor suffices for manual QA if needed. Blender is a later candidate for motion graphics or rendering. CapCut is present. Keep proprietary features and licensing out of the core requirement. |
-| Optional | Ollama, Intel AI Playground, ComfyUI | Defer until a measured need. Avoid large model downloads and concurrent inference on this host. |
-| Optional | YouTube Data API and OAuth | Publishing extension. First validate current quota and verification requirements. |
-| Unnecessary for the baseline | Proton VPN, Docker, WSL, Visual Studio/.NET toolchain, additional editors, paid models/services | Use native Windows tools for the first benchmark. PostgreSQL, cloud infrastructure and dedicated GPUs have no current requirement. |
+| Required now | Git, Python 3.12.10, FFmpeg/FFprobe 9.1 | Present. Use native Windows and the explicit 3.12 interpreter. Stdlib SQLite is the selected job store, with runtime checks in the core stage. |
+| Required for selected desktop shell | Node.js/npm and WebView2, then Rust and Windows MSVC/C++ build prerequisites | Node, npm and WebView2 were verified in 00-A. Rust/MSVC installation is deferred until the desktop packaging gate. Confirm current supported toolchain. [Tauri Windows prerequisites](https://tauri.app/start/prerequisites/) |
+| Recommended for connectivity validation | Codex CLI, Antigravity CLI, a pinned official MCP SDK after version checks | Both CLIs present. Choose one adapter SDK after the 00-C compatibility gate. |
+| Recommended when captioning is implemented | One small local speech model such as whisper.cpp | Verify language coverage, memory, latency and licensed model provenance first. [whisper.cpp](https://github.com/ggml-org/whisper.cpp) |
+| Optional | Gemini Developer API client, Google Antigravity SDK, Codex SDK, OpenVINO, pinned SVG renderer, Blender, Kdenlive/Shotcut, YouTube OAuth | Each requires a demonstrated use case and local or verified free operation. Keep the existing CapCut installation outside the runtime dependency chain. |
+| Unnecessary for baseline | Proton VPN, Docker/WSL, Ollama, ComfyUI, AI Playground, DaVinci Resolve, database servers, paid models | Native tools cover initial rendering and validation. |
 
-Use [FFmpeg](https://ffmpeg.org/ffmpeg.html) with a software encode fallback. Recheck the license of the exact FFmpeg build and each model or asset before redistribution. Free editing alternatives include [Kdenlive](https://kdenlive.org/) and [Shotcut](https://shotcut.org/). Local inference references include [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and [OpenVINO system requirements](https://docs.openvino.ai/2026/about-openvino/release-notes-openvino/system-requirements.html).
+Use the installed FFmpeg locally. The build exposes libx264, so complete GPL/build, source and codec patent review before any redistribution. Verify executable hashes, sources, transitive dependencies, model and asset licenses. Review Rust/MSVC build requirements and any distributor terms before packaging. [FFmpeg legal](https://www.ffmpeg.org/legal.html)
+
+## Estimated additional operating cost
+
+The proposed single-laptop workflow is **₹0 in additional software and API fees** using the existing machine and installed tools. SQLite and local rendering need no subscription or cloud compute. Eligible free API requests and included agent quota also cost ₹0 when their exact route is verified. Storage, electricity and network usage are outside the software/API estimate. If a quota expires, an endpoint is chargeable or entitlement cannot be verified, LeafRay keeps the work local or pauses the optional feature.
