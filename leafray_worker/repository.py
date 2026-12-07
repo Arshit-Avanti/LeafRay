@@ -117,13 +117,15 @@ class ProjectRepository:
         project_id: str,
         expected_revision: int,
         summary: str,
-        actor: str,
+        actor: str | None = None,
+        auth_check=None,
     ) -> dict:
         """Atomically advance project revision if expected_revision matches."""
         if expected_revision < 1 or not summary or len(summary) > 240:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
         now = utc_now_iso()
         with self.db.write_transaction() as conn:
+            resolved_actor = auth_check(conn) if auth_check is not None else (actor or "operator")
             row = conn.execute(
                 "SELECT revision, status FROM projects WHERE project_id = ?", (project_id,)
             ).fetchone()
@@ -148,7 +150,7 @@ class ProjectRepository:
                 INSERT INTO project_revisions (project_id, revision, summary, actor, created_at)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (project_id, new_rev, summary, actor, now),
+                (project_id, new_rev, summary, resolved_actor, now),
             )
         audit_event("project_revision_advanced")
         return self.get_project(project_id)

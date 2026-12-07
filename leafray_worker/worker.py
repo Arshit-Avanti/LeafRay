@@ -11,6 +11,7 @@ from . import SCHEMA_VERSION, WORKER_VERSION
 from .db import Database, utc_now_iso
 from .errors import WorkerError, WorkerFailure, audit_event
 from .orchestration import OrchestrationRouter
+from .media_store import MediaStore
 from .repository import ProjectRepository
 from .resources import ResourceManager, ResourcePolicy
 from .scheduler import JobScheduler
@@ -37,6 +38,7 @@ class LeafRayWorker:
         self.permissions = PermissionManager(self.db)
         self.resources = ResourceManager(self.data_root / "temp" / "jobs", policy=policy)
         self.repo = ProjectRepository(self.db)
+        self.media = MediaStore(self.repo, self.data_root)
         self.registry = TaskRegistry()
         self.scheduler = JobScheduler(self.db, self.registry, self.worker_id, lease_seconds=lease_seconds)
         self.orchestration = OrchestrationRouter()
@@ -79,6 +81,7 @@ class LeafRayWorker:
                 """,
                 (self.worker_id, os.getpid(), now, now),
             )
+        self.media.recover(self.scheduler)
         recovered = self.scheduler.recover_on_startup()
         audit_event("worker_started")
         return recovered
@@ -126,14 +129,13 @@ class LeafRayWorker:
     def client_advance_revision(
         self, *, grant_id: str, token: str, project_id: str, expected_revision: int, summary: str
     ) -> dict[str, Any]:
-        actor = self.permissions.authorize(
-            grant_id=grant_id, token=token, project_id=project_id, required_scope="project:write"
-        )
         return self.repo.advance_revision(
             project_id=project_id,
             expected_revision=expected_revision,
             summary=summary,
-            actor=actor,
+            auth_check=lambda conn: self.permissions.authorize_in_conn(
+                conn, grant_id=grant_id, token=token, project_id=project_id, required_scope="project:write"
+            ),
         )
 
     def client_submit_job(
@@ -152,9 +154,6 @@ class LeafRayWorker:
         depends_on: list[str] | None = None,
         expected_revision: int | None = None,
     ) -> dict[str, Any]:
-        self.permissions.authorize(
-            grant_id=grant_id, token=token, project_id=project_id, required_scope="job:submit"
-        )
         return self.scheduler.submit_job(
             project_id=project_id,
             task_type=task_type,
@@ -166,6 +165,9 @@ class LeafRayWorker:
             idempotency_key=idempotency_key,
             depends_on=depends_on,
             expected_revision=expected_revision,
+            auth_check=lambda conn: self.permissions.authorize_in_conn(
+                conn, grant_id=grant_id, token=token, project_id=project_id, required_scope="job:submit"
+            ),
         )
 
     def client_job_status(self, *, grant_id: str, token: str, project_id: str, job_id: str) -> dict[str, Any]:
@@ -183,16 +185,16 @@ class LeafRayWorker:
         self.permissions.authorize(
             grant_id=grant_id, token=token, project_id=project_id, required_scope="job:read"
         )
-        return self.scheduler.list_jobs(project_id, status=status, limit=limit)
+        return self.scheduler.list_jobs(project_id, status=status, limit=limit, include_events=False)
 
     def client_cancel_job(self, *, grant_id: str, token: str, project_id: str, job_id: str) -> dict[str, Any]:
-        self.permissions.authorize(
-            grant_id=grant_id, token=token, project_id=project_id, required_scope="job:cancel"
+        updated = self.scheduler.request_cancel(
+            job_id,
+            project_id=project_id,
+            auth_check=lambda conn: self.permissions.authorize_in_conn(
+                conn, grant_id=grant_id, token=token, project_id=project_id, required_scope="job:cancel"
+            ),
         )
-        job = self.scheduler.get_job(job_id)
-        if job["project_id"] != project_id:
-            raise WorkerError(WorkerFailure.DENIED)
-        updated = self.scheduler.request_cancel(job_id)
         if self._loop is not None and not self._loop.is_closed():
             self._loop.call_soon_threadsafe(self._signal_cancel, job_id)
         return updated
@@ -221,6 +223,7 @@ class LeafRayWorker:
             self._active_procs[job_id].append(proc)
 
         temp_dir = None
+        reconciled = False
         try:
             if self.scheduler.is_cancellation_requested(job_id):
                 raise WorkerError(WorkerFailure.CANCELLED)
@@ -231,6 +234,7 @@ class LeafRayWorker:
                 project_id=job["project_id"],
                 temp_dir=temp_dir,
                 repo=self.repo,
+                media_store=self.media,
                 cancel_event=cancel_ev,
                 report_progress=report_progress,
                 register_process=register_process,
@@ -239,6 +243,10 @@ class LeafRayWorker:
                 spec.handler(ctx, validated_payload),
                 timeout=job["timeout_seconds"],
             )
+            if job["task_type"] == "local_render":
+                self.media.reconcile(self.scheduler, job_id)
+                reconciled = True
+                return
             if cancel_ev.is_set():
                 raise WorkerError(WorkerFailure.CANCELLED)
             self.scheduler.complete_success(job_id, job["attempt_number"], result)
@@ -284,6 +292,8 @@ class LeafRayWorker:
                 await proc.wait()
             self._cancel_events.pop(job_id, None)
             self._active_procs.pop(job_id, None)
+            if job["task_type"] == "local_render" and not reconciled:
+                self.media.reconcile(self.scheduler, job_id)
             self.resources.release(resource_class)
             if temp_dir is not None:
                 self.resources.cleanup_job_temp(job_id)

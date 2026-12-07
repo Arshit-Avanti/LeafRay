@@ -42,7 +42,17 @@ def validate_transition(current: str, target: str) -> None:
         raise WorkerError(WorkerFailure.INVALID_TRANSITION)
 
 
-def compute_request_hash(project_id: str, task_type: str, payload: dict[str, Any], depends_on: list[str]) -> str:
+def compute_request_hash(
+    project_id: str,
+    task_type: str,
+    payload: dict[str, Any],
+    depends_on: list[str],
+    *,
+    priority: int = 50,
+    max_attempts: int = 3,
+    retry_delay_seconds: float = 0.2,
+    timeout_seconds: float = 30.0,
+) -> str:
     """Canonical SHA-256 hash of a job submission request for idempotency checks."""
     canonical = json.dumps(
         {
@@ -50,6 +60,10 @@ def compute_request_hash(project_id: str, task_type: str, payload: dict[str, Any
             "task_type": task_type,
             "payload": payload,
             "depends_on": sorted(depends_on),
+            "priority": priority,
+            "max_attempts": max_attempts,
+            "retry_delay_seconds": retry_delay_seconds,
+            "timeout_seconds": timeout_seconds,
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -79,6 +93,7 @@ class JobScheduler:
         idempotency_key: str | None = None,
         depends_on: list[str] | None = None,
         expected_revision: int | None = None,
+        auth_check=None,
     ) -> dict[str, Any]:
         """Validate and persist a new job, enforcing idempotency, dependencies, and optional revision."""
         if (not 0 <= priority <= 100 or not 1 <= max_attempts <= 10
@@ -91,10 +106,21 @@ class JobScheduler:
         spec = self.registry.get(task_type)
         validated_payload = self.registry.validate_payload(task_type, payload).model_dump(mode="json")
         deps = sorted(set(depends_on or []))
-        req_hash = compute_request_hash(project_id, task_type, validated_payload, deps)
+        req_hash = compute_request_hash(
+            project_id,
+            task_type,
+            validated_payload,
+            deps,
+            priority=priority,
+            max_attempts=max_attempts,
+            retry_delay_seconds=retry_delay_seconds,
+            timeout_seconds=timeout_seconds,
+        )
         now = utc_now_iso()
 
         with self.db.write_transaction() as conn:
+            if auth_check is not None:
+                auth_check(conn)
             proj = conn.execute(
                 "SELECT status, revision FROM projects WHERE project_id = ?", (project_id,)
             ).fetchone()
@@ -102,8 +128,6 @@ class JobScheduler:
                 raise WorkerError(WorkerFailure.NOT_FOUND)
             if proj["status"] == "read_only_fixture":
                 raise WorkerError(WorkerFailure.DENIED)
-            if expected_revision is not None and int(proj["revision"]) != expected_revision:
-                raise WorkerError(WorkerFailure.REVISION_CONFLICT)
 
             if idempotency_key is not None:
                 idem = conn.execute(
@@ -115,6 +139,9 @@ class JobScheduler:
                         raise WorkerError(WorkerFailure.IDEMPOTENCY_CONFLICT)
                     audit_event("job_idempotent_hit")
                     return self._get_job_in_conn(conn, idem["job_id"])
+
+            if expected_revision is not None and int(proj["revision"]) != expected_revision:
+                raise WorkerError(WorkerFailure.REVISION_CONFLICT)
 
             for dep_id in deps:
                 dep_row = conn.execute(
@@ -170,7 +197,7 @@ class JobScheduler:
             audit_event("job_submitted")
             return self._get_job_in_conn(conn, job_id)
 
-    def _get_job_in_conn(self, conn, job_id: str) -> dict[str, Any]:
+    def _get_job_in_conn(self, conn, job_id: str, *, include_events: bool = True) -> dict[str, Any]:
         row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
         if row is None:
             raise WorkerError(WorkerFailure.NOT_FOUND)
@@ -181,13 +208,17 @@ class JobScheduler:
                 (job_id,),
             ).fetchall()
         ]
-        events = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT event_type, status, message, created_at FROM job_events WHERE job_id = ? ORDER BY event_id ASC",
-                (job_id,),
-            ).fetchall()
-        ]
+        events = (
+            [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT event_type, status, message, created_at FROM job_events WHERE job_id = ? ORDER BY event_id ASC",
+                    (job_id,),
+                ).fetchall()
+            ]
+            if include_events
+            else []
+        )
         return {
             "job_id": row["job_id"],
             "project_id": row["project_id"],
@@ -219,7 +250,14 @@ class JobScheduler:
             row = conn.execute("SELECT status FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
             return row is not None and row["status"] == "cancellation_requested"
 
-    def list_jobs(self, project_id: str, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+    def list_jobs(
+        self,
+        project_id: str,
+        status: str | None = None,
+        limit: int = 50,
+        *,
+        include_events: bool = False,
+    ) -> list[dict[str, Any]]:
         if status is not None and status not in JOB_STATES:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
         limit = max(1, min(limit, 200))
@@ -234,16 +272,25 @@ class JobScheduler:
                     "SELECT job_id FROM jobs WHERE project_id = ? AND status = ? ORDER BY created_at DESC LIMIT ?",
                     (project_id, status, limit),
                 ).fetchall()
-            return [self._get_job_in_conn(conn, r["job_id"]) for r in rows]
+            return [self._get_job_in_conn(conn, r["job_id"], include_events=include_events) for r in rows]
 
-    def request_cancel(self, job_id: str) -> dict[str, Any]:
+    def request_cancel(self, job_id: str, *, project_id: str | None = None, auth_check=None) -> dict[str, Any]:
         """Cancel a queued/blocked job immediately or mark a running job cancellation_requested."""
         now = utc_now_iso()
         with self.db.write_transaction() as conn:
-            row = conn.execute("SELECT status FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+            if auth_check is not None:
+                auth_check(conn)
+            row = conn.execute("SELECT status, project_id FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
             if row is None:
                 raise WorkerError(WorkerFailure.NOT_FOUND)
+            if project_id is not None and row["project_id"] != project_id:
+                raise WorkerError(WorkerFailure.DENIED)
             current = row["status"]
+            if current == "cancellation_requested":
+                return self._get_job_in_conn(conn, job_id)
+            if conn.execute("SELECT 1 FROM export_intents WHERE job_id=? AND state='validated'",
+                            (job_id,)).fetchone():
+                raise WorkerError(WorkerFailure.INVALID_TRANSITION)
             if current in TERMINAL_STATES:
                 raise WorkerError(WorkerFailure.INVALID_TRANSITION)
             if current in ("queued", "blocked", "interrupted"):
@@ -443,25 +490,34 @@ class JobScheduler:
             return row["status"] == "cancellation_requested"
 
     def complete_success(self, job_id: str, attempt_number: int, result: dict[str, Any]) -> None:
-        now = utc_now_iso()
         with self.db.write_transaction() as conn:
-            conn.execute(
-                """
-                UPDATE jobs SET status = 'succeeded', progress = 1.0, result_json = ?,
-                    worker_id = NULL, lease_expires_at = NULL, completed_at = ?, updated_at = ?
-                WHERE job_id = ?
-                """,
-                (json.dumps(result), now, now, job_id),
-            )
-            conn.execute(
-                "UPDATE job_attempts SET status = 'succeeded', ended_at = ? WHERE job_id = ? AND attempt_number = ?",
-                (now, job_id, attempt_number),
-            )
-            conn.execute(
-                "INSERT INTO job_events (job_id, event_type, status, message, created_at) VALUES (?, 'succeeded', 'succeeded', 'Job completed', ?)",
-                (job_id, now),
-            )
+            self.commit_success(conn, job_id, attempt_number, result)
         audit_event("job_succeeded")
+
+    @staticmethod
+    def commit_success(conn, job_id, attempt_number, result):
+        now = utc_now_iso()
+        row = conn.execute("SELECT status, attempt_count FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+        if row and row["status"] == "cancellation_requested":
+            raise WorkerError(WorkerFailure.CANCELLED)
+        if not row or row["status"] != "running" or row["attempt_count"] != attempt_number:
+            raise WorkerError(WorkerFailure.INVALID_TRANSITION)
+        conn.execute(
+            """
+            UPDATE jobs SET status = 'succeeded', progress = 1.0, result_json = ?,
+                worker_id = NULL, lease_expires_at = NULL, completed_at = ?, updated_at = ?
+            WHERE job_id = ?
+            """,
+            (json.dumps(result), now, now, job_id),
+        )
+        conn.execute(
+            "UPDATE job_attempts SET status = 'succeeded', ended_at = ? WHERE job_id = ? AND attempt_number = ?",
+            (now, job_id, attempt_number),
+        )
+        conn.execute(
+            "INSERT INTO job_events (job_id, event_type, status, message, created_at) VALUES (?, 'succeeded', 'succeeded', 'Job completed', ?)",
+            (job_id, now),
+        )
 
     def complete_failure(
         self,
@@ -475,6 +531,12 @@ class JobScheduler:
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         with self.db.write_transaction() as conn:
+            # Never overwrite an already validated or published export intent on late errors.
+            if conn.execute(
+                "SELECT 1 FROM export_intents WHERE job_id = ? AND state IN ('validated', 'published')",
+                (job_id,),
+            ).fetchone():
+                return
             row = conn.execute("SELECT status FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
             if row is not None and row["status"] == "cancellation_requested":
                 failure = WorkerFailure.CANCELLED

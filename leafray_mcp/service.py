@@ -54,10 +54,18 @@ class LeafRayService:
         payload = await anyio.to_thread.run_sync(self.config.workspace.read_fixture, project_id, media_id)
         return await probe_media(self.config.ffprobe, self.config.workspace.root, payload)
 
-    async def _call_worker(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _worker_client(self) -> WorkerPipeClient:
         if self.config.worker is None:
             raise ToolFailure(Failure.WORKER_UNAVAILABLE)
-        client = WorkerPipeClient(self.config.worker.pipe_name)
+        return WorkerPipeClient(
+            self.config.worker.pipe_name,
+            expected_server_pid=self.config.worker.expected_server_pid,
+            server_auth_key=self.config.worker.server_auth_key,
+        )
+
+    async def _call_worker(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        client = self._worker_client()
+        assert self.config.worker is not None
         full_params = {
             **params,
             "grant_id": self.config.worker.grant_id,
@@ -73,9 +81,7 @@ class LeafRayService:
             raise ToolFailure(Failure.WORKER_REJECTED) from None
 
     async def worker_health(self) -> dict:
-        if self.config.worker is None:
-            raise ToolFailure(Failure.WORKER_UNAVAILABLE)
-        client = WorkerPipeClient(self.config.worker.pipe_name)
+        client = self._worker_client()
         try:
             data = await anyio.to_thread.run_sync(client.call, "worker_health", {})
         except WorkerError:

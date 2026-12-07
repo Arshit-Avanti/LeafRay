@@ -12,8 +12,8 @@
 
 ## Guarantees
 
-- **Idempotency**: Submitting with the same `(project_id, idempotency_key)` and identical canonical `request_hash` returns the existing job without re-execution; reusing the key with different parameters raises `IDEMPOTENCY_CONFLICT`.
+- **Idempotency**: Submitting with the same `(project_id, idempotency_key)` and identical canonical `request_hash` (including scheduling options) returns the existing job without re-execution even across subsequent project revisions; reusing the key with different parameters raises `IDEMPOTENCY_CONFLICT`.
 - **Dependencies**: A job claims only when all `job_dependencies` are `succeeded`; if any dependency is `failed`, `cancelled`, or `interrupted`, the dependent job transitions to `blocked` (`DEPENDENCY_FAILED`).
 - **Resources**: A ready job that cannot acquire capacity stays `blocked` (`RESOURCE_BLOCKED`) without consuming an attempt. Admission retries when capacity returns.
-- **Timeouts & cancellation**: `asyncio.wait_for` enforces `timeout_seconds`, and cooperative/forced cancellation sets the task `cancel_event` and terminates child subprocesses.
-- **Restart recovery**: `recover_on_startup()` transitions stale `running` jobs to `interrupted` and re-queues them if `attempt_count < max_attempts`, or marks `cancellation_requested` jobs `cancelled`.
+- **Timeouts & cancellation**: `asyncio.wait_for` enforces `timeout_seconds`, and cooperative/forced cancellation sets the task `cancel_event` and terminates child subprocesses (including AppContainer Job Objects via `TerminateJobObject`). Late cancellation of a `validated` `local_render` intent is rejected (`INVALID_TRANSITION`).
+- **Restart recovery**: `MediaStore.recover()` cleans up incomplete `rendering` `.part` files and atomically reconciles `validated` exports; `recover_on_startup()` transitions remaining stale `running` jobs to `interrupted` and re-queues them if `attempt_count < max_attempts`, or marks `cancellation_requested` jobs `cancelled`.

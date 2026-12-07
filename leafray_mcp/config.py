@@ -23,6 +23,8 @@ class WorkerConfig:
     grant_id: str
     token: str = field(repr=False)
     enable_write_tools: bool = False
+    expected_server_pid: int | None = None
+    server_auth_key: bytes | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -75,11 +77,25 @@ class Config:
             token = grant_data.get("token")
             if not isinstance(grant_id, str) or not isinstance(token, str) or not grant_id or not token:
                 raise ToolFailure(Failure.INVALID_INPUT)
+            expected_pid = grant_data.get("expected_server_pid")
+            if expected_pid is not None and (not isinstance(expected_pid, int) or expected_pid <= 0):
+                raise ToolFailure(Failure.INVALID_INPUT)
+            auth_hex = grant_data.get("server_auth_key_hex")
+            server_auth_key = None
+            if auth_hex is not None:
+                if not isinstance(auth_hex, str) or len(auth_hex) != 64:
+                    raise ToolFailure(Failure.INVALID_INPUT)
+                try:
+                    server_auth_key = bytes.fromhex(auth_hex)
+                except ValueError:
+                    raise ToolFailure(Failure.INVALID_INPUT) from None
             worker_cfg = WorkerConfig(
                 pipe_name=args.worker_pipe,
                 grant_id=grant_id,
                 token=token,
                 enable_write_tools=bool(args.enable_worker_write_tools),
+                expected_server_pid=expected_pid,
+                server_auth_key=server_auth_key,
             )
         elif args.worker_grant_file is not None or args.enable_worker_write_tools:
             raise ToolFailure(Failure.INVALID_INPUT)

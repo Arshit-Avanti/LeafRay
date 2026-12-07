@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .errors import WorkerError, WorkerFailure
 from .repository import ProjectRepository
+from .media_store import MediaStore
 from .security import resolve_within_root, verify_opened_file
 
 MAX_SYNTHETIC_BYTES = 2 * 1024 * 1024
@@ -35,6 +36,10 @@ class SyntheticPreviewPayload(StrictPayload):
     output_relative_path: str = Field(min_length=1, max_length=120)
 
 
+class LocalRenderPayload(StrictPayload):
+    asset_id: str = Field(pattern=r"^asset-[0-9a-f]{32}$")
+
+
 class FailingTaskPayload(StrictPayload):
     reason: str = Field(default="intentional_test_failure", min_length=1, max_length=64)
     retryable: bool = True
@@ -49,6 +54,7 @@ class TaskContext:
     cancel_event: asyncio.Event
     report_progress: Callable[[float, str], Awaitable[None]]
     register_process: Callable[[asyncio.subprocess.Process], None]
+    media_store: MediaStore
     ffprobe_path: str | None = shutil.which("ffprobe")
     ffmpeg_path: str | None = shutil.which("ffmpeg")
 
@@ -154,11 +160,16 @@ async def _handle_failing_task(ctx: TaskContext, payload: FailingTaskPayload) ->
     raise WorkerError(WorkerFailure.TASK_FAILED)
 
 
+async def _handle_local_render(ctx: TaskContext, payload: LocalRenderPayload) -> dict:
+    return await ctx.media_store.render(ctx, payload.asset_id)
+
+
 class TaskRegistry:
     """Allowlist of registered, typed worker tasks."""
 
     def __init__(self) -> None:
         self._specs: dict[str, TaskSpec] = {}
+        self.register(TaskSpec("local_render", "heavy", True, LocalRenderPayload, _handle_local_render))
         self.register(TaskSpec("noop_echo", "light", True, NoopEchoPayload, _handle_noop_echo))
         self.register(TaskSpec("synthetic_probe", "light", True, SyntheticProbePayload, _handle_synthetic_probe))
         self.register(TaskSpec("synthetic_preview", "heavy", True, SyntheticPreviewPayload, _handle_synthetic_preview))

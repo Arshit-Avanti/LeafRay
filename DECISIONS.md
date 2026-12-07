@@ -31,8 +31,8 @@ Open questions and owners are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Test order 
 - **VERIFIED** Defer custom plugin packaging. Workspace `.agents/skills/` + the existing stdio MCP server cover single-repo discovery for both clients at ₹0 cost with zero global configuration edits or Windows symlinks.
 - **VERIFIED** The local-only D: root was checked before setup. Only project/media and temporary validation directories were needed. Log, cache, model and export directory names remain planned boundaries. The source repository was left in place.
 
-## Foundation audit decisions
+## Foundation audit & Stage 00-R remediation decisions
 
-- **VERIFIED** Keep the current SQLite worker and stdio MCP architecture. Use one execution owner per canonical database, and defer jobs when a resource slot is full.
-- **VERIFIED** Agent submission through MCP and IPC is limited to non-media fixture operations. The approved read-only MCP fixture probe remains available. Restore to a new data root and issue fresh grants for the restored database.
-- **BLOCKED** Readiness requires the production media boundary, reliable IPC and output recovery described in [FOUNDATION_AUDIT.md](FOUNDATION_AUDIT.md). Keep the first validation milestone synthetic and local.
+- **VERIFIED** Keep the current SQLite worker and stdio MCP architecture. Use one execution owner (`msvcrt` DB lock) per canonical database, and defer jobs when a resource slot is full.
+- **VERIFIED** Run pinned FFmpeg/FFprobe binaries inside the zero-capability `LeafRay.LocalDecoder` Windows AppContainer (`Startup(desktop="")`, `LOCALAPPDATA=C:\NonExistent`) + Job Object (`768 MiB` RAM / `60 s` CPU / `ActiveProcessLimit=1`), streaming inputs over `fd:` and outputs over `pipe:1` without weakening security boundaries (both `h264_qsv` and `libx264` fallback verified).
+- **VERIFIED** Agent submission through MCP and IPC stays limited to non-media fixture operations while operator CLI (`setup-decoder`, `import-media`, `local-render --wait`) owns media ingestion and durable two-phase `export_intents` reconciliation. See [STAGE_00_R_REPORT.md](STAGE_00_R_REPORT.md).

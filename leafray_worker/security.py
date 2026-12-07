@@ -158,18 +158,19 @@ class PermissionManager:
                 raise WorkerError(WorkerFailure.NOT_FOUND)
         audit_event("grant_revoked")
 
-    def authorize(self, *, grant_id: str, token: str, project_id: str, required_scope: str) -> str:
-        """Verify grant token, revocation, expiration, project scope, and capability."""
+    def authorize_in_conn(
+        self, conn, *, grant_id: str, token: str, project_id: str, required_scope: str
+    ) -> str:
+        """Verify grant token, revocation, expiration, project scope, and capability inside an existing transaction."""
         if not grant_id or not token or required_scope not in VALID_SCOPES:
             raise WorkerError(WorkerFailure.UNAUTHORIZED)
-        with self.db.read_connection() as conn:
-            row = conn.execute(
-                """
-                SELECT client_id, project_id, scopes_json, token_hash, revoked, expires_at
-                FROM scoped_permissions WHERE grant_id = ?
-                """,
-                (grant_id,),
-            ).fetchone()
+        row = conn.execute(
+            """
+            SELECT client_id, project_id, scopes_json, token_hash, revoked, expires_at
+            FROM scoped_permissions WHERE grant_id = ?
+            """,
+            (grant_id,),
+        ).fetchone()
         if row is None or row["revoked"] != 0:
             audit_event("auth_denied")
             raise WorkerError(WorkerFailure.UNAUTHORIZED)
@@ -189,3 +190,12 @@ class PermissionManager:
             audit_event("auth_scope_denied")
             raise WorkerError(WorkerFailure.DENIED)
         return str(row["client_id"])
+
+    def authorize(self, *, grant_id: str, token: str, project_id: str, required_scope: str) -> str:
+        """Verify grant token, revocation, expiration, project scope, and capability."""
+        if not grant_id or not token or required_scope not in VALID_SCOPES:
+            raise WorkerError(WorkerFailure.UNAUTHORIZED)
+        with self.db.read_connection() as conn:
+            return self.authorize_in_conn(
+                conn, grant_id=grant_id, token=token, project_id=project_id, required_scope=required_scope
+            )

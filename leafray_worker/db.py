@@ -1,6 +1,6 @@
 """SQLite persistence, versioned migrations, and online backup/restore."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
@@ -150,6 +150,21 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         );
         """,
     ),
+    (2, "Worker-owned media manifest and durable local export intents.", """
+        CREATE TABLE media_assets (
+            asset_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id),
+            file_identity TEXT NOT NULL, sha256 TEXT NOT NULL, size_bytes INTEGER NOT NULL,
+            source_identity TEXT NOT NULL, streams_json TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE TABLE export_intents (
+            job_id TEXT PRIMARY KEY REFERENCES jobs(job_id),
+            stage_id TEXT NOT NULL, file_identity TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('rendering','validated','published','conflict')),
+            result_json TEXT, size_bytes INTEGER
+        );
+    """),
+
 ]
 
 
@@ -256,17 +271,17 @@ class Database:
     def backup_to(self, target_path: Path) -> None:
         """Create a consistent online SQLite backup at target_path."""
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        temp_target = target_path.with_suffix(".tmp")
-        if temp_target.exists():
-            temp_target.unlink()
-        src = self.connect()
-        dst = sqlite3.connect(temp_target)
-        try:
-            src.backup(dst)
-        finally:
-            dst.close()
-            src.close()
-        temp_target.replace(target_path)
+        if target_path.exists() or target_path.is_symlink() or target_path in (
+                Path(str(self.db_path) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+            raise WorkerError(WorkerFailure.DENIED)
+        with TemporaryDirectory(prefix=".leafray-backup-", dir=target_path.parent) as scratch:
+            staged = Path(scratch) / "database.sqlite3"
+            with closing(self.connect()) as src, closing(sqlite3.connect(staged)) as dst:
+                src.backup(dst)
+            try:
+                staged.rename(target_path)
+            except FileExistsError:
+                raise WorkerError(WorkerFailure.DENIED) from None
 
     @classmethod
     def restore_from(cls, backup_path: Path, target_db_path: Path) -> "Database":
