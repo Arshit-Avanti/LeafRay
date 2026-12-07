@@ -1,5 +1,11 @@
 # Security and privacy
 
+## Stage 00-C MCP controls
+
+- The read-only stdio adapter exposes no shell, arbitrary file, or network tools. The operator supplies the absolute FFprobe executable and approved project root. Callers supply only typed IDs and bounded test nonces. Tool errors and logs contain fixed code/message values and omit raw inputs, paths and subprocess stderr.
+- Only the fixed synthetic MP4 is eligible. The adapter rejects reparse ancestors and hard links, verifies the opened Windows handle path and checks the fixture digest before handing approved bytes to FFprobe over stdin. FFprobe uses only the pipe protocol, a fixed MOV/MP4 demuxer and disabled data references. A deadline, 2 MiB fixture limit, 16 KiB stdout limit, 16 KiB JSON-RPC line limit and one probe slot per server bound work. See [TESTING.md](TESTING.md).
+- The stdio server runs as its launching user. Its in-app policy protects the tool surface. OS isolation for hostile media and a central worker-wide resource budget remain future work. The production path must retain the separate approval controls below.
+
 ## Data, credentials and execution
 
 - Scope reads and writes to LeafRay and explicitly approved paths. Verify the local-only root at setup. Keep original media immutable, identify assets by opaque IDs and record hashes. Restrict scratch cleanup to recognized job paths with no active lease. Back up using SQLite's online backup route and test restoration. An export or revision rollback never deletes originals.

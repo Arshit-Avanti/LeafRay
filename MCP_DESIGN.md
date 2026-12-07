@@ -1,26 +1,19 @@
 # Shared local MCP design
 
-**PROPOSED** A single modular LeafRay MCP adapter with stdio transport. Codex and Antigravity each launch an instance of the same binary with fixed arguments and a minimal environment. Each instance delegates approved commands to the same LeafRay worker, which is the only SQLite writer. Production UI and CLI call the worker independently of MCP. An authenticated loopback Streamable HTTP transport can be considered if an approved multi-client service demonstrates a need. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+**VERIFIED** Stage 00-C ships one Windows-tested read-only stdio adapter using the official MCP Python SDK. Each client can launch its own adapter with fixed operator configuration. Both launchers use the same immutable project fixture. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [Tool registry](MCP_REGISTRY.md) · [Client evidence](AGENT_INTEGRATION.md)
 
-## Contract
+| Component | Responsibility |
+| --- | --- |
+| `leafray_mcp/server.py` | SDK lifecycle, JSON-RPC framing guard, discovery, dispatch, typed result/error conversion and one concurrent media slot per client process. |
+| `leafray_mcp/tools.py` | Tool descriptors, input/output models, handler bindings and read-only annotations. |
+| `leafray_mcp/service.py` | Protocol-independent service methods, dependency health, hardware snapshot and capability catalogue. |
+| `leafray_mcp/config.py` and `workspace.py` | Operator-selected root, fixed ID policy, absolute executable, fixture digest, normalized paths, Windows path/handle verification. |
+| `leafray_mcp/media.py` and `errors.py` | Fixed FFprobe process, timeout and I/O limits, validated metadata, fixed error codes and redacted stderr events. |
 
-Use MCP discovery through initialize, tools/list and tools/call. Negotiate protocol version and emit only supported capabilities. Pin client and server versions actually tested. Use API v1 for the additive application contract, with a new major for breaking changes. Use strict JSON Schemas with `additionalProperties: false`, input/output bounds and opaque identifiers. MCP stdio has JSON-RPC on stdout only. Log to stderr or the redacted app audit sink.
+The SDK negotiates the protocol, with 2025-11-25 observed in the direct test. LeafRay API v1 schemas use closed, bounded objects. The server rejects oversized input before SDK dispatch, allows one media probe at a time per instance and writes sanitized diagnostics to stderr. Stage 00-C has no mutable project state. Permission checks select the single approved synthetic project and media ID. Separate clients see the same revision and read-only data.
 
-| Tool | Input schema summary | Successful structured output | Capability |
-| --- | --- | --- | --- |
-| leafray_ping | `{nonce: string[1..64]}` | `{nonce, status:"ok", api_version:"1", fixture:true}` in the smoke test | Read only |
-| leafray_project_summary | `{project_id: UUID}` | `{project_id,revision,media_count,job_state}` | Project read |
-| leafray_job_status | `{job_id: UUID}` | `{job_id,state,stage,percent,artifact_ids[]}` | Project read |
-| leafray_validate_timeline | `{project_id,revision: integer >= 1}` | `{valid,issues:[{code,field}]}` | Project read |
-| leafray_enqueue_preview | `{project_id,revision,idempotency_key: UUID}` | `{job_id,created,state}` | Explicit preview grant |
-| leafray_cancel_job | `{job_id,idempotency_key: UUID}` | `{job_id,state}` | Explicit cancel grant |
+## Extension boundary
 
-Return client/schema violations as protocol errors where appropriate. For domain failures, expose `{code, request_id, retryable, message}` in the tool error result. Stable codes include INVALID_INPUT, DENIED, NOT_FOUND, REVISION_CONFLICT, BUSY, RESOURCE_EXHAUSTED and TIMEOUT. Apply deadlines, cancellation and bounded responses. UI broker grants project scope, operation scope and expiry. A proposed same-user named pipe uses Windows ACLs plus a worker-issued scoped session grant. If the broker is offline or the grant expired, fail closed. No implicit folder scans, generic shell, direct database write, arbitrary render flags, raw media, credentials, or publishing operations through MCP.
+**PROPOSED** In Stage 00-D, the service should delegate stateful operations to one application worker with one SQLite writer. MCP and other frontends use the same typed service. Use same-user IPC with a worker-issued scoped session grant. Keep offline/missing grants fail-closed, enforce bounded queues/deadlines, serialize project mutations, and combine revision checks and idempotency keys. A worker can centrally budget heavier subprocesses. Add new tools through an explicit descriptor, input/output models, a service handler and a declared permission scope. Expose them only after the operation and policy are implemented and tested.
 
-Each client gets a bounded queue and one pending write request. The worker applies one heavy-job admission lock, per-project write serialization, SQLite uniqueness for idempotency keys, revision comparison and expiring worker leases. Log tool, caller, project ID, request ID, version, elapsed time and decision. No argument dumps. Register approved extensions with a fixed tool descriptor, permission scope, request handler and versioned validator. Any plugin must be pinned, reviewed and allowed by policy. Install no downloadable extension at runtime.
-
-## Client integration and test gates
-
-- **Stage 00-C** Use a standalone read-only fixture adapter with `leafray_ping` and no production access. In a clean synthetic project, use each client's documented scoped configuration and absolute paths, leaving global plugin credentials untouched. Verify initialize, discovery, strict argument rejection, deterministic nonce echo, stderr separation and timeout handling in a direct MCP harness. Verify Codex and Antigravity client discovery. A tool invocation via a client is contingent on verified included quota and tool confinement. If account or routing evidence is insufficient, record discovery separately from any inference-dependent result. Use a denied negative check without reading an external file.
-- **Stage 00-D** Connect the same adapter to the local worker on a disposable fixture project. Both clients must get the same revision and status. Test invalid IDs, out-of-project grants, expired capabilities, stale revisions, cancellation and concurrent duplicate enqueue. Only one preview may be admitted for a duplicate key.
-- Add project skills for request schemas, workflow examples and expected permission boundaries. A custom plugin becomes worthwhile for packaging the adapter, skills and controlled installation together across several maintained workspaces. Defer plugins until core contracts and versions stabilize. [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) · [Antigravity MCP](https://antigravity.google/docs/mcp/) · [Codex plugins](https://learn.chatgpt.com/docs/plugins) · [Antigravity plugins](https://antigravity.google/docs/cli/plugins/)
+Domain commands can later cover timeline, rendering, effects, motion graphics, audio, transcription, thumbnails, SEO, publishing, agent orchestration, resource management and quality assurance. Publishing remains a separate approval-controlled application boundary. Custom plugins add distribution value if several maintained workspaces benefit from installing the same adapter plus project skills. **Deferred** until that need is demonstrated. [Codex plugins](https://learn.chatgpt.com/docs/plugins) · [Antigravity plugins](https://antigravity.google/docs/cli/plugins/)

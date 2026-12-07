@@ -14,3 +14,9 @@ Stage 00-A findings remain recorded in [ENVIRONMENT.md](ENVIRONMENT.md). Stage 0
 | Publish policy | PROPOSED explicit manual approval or scoped, revocable prior consent. | Only enable after OAuth, quota, upload recovery and duplicate protection are proven. |
 
 Open questions and owners are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Test order and acceptance gates are in [PLANS.md](PLANS.md).
+
+## Stage 00-C decisions
+
+- **VERIFIED** Stage 00-B is checkpointed locally at `49f6af3`. Stage 00-C uses an isolated Python 3.12 environment, official MCP SDK 1.30.0, stdlib unittest and six read-only tools. One writer remains the design when mutable state is introduced in Stage 00-D.
+- **VERIFIED** Codex App Server discovery and direct nonce invocation, Antigravity ACP startup and six-schema discovery, and normal-profile Antigravity desktop discovery and live Hydrogen invocation of all six read-only tools via `%USERPROFILE%\.gemini\config\mcp_config.json`. Stage 00-C connectivity is complete; Stage 00-D remains pending explicit authorization. Use [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md) for the evidence and repeat steps.
+- **VERIFIED** The local-only D: root was checked before setup. Only project/media and temporary validation directories were needed. Log, cache, model and export directory names remain planned boundaries. The source repository was left in place.

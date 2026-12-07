@@ -1,0 +1,30 @@
+# Stage 00-C tests
+
+Run from the source checkout. The isolated Python 3.12 environment and synthetic fixture setup are described in [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md).
+
+```powershell
+$stageTemp = 'D:\LeafRayData\temp\stage00c'
+$env:TEMP = $stageTemp
+$env:TMP = $stageTemp
+$python = Join-Path $stageTemp '.venv\Scripts\python.exe'
+& $python -B -m unittest discover -s tests -v
+& $python -m pip check
+```
+
+**VERIFIED** 26 automated cases ran, 25 passed, and one was skipped on this Windows host. Windows refused symbolic-link creation with error 1314. The real junction and hard-link rejection tests passed. The test suite uses disposable fixture files and requires FFmpeg and FFprobe on PATH for the protocol/media cases.
+
+| Coverage | Evidence |
+| --- | --- |
+| Startup and shutdown | JSON-RPC initialization negotiated MCP 2025-11-25. Clean exit on client EOF and oversized line. Invalid startup rejected with a fixed stderr event. |
+| All six tools | Exact tool discovery, valid Draft 2020-12 input and output schemas, strict arguments, nonce echo, capability split, sanitized environment, project lookup, real synthetic probe. |
+| Boundary and sanitization | Parent traversal, Windows paths, URL/UNC/ADS inputs, unauthorized IDs, extra process arguments, symlink where supported, junction, hard link, missing media, digest mismatch, malformed input, sanitized error and stderr handling. |
+| FFprobe | H.264/AAC synthetic MP4 returned 160×90, 12 fps, mono, 1.0 s and the actual file size. Missing executables, timeout, oversized output, malformed media/metadata and failed processes were tested. |
+
+Client-specific validation is recorded separately in [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md). The automated suite does not require an account, network connection or model.
+
+## Persistent desktop configuration correction
+
+- **VERIFIED** The normal-profile CLI 1.5.25 lists enabled stdio `leafray`. The saved registration launches Python 3.12.10 with the absolute launcher and FFprobe paths, the checkout as working directory and the hashed synthetic fixture.
+- **VERIFIED** A targeted process test using the saved entry negotiated MCP 2025-11-25, returned exactly six read-only input/output schemas, echoed `desktop-config-stdio` in structured content, and exited cleanly with JSON-RPC on stdout.
+- **VERIFIED** After restarting the Antigravity desktop session on 2026-12-07, `%USERPROFILE%\.gemini\antigravity\mcp\leafray\` contains all six schema files, and all six read-only tools (`leafray_health`, `leafray_echo` with nonce `LEAFRAY-HYDROGEN-002`, `leafray_capabilities`, `leafray_environment_summary`, `leafray_project_status`, `leafray_media_probe`) were invoked live.
+- **VERIFIED** Re-ran the 26-case automated suite (`unittest discover -s tests -v`) on 2026-12-07: 26 tests ran in 22.074 s, 25 passed, 1 skipped (`test_symlink`: `Symlink unavailable (1314)`). `pip check` exited 0 with `No broken requirements found.`.
