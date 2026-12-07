@@ -8,6 +8,7 @@ import hashlib
 import msvcrt
 import os
 from pathlib import Path
+import struct
 import subprocess
 import time
 
@@ -15,7 +16,6 @@ import pywintypes
 import win32api
 import win32con
 import win32event
-import win32file
 import win32job
 import win32pipe
 import win32process
@@ -29,6 +29,10 @@ PINS = {
     "ffmpeg": "3ab4a9c404504ebff6662d6a48661db952f88ee7fb7d5949a711cad7a763b2cf",
     "ffprobe": "ff181a5b52664aae7a9f673c3a718440706b33511e8a3e38064ff4f21f1a7bed",
 }
+DEFAULT_JOB_MEMORY_BYTES = 768 * 1024 ** 2
+RENDER_JOB_MEMORY_BYTES = 1536 * 1024 ** 2
+DEFAULT_CPU_LIMIT_SECONDS = 60
+
 _kernel = ct.WinDLL("kernel32", use_last_error=True)
 _ptr = ct.c_void_p
 _size = ct.c_size_t
@@ -66,12 +70,13 @@ def setup_decoder_profile():
 
 
 class Startup(ct.Structure):
-    _fields_ = [("cb", w.DWORD), ("reserved", w.LPWSTR), ("desktop", w.LPWSTR),
-                ("title", w.LPWSTR)] + [(n, w.DWORD) for n in
-                ("x", "y", "width", "height", "cols", "rows", "fill", "flags")] + [
-                ("show", w.WORD), ("reserved_size", w.WORD), ("reserved2", _ptr),
-                ("stdin", w.HANDLE), ("stdout", w.HANDLE), ("stderr", w.HANDLE),
-                ("attributes", _ptr)]
+    _fields_ = [
+        ("cb", w.DWORD), ("reserved", w.LPWSTR), ("desktop", w.LPWSTR), ("title", w.LPWSTR),
+        ("x", w.DWORD), ("y", w.DWORD), ("width", w.DWORD), ("height", w.DWORD),
+        ("cols", w.DWORD), ("rows", w.DWORD), ("fill", w.DWORD), ("flags", w.DWORD),
+        ("show", w.WORD), ("cbReserved2", w.WORD), ("lpReserved2", _ptr),
+        ("stdin", w.HANDLE), ("stdout", w.HANDLE), ("stderr", w.HANDLE), ("attributes", _ptr),
+    ]
 
 
 class Process(ct.Structure):
@@ -89,29 +94,81 @@ def _checked(ok):
 
 
 @contextmanager
-def _launch(executable, args, stdin, stdout, stderr, cwd):
-    # Attach the job and lowbox token at creation, including during worker death.
+def _launch(
+    executable,
+    args,
+    stdin,
+    stdout,
+    stderr,
+    cwd,
+    *,
+    extra_inputs=(),
+    memory_limit_bytes=DEFAULT_JOB_MEMORY_BYTES,
+    cpu_limit_seconds=DEFAULT_CPU_LIMIT_SECONDS,
+    stats=None,
+):
+    # Attach the job, explicit handle list, CRT fd block (for fd:3..N), and lowbox token at creation.
     with ExitStack() as stack:
         job = win32job.CreateJobObject(None, "")
         stack.callback(job.Close)
         limits = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
         basic = limits["BasicLimitInformation"]
-        basic.update(ActiveProcessLimit=1, PerJobUserTimeLimit=60 * 10_000_000,
-                     LimitFlags=(win32job.JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
-                                 win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
-                                 win32job.JOB_OBJECT_LIMIT_JOB_MEMORY | win32job.JOB_OBJECT_LIMIT_JOB_TIME))
-        limits["JobMemoryLimit"] = 768 * 1024 ** 2
+        basic.update(
+            ActiveProcessLimit=1,
+            PerJobUserTimeLimit=cpu_limit_seconds * 10_000_000,
+            LimitFlags=(
+                win32job.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                | win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | win32job.JOB_OBJECT_LIMIT_JOB_MEMORY
+                | win32job.JOB_OBJECT_LIMIT_JOB_TIME
+            ),
+        )
+        limits["JobMemoryLimit"] = memory_limit_bytes
         win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, limits)
 
-        startup = Startup(cb=ct.sizeof(Startup), desktop="", flags=win32con.STARTF_USESTDHANDLES)
-        handles = (w.HANDLE * 3)()
         current = win32api.GetCurrentProcess()
-        for idx, (name, file) in enumerate(zip(("stdin", "stdout", "stderr"), (stdin, stdout, stderr))):
-            dup = win32api.DuplicateHandle(current, msvcrt.get_osfhandle(file.fileno()), current,
-                                           win32con.GENERIC_READ if name == "stdin" else win32con.GENERIC_WRITE, True, 0)
+        fd_specs = [(stdin, True), (stdout, False), (stderr, False), *[(f, True) for f in extra_inputs]]
+        count = len(fd_specs)
+        handles = (w.HANDLE * count)()
+        dup_ints = []
+        for idx, (file_obj, is_read) in enumerate(fd_specs):
+            dup = win32api.DuplicateHandle(
+                current,
+                msvcrt.get_osfhandle(file_obj.fileno()),
+                current,
+                win32con.GENERIC_READ if is_read else win32con.GENERIC_WRITE,
+                True,
+                0,
+            )
             stack.callback(dup.Close)
-            setattr(startup, name, int(dup))
             handles[idx] = int(dup)
+            dup_ints.append(int(dup))
+
+        reserved_buf = None
+        cb_reserved2 = 0
+        lp_reserved2 = None
+        if extra_inputs:
+            # Windows CRT _pioinfo inheritance layout: int32 count + N flag bytes + N uint64 handles.
+            reserved_bytes = (
+                struct.pack("<I", count)
+                + bytes([0x01] * count)
+                + struct.pack(f"<{count}Q", *dup_ints)
+            )
+            reserved_buf = ct.create_string_buffer(reserved_bytes)
+            cb_reserved2 = len(reserved_bytes)
+            lp_reserved2 = ct.addressof(reserved_buf)
+
+        startup = Startup(
+            cb=ct.sizeof(Startup),
+            desktop="",
+            flags=win32con.STARTF_USESTDHANDLES,
+            cbReserved2=cb_reserved2,
+            lpReserved2=lp_reserved2,
+            stdin=dup_ints[0],
+            stdout=dup_ints[1],
+            stderr=dup_ints[2],
+        )
+
         jobs = (w.HANDLE * 1)(int(job))
         attributes_to_set = [(0x20002, handles), (0x2000D, jobs)]
         sid = _ptr()
@@ -143,6 +200,15 @@ def _launch(executable, args, stdin, stdout, stderr, cwd):
         try:
             yield process.process
         finally:
+            if stats is not None:
+                try:
+                    info = win32job.QueryInformationJobObject(
+                        job, win32job.JobObjectExtendedLimitInformation
+                    )
+                    stats["peak_job_memory_bytes"] = int(info.get("PeakJobMemoryUsed", 0))
+                    stats["peak_process_memory_bytes"] = int(info.get("PeakProcessMemoryUsed", 0))
+                except pywintypes.error:
+                    pass
             win32job.TerminateJobObject(job, 1)
             win32event.WaitForSingleObject(process.process, 3000)
             win32api.CloseHandle(process.process)
@@ -154,26 +220,77 @@ def _verify_and_read_pinned(executable: Path, tool: str) -> None:
             raise WorkerError(WorkerFailure.DENIED)
 
 
-async def run_codec(tool, args, source, output, *, limit, cancel=None, timeout=45):
-    """Caller supplies validated, fixed argument templates and an already-open source."""
+async def run_codec_multi(
+    tool,
+    args,
+    inputs,
+    output,
+    *,
+    limit,
+    cancel=None,
+    timeout=60,
+    memory_limit_bytes=DEFAULT_JOB_MEMORY_BYTES,
+    cpu_limit_seconds=DEFAULT_CPU_LIMIT_SECONDS,
+    total_duration_us=0,
+    on_progress=None,
+    use_stdin_for_single=False,
+    stats=None,
+):
+    """Run pinned codec in AppContainer with inherited input handles (fd:0 or fd:3..N)."""
     if tool not in PINS:
         raise WorkerError(WorkerFailure.INVALID_INPUT)
     executable = BIN / (tool + ".exe")
     try:
         await asyncio.to_thread(_verify_and_read_pinned, executable, tool)
         read_fd, write_fd = os.pipe()
-        with (os.fdopen(read_fd, "rb", buffering=0) as reader,
-              os.fdopen(write_fd, "wb", buffering=0) as writer, open(os.devnull, "wb") as err):
-            source.seek(0)
-            with _launch(executable, args, source, writer, err, executable.parent) as proc:
+        err_read_fd = err_write_fd = None
+        if on_progress is not None:
+            err_read_fd, err_write_fd = os.pipe()
+        with ExitStack() as stack:
+            reader = stack.enter_context(os.fdopen(read_fd, "rb", buffering=0))
+            writer = stack.enter_context(os.fdopen(write_fd, "wb", buffering=0))
+            if err_read_fd is not None and err_write_fd is not None:
+                err_reader = stack.enter_context(os.fdopen(err_read_fd, "rb", buffering=0))
+                err_writer = stack.enter_context(os.fdopen(err_write_fd, "wb", buffering=0))
+                err_pipe = msvcrt.get_osfhandle(err_reader.fileno())
+            else:
+                err_reader = None
+                err_writer = stack.enter_context(open(os.devnull, "wb"))
+                err_pipe = None
+
+            for f in inputs:
+                f.seek(0)
+            if use_stdin_for_single and len(inputs) == 1:
+                stdin_file = inputs[0]
+                extra_inputs = ()
+            else:
+                stdin_file = stack.enter_context(open(os.devnull, "rb"))
+                extra_inputs = tuple(inputs)
+
+            t0 = time.monotonic()
+            with _launch(
+                executable,
+                args,
+                stdin_file,
+                writer,
+                err_writer,
+                executable.parent,
+                extra_inputs=extra_inputs,
+                memory_limit_bytes=memory_limit_bytes,
+                cpu_limit_seconds=cpu_limit_seconds,
+                stats=stats,
+            ) as proc:
                 pipe = msvcrt.get_osfhandle(reader.fileno())
-                deadline = time.monotonic() + timeout
+                deadline = t0 + timeout
                 total = 0
+                err_buf = b""
+                last_pct = -1.0
                 while True:
                     if cancel and cancel.is_set():
                         raise WorkerError(WorkerFailure.CANCELLED)
                     if time.monotonic() >= deadline:
                         raise WorkerError(WorkerFailure.TASK_TIMEOUT)
+
                     ended = win32event.WaitForSingleObject(proc, 0) == 0
                     available = win32pipe.PeekNamedPipe(pipe, 0)[1]
                     if available:
@@ -182,11 +299,47 @@ async def run_codec(tool, args, source, output, *, limit, cancel=None, timeout=4
                         if total > limit:
                             raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
                         output.write(data)
-                    elif ended:
+
+                    err_avail = 0
+                    if err_reader is not None and err_pipe is not None:
+                        err_avail = win32pipe.PeekNamedPipe(err_pipe, 0)[1]
+                        if err_avail:
+                            err_buf += err_reader.read(min(err_avail, 16 * 1024))
+                            while b"\n" in err_buf:
+                                line, err_buf = err_buf.split(b"\n", 1)
+                                text = line.decode("utf-8", "replace").strip()
+                                if text.startswith("out_time_us=") and total_duration_us > 0:
+                                    try:
+                                        us = int(text.split("=", 1)[1])
+                                        pct = max(0.0, min(0.95, us / total_duration_us))
+                                        if pct - last_pct >= 0.1:
+                                            last_pct = pct
+                                            await on_progress(pct, "rendering")
+                                    except ValueError:
+                                        pass
+
+                    if not available and not err_avail and ended:
+                        if stats is not None:
+                            stats["elapsed_seconds"] = round(time.monotonic() - t0, 4)
+                            stats["output_bytes"] = total
                         if win32process.GetExitCodeProcess(proc):
                             raise WorkerError(WorkerFailure.TASK_FAILED)
                         return
-                    else:
+                    if not available and not err_avail:
                         await asyncio.sleep(0.002)
     except (OSError, pywintypes.error):
         raise WorkerError(WorkerFailure.DENIED) from None
+
+
+async def run_codec(tool, args, source, output, *, limit, cancel=None, timeout=45):
+    """Single-input backwards-compatible wrapper using stdin (fd:0)."""
+    return await run_codec_multi(
+        tool,
+        args,
+        [source] if source is not None else [],
+        output,
+        limit=limit,
+        cancel=cancel,
+        timeout=timeout,
+        use_stdin_for_single=True,
+    )

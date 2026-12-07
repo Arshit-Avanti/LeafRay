@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import shutil
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -38,6 +38,11 @@ class SyntheticPreviewPayload(StrictPayload):
 
 class LocalRenderPayload(StrictPayload):
     asset_id: str = Field(pattern=r"^asset-[0-9a-f]{32}$")
+
+
+class TimelineRenderPayload(StrictPayload):
+    timeline_id: str = Field(pattern=r"^tl-[0-9a-f]{16}$")
+    mode: Literal["preview", "final"] = "final"
 
 
 class FailingTaskPayload(StrictPayload):
@@ -164,12 +169,17 @@ async def _handle_local_render(ctx: TaskContext, payload: LocalRenderPayload) ->
     return await ctx.media_store.render(ctx, payload.asset_id)
 
 
+async def _handle_timeline_render(ctx: TaskContext, payload: TimelineRenderPayload) -> dict[str, Any]:
+    return await ctx.media_store.render_timeline(ctx, payload.timeline_id, mode=payload.mode)
+
+
 class TaskRegistry:
     """Allowlist of registered, typed worker tasks."""
 
     def __init__(self) -> None:
         self._specs: dict[str, TaskSpec] = {}
         self.register(TaskSpec("local_render", "heavy", True, LocalRenderPayload, _handle_local_render))
+        self.register(TaskSpec("timeline_render", "heavy", True, TimelineRenderPayload, _handle_timeline_render))
         self.register(TaskSpec("noop_echo", "light", True, NoopEchoPayload, _handle_noop_echo))
         self.register(TaskSpec("synthetic_probe", "light", True, SyntheticProbePayload, _handle_synthetic_probe))
         self.register(TaskSpec("synthetic_preview", "heavy", True, SyntheticPreviewPayload, _handle_synthetic_preview))

@@ -2,7 +2,8 @@
 
 | Status | Finding | Follow-up |
 | --- | --- | --- |
-| VERIFIED | Stage 00-R closed the media isolation, AppContainer/Job Object, QSV+CPU fallback, Named Pipe auth/timeout, and crash-safe export reconciliation gaps for trusted operator workflows. Media submission over MCP/IPC remains closed by policy. | Ready with non-critical limitations for Stage 01 authorization. See [STAGE_00_R_REPORT.md](STAGE_00_R_REPORT.md). |
+| VERIFIED | Stage 00-R & Assignment 01/33 multi-clip video engine passed 60 tests (59 passed, 1 skipped `test_symlink`), `pip check` exited 0, with QSV/CPU 1080p renders, 540p proxies, and crash-safe publication verified. Media submission over MCP/IPC remains closed by policy. | Ready for Assignment 02/33 when explicitly authorized. See [ASSIGNMENT_01_REPORT.md](ASSIGNMENT_01_REPORT.md). |
+| UNVERIFIED | Sustained multi-minute 4K multi-stream saturation, long-clip audio drift over 30-minute exports, and consumer media player compatibility outside FFprobe/FFmpeg inspection. | Add extended duration/4K soak benchmarks when needed. |
 | VERIFIED | Limited free C: storage and 16 GiB shared RAM. C: and D: share one NVMe drive. The source lives in OneDrive. | Recheck the local D: root and verify proposed limits with realistic jobs. See [ARCHITECTURE.md](ARCHITECTURE.md). |
 | UNVERIFIED | Future sync or redirection of D:\LeafRayData and independent backup availability. | Stage 00-C validated the root at setup. Recheck before confidential use and use separately approved backup media if available. |
 | UNVERIFIED | GPU utilization, client/player interoperability, real VFR/4K/HDR output, long-run quality, speed and resource usage. | Expand the one-fixture evidence with repeated authorized tests. See [BENCHMARKS.md](BENCHMARKS.md). |

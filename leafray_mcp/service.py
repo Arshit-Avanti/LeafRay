@@ -176,3 +176,11 @@ class LeafRayService:
             "attempt_count": data["attempt_count"],
             "error_code": data["error_code"],
         }
+
+    async def timeline_list(self, project_id: str) -> dict:
+        return await self._call_worker("timeline_list", {"project_id": project_id})
+
+    async def timeline_status(self, project_id: str, timeline_id: str) -> dict:
+        return await self._call_worker(
+            "timeline_status", {"project_id": project_id, "timeline_id": timeline_id}
+        )

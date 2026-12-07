@@ -1,12 +1,12 @@
 # LeafRay SQLite Database Schema
 
-**VERIFIED** Schema version `2` lives outside OneDrive under `<data_root>\projects\leafray.sqlite3` (default `D:\LeafRayData\projects\leafray.sqlite3`) with `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`, and `PRAGMA busy_timeout = 5000`.
+**VERIFIED** Schema version `3` lives outside OneDrive under `<data_root>\projects\leafray.sqlite3` (default `D:\LeafRayData\projects\leafray.sqlite3`) with `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`, and `PRAGMA busy_timeout = 5000`.
 
 ## Tables
 
 | Table | Purpose |
 | --- | --- |
-| `schema_migrations` | Tracks applied migration versions and timestamps. |
+| `schema_migrations` | Tracks applied migration versions and timestamps (`v1`, `v2`, `v3`). |
 | `projects` | Project metadata, status (`active`, `archived`, `read_only_fixture`), monotonic `revision`, and `workspace_root`. |
 | `project_revisions` | Audit trail of every project revision increment with summary and actor. |
 | `jobs` | Durable job queue with state, priority (`0–100`), progress (`0.0–1.0`), retry budget, timeout, `resource_class`, lease, and result. |
@@ -17,7 +17,10 @@
 | `idempotency_records` | `(project_id, idempotency_key)` -> `request_hash` and `job_id` to prevent duplicate execution and detect conflicting reuse. |
 | `artifacts` | Validated output metadata (`artifact_id`, `project_id`, `job_id`, `kind`, `relative_path`, `sha256`, `size_bytes`, `created_at`). |
 | `worker_state` | Active worker PID, status, and heartbeat. |
-| `media_assets` | Schema v2 worker-owned manifest of imported immutable `.mp4` assets (`asset_id`, NTFS `file_identity`, `sha256`, `size_bytes`, `source_identity`, `streams_json`, `created_at`). |
+| `media_assets` | Schema v2/v3 worker-owned manifest of imported immutable assets (`asset_id`, NTFS `file_identity`, `sha256`, `size_bytes`, `source_identity`, `streams_json`, `created_at`, plus v3 `asset_kind`, `container_format`, `relative_path`, `has_video`, `has_audio`, `duration_seconds`). |
+| `media_proxies` | Schema v3 cached 540p H.264/AAC proxy metadata (`asset_id`, `project_id`, `relative_path`, `file_identity`, `sha256`, `size_bytes`, `width`, `height`, `fps`, `created_at`). |
+| `timelines` | Schema v3 project timeline state (`timeline_id`, `project_id`, `name`, monotonic `revision`, canonical `spec_json`, `spec_sha256`, `created_at`, `updated_at`). |
+| `timeline_revisions` | Schema v3 immutable revision history (`timeline_id`, `revision`, `spec_json`, `spec_sha256`, `summary`, `actor`, `created_at`). |
 | `export_intents` | Schema v2 durable two-phase export log (`job_id`, `stage_id`, `file_identity`, `state` in `rendering`/`validated`/`published`/`conflict`, `result_json`, `size_bytes`). |
 
 ## Backup and restore

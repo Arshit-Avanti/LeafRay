@@ -41,6 +41,7 @@ class Config:
         parser.add_argument("--ffprobe", required=True, type=Path)
         parser.add_argument("--worker-pipe", default=None)
         parser.add_argument("--worker-grant-file", type=Path, default=None)
+        parser.add_argument("--worker-endpoint-file", type=Path, default=None)
         parser.add_argument("--enable-worker-write-tools", action="store_true")
         args = parser.parse_args(argv)
         if not re.fullmatch(r"[0-9a-f]{64}", args.fixture_sha256):
@@ -89,6 +90,21 @@ class Config:
                     server_auth_key = bytes.fromhex(auth_hex)
                 except ValueError:
                     raise ToolFailure(Failure.INVALID_INPUT) from None
+            if args.worker_endpoint_file is not None:
+                ep_path = unlinked_path(args.worker_endpoint_file)
+                if not ep_path.is_file():
+                    raise ToolFailure(Failure.INVALID_INPUT)
+                try:
+                    ep_data = json.loads(ep_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    raise ToolFailure(Failure.INVALID_INPUT) from None
+                if expected_pid is None and isinstance(ep_data.get("expected_server_pid"), int):
+                    expected_pid = ep_data["expected_server_pid"]
+                if server_auth_key is None and isinstance(ep_data.get("server_auth_key_hex"), str):
+                    try:
+                        server_auth_key = bytes.fromhex(ep_data["server_auth_key_hex"])
+                    except ValueError:
+                        raise ToolFailure(Failure.INVALID_INPUT) from None
             worker_cfg = WorkerConfig(
                 pipe_name=args.worker_pipe,
                 grant_id=grant_id,
@@ -97,7 +113,7 @@ class Config:
                 expected_server_pid=expected_pid,
                 server_auth_key=server_auth_key,
             )
-        elif args.worker_grant_file is not None or args.enable_worker_write_tools:
+        elif args.worker_grant_file is not None or args.worker_endpoint_file is not None or args.enable_worker_write_tools:
             raise ToolFailure(Failure.INVALID_INPUT)
 
         return cls(FixtureWorkspace(root, args.fixture_sha256), executable, worker_cfg)

@@ -1,16 +1,27 @@
-"""Local CLI for operating the LeafRay Stage 00-D/00-R worker without external agents."""
+"""Local CLI for operating the LeafRay worker, media store, proxies, and timelines."""
 
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
 
 from .db import Database
 from .decoder import BIN, PINS, setup_decoder_profile
 from .errors import WorkerError, WorkerFailure, configure_worker_logging
-from .ipc import WorkerPipeServer
+from .ipc import (
+    WorkerPipeServer,
+    read_endpoint_descriptor,
+    remove_endpoint_descriptor,
+    write_endpoint_descriptor,
+)
 from .local_files import check_data_root, fingerprint, locked_reader
+from .timeline import ASPECT_PRESETS, ClipTransform, OutputProfile, TRANSITION_KINDS, TransitionSpec
 from .worker import LeafRayWorker
+
+
+def _default_endpoint_file(data_root: Path) -> Path:
+    return data_root / "projects" / "worker_endpoint.json"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -26,9 +37,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_proj.add_argument("--name", required=True)
     p_proj.add_argument("--workspace", type=Path, default=None)
 
-    p_imp = sub.add_parser("import-media", help="Import an operator-selected H.264/AAC MP4 into the worker media store.")
+    p_imp = sub.add_parser("import-media", help="Import an operator-selected video, audio, or image file into the worker media store.")
     p_imp.add_argument("--project-id", required=True)
     p_imp.add_argument("--source", type=Path, required=True)
+
+    p_list_m = sub.add_parser("list-media", help="List imported media assets and cached proxies for a project.")
+    p_list_m.add_argument("--project-id", required=True)
+
+    p_proxy = sub.add_parser("generate-proxy", help="Generate or reuse a cached 540p H.264/AAC proxy for a video asset.")
+    p_proxy.add_argument("--project-id", required=True)
+    p_proxy.add_argument("--asset-id", required=True)
 
     p_ren = sub.add_parser("local-render", help="Queue (and optionally execute) a bounded 6s H.264 render job for an imported asset.")
     p_ren.add_argument("--project-id", required=True)
@@ -36,11 +54,96 @@ def build_parser() -> argparse.ArgumentParser:
     p_ren.add_argument("--idempotency-key", default=None)
     p_ren.add_argument("--wait", action="store_true", help="Run the worker loop until the submitted job finishes.")
 
+    p_tl_c = sub.add_parser("timeline-create", help="Create a new versioned project timeline.")
+    p_tl_c.add_argument("--project-id", required=True)
+    p_tl_c.add_argument("--name", required=True)
+    p_tl_c.add_argument("--aspect-ratio", choices=["16:9", "9:16", "1:1", "custom"], default="16:9")
+    p_tl_c.add_argument("--width", type=int, default=None)
+    p_tl_c.add_argument("--height", type=int, default=None)
+    p_tl_c.add_argument("--fps", type=int, default=30)
+
+    p_tl_l = sub.add_parser("timeline-list", help="List timelines in a project.")
+    p_tl_l.add_argument("--project-id", required=True)
+
+    p_tl_s = sub.add_parser("timeline-show", help="Show the full JSON specification of a timeline.")
+    p_tl_s.add_argument("--project-id", required=True)
+    p_tl_s.add_argument("--timeline-id", required=True)
+
+    p_tl_add = sub.add_parser("timeline-add-clip", help="Append or place a clip onto a timeline track.")
+    p_tl_add.add_argument("--project-id", required=True)
+    p_tl_add.add_argument("--timeline-id", required=True)
+    p_tl_add.add_argument("--expected-revision", type=int, required=True)
+    p_tl_add.add_argument("--asset-id", required=True)
+    p_tl_add.add_argument("--track-index", type=int, default=0)
+    p_tl_add.add_argument("--audio-track", action="store_true")
+    p_tl_add.add_argument("--start-ms", type=int, default=None)
+    p_tl_add.add_argument("--in-ms", type=int, default=0)
+    p_tl_add.add_argument("--out-ms", type=int, default=None)
+    p_tl_add.add_argument("--scale-mode", choices=["fit", "fill", "stretch"], default="fit")
+    p_tl_add.add_argument("--opacity", type=float, default=1.0)
+    p_tl_add.add_argument("--x", type=int, default=0)
+    p_tl_add.add_argument("--y", type=int, default=0)
+    p_tl_add.add_argument("--width", type=int, default=None)
+    p_tl_add.add_argument("--height", type=int, default=None)
+    p_tl_add.add_argument("--transition", choices=list(TRANSITION_KINDS), default="hard_cut")
+    p_tl_add.add_argument("--transition-ms", type=int, default=0)
+    p_tl_add.add_argument("--volume", type=float, default=1.0)
+    p_tl_add.add_argument("--muted", action="store_true")
+    p_tl_add.add_argument("--fade-in-ms", type=int, default=0)
+    p_tl_add.add_argument("--fade-out-ms", type=int, default=0)
+
+    p_tl_trim = sub.add_parser("timeline-trim-clip", help="Update in/out trim bounds (and optional placement) of a clip.")
+    p_tl_trim.add_argument("--project-id", required=True)
+    p_tl_trim.add_argument("--timeline-id", required=True)
+    p_tl_trim.add_argument("--expected-revision", type=int, required=True)
+    p_tl_trim.add_argument("--clip-id", required=True)
+    p_tl_trim.add_argument("--in-ms", type=int, required=True)
+    p_tl_trim.add_argument("--out-ms", type=int, required=True)
+    p_tl_trim.add_argument("--start-ms", type=int, default=None)
+
+    p_tl_split = sub.add_parser("timeline-split-clip", help="Split a video clip into two sequential clips at an offset.")
+    p_tl_split.add_argument("--project-id", required=True)
+    p_tl_split.add_argument("--timeline-id", required=True)
+    p_tl_split.add_argument("--expected-revision", type=int, required=True)
+    p_tl_split.add_argument("--clip-id", required=True)
+    p_tl_split.add_argument("--split-offset-ms", type=int, required=True)
+
+    p_tl_ord = sub.add_parser("timeline-reorder", help="Reorder clips on a timeline video track.")
+    p_tl_ord.add_argument("--project-id", required=True)
+    p_tl_ord.add_argument("--timeline-id", required=True)
+    p_tl_ord.add_argument("--expected-revision", type=int, required=True)
+    p_tl_ord.add_argument("--track-index", type=int, default=0)
+    p_tl_ord.add_argument("--clip-ids", nargs="+", required=True)
+
+    p_tl_tr = sub.add_parser("timeline-set-transition", help="Set incoming transition on a base-track clip.")
+    p_tl_tr.add_argument("--project-id", required=True)
+    p_tl_tr.add_argument("--timeline-id", required=True)
+    p_tl_tr.add_argument("--expected-revision", type=int, required=True)
+    p_tl_tr.add_argument("--clip-id", required=True)
+    p_tl_tr.add_argument("--transition", choices=list(TRANSITION_KINDS), required=True)
+    p_tl_tr.add_argument("--transition-ms", type=int, default=0)
+
+    p_tl_r = sub.add_parser("render-timeline", help="Queue (and optionally execute) a preview or final timeline render.")
+    p_tl_r.add_argument("--project-id", required=True)
+    p_tl_r.add_argument("--timeline-id", required=True)
+    p_tl_r.add_argument("--mode", choices=["preview", "final"], default="final")
+    p_tl_r.add_argument("--idempotency-key", default=None)
+    p_tl_r.add_argument("--wait", action="store_true")
+
+    p_js = sub.add_parser("job-status", help="Inspect worker job status, progress, events, and result.")
+    p_js.add_argument("--job-id", required=True)
+
+    p_jc = sub.add_parser("job-cancel", help="Request cancellation of a queued or running job.")
+    p_jc.add_argument("--project-id", required=True)
+    p_jc.add_argument("--job-id", required=True)
+
     p_grant = sub.add_parser("issue-grant", help="Issue a scoped permission grant for a client.")
     p_grant.add_argument("--client-id", required=True)
     p_grant.add_argument("--project-id", required=True)
     p_grant.add_argument("--scopes", nargs="+", required=True)
     p_grant.add_argument("--ttl-seconds", type=int, default=3600)
+    p_grant.add_argument("--endpoint-file", type=Path, default=None)
+    p_grant.add_argument("--no-endpoint-file", action="store_true")
 
     p_rev = sub.add_parser("revoke-grant", help="Revoke an existing grant.")
     p_rev.add_argument("--grant-id", required=True)
@@ -53,7 +156,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_srv = sub.add_parser("serve", help="Run worker execution loop and Named Pipe IPC server.")
     p_srv.add_argument("--pipe-name", default=r"\\.\pipe\leafray_worker_dev")
+    p_srv.add_argument("--endpoint-file", type=Path, default=None)
     return parser
+
+
+def _wait_worker(worker: LeafRayWorker, timeout_seconds: float = 180.0) -> None:
+    async def _run_wait():
+        worker.startup()
+        try:
+            await worker.drain_until_idle(timeout_seconds=timeout_seconds)
+        finally:
+            worker.shutdown_sync()
+
+    asyncio.run(_run_wait())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -75,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         restored = Database.restore_from(args.source, args.data_root / "projects" / "leafray.sqlite3")
         print(json.dumps({"restored": True, "integrity_ok": restored.integrity_check()}))
         return 0
+
     worker = LeafRayWorker(data_root=args.data_root)
 
     if args.command == "health":
@@ -86,12 +202,24 @@ def main(argv: list[str] | None = None) -> int:
             workspace = args.data_root / "projects" / args.project_id
         else:
             workspace = args.workspace
-        print(json.dumps(worker.repo.create_project(
-            project_id=args.project_id, name=args.name, workspace_root=workspace
-        ), indent=2))
+        print(
+            json.dumps(
+                worker.repo.create_project(
+                    project_id=args.project_id, name=args.name, workspace_root=workspace
+                ),
+                indent=2,
+            )
+        )
         return 0
     if args.command == "import-media":
         res = asyncio.run(worker.media.import_file(args.project_id, args.source))
+        print(json.dumps(res, indent=2))
+        return 0
+    if args.command == "list-media":
+        print(json.dumps({"assets": worker.media.list_assets(args.project_id)}, indent=2))
+        return 0
+    if args.command == "generate-proxy":
+        res = asyncio.run(worker.media.ensure_proxy(args.project_id, args.asset_id))
         print(json.dumps(res, indent=2))
         return 0
     if args.command == "local-render":
@@ -102,21 +230,141 @@ def main(argv: list[str] | None = None) -> int:
             idempotency_key=args.idempotency_key,
         )
         if args.wait:
-            async def _run_wait():
-                worker.startup()
-                try:
-                    await worker.drain_until_idle(timeout_seconds=60.0)
-                finally:
-                    worker.shutdown_sync()
-            asyncio.run(_run_wait())
+            _wait_worker(worker, timeout_seconds=90.0)
             job = worker.scheduler.get_job(job["job_id"])
         print(json.dumps(job, indent=2))
         return 0
+    if args.command == "timeline-create":
+        if args.aspect_ratio == "custom":
+            if not args.width or not args.height:
+                raise WorkerError(WorkerFailure.INVALID_INPUT)
+            w, h = args.width, args.height
+        else:
+            default_w, default_h = ASPECT_PRESETS[args.aspect_ratio]["final"]
+            w = args.width or default_w
+            h = args.height or default_h
+        prof = OutputProfile(aspect_ratio=args.aspect_ratio, width=w, height=h, fps=args.fps)
+        print(
+            json.dumps(
+                worker.timelines.create_timeline(
+                    project_id=args.project_id, name=args.name, output_profile=prof
+                ),
+                indent=2,
+            )
+        )
+        return 0
+    if args.command == "timeline-list":
+        print(json.dumps({"timelines": worker.timelines.list_timelines(args.project_id)}, indent=2))
+        return 0
+    if args.command == "timeline-show":
+        print(json.dumps(worker.timelines.get_timeline(args.project_id, args.timeline_id), indent=2))
+        return 0
+    if args.command == "timeline-add-clip":
+        transform = ClipTransform(
+            scale_mode=args.scale_mode,
+            opacity=args.opacity,
+            x=args.x,
+            y=args.y,
+            width=args.width,
+            height=args.height,
+        )
+        trans = TransitionSpec(kind=args.transition, duration_ms=args.transition_ms)
+        tl = worker.timelines.add_clip(
+            project_id=args.project_id,
+            timeline_id=args.timeline_id,
+            expected_revision=args.expected_revision,
+            asset_id=args.asset_id,
+            track_index=args.track_index,
+            start_ms=args.start_ms,
+            in_ms=args.in_ms,
+            out_ms=args.out_ms,
+            transform=transform,
+            transition_in=trans,
+            volume=args.volume,
+            muted=args.muted,
+            fade_in_ms=args.fade_in_ms,
+            fade_out_ms=args.fade_out_ms,
+            is_audio_track=args.audio_track,
+        )
+        print(json.dumps(tl, indent=2))
+        return 0
+    if args.command == "timeline-trim-clip":
+        tl = worker.timelines.trim_clip(
+            project_id=args.project_id,
+            timeline_id=args.timeline_id,
+            expected_revision=args.expected_revision,
+            clip_id=args.clip_id,
+            in_ms=args.in_ms,
+            out_ms=args.out_ms,
+            start_ms=args.start_ms,
+        )
+        print(json.dumps(tl, indent=2))
+        return 0
+    if args.command == "timeline-split-clip":
+        tl = worker.timelines.split_clip(
+            project_id=args.project_id,
+            timeline_id=args.timeline_id,
+            expected_revision=args.expected_revision,
+            clip_id=args.clip_id,
+            split_offset_ms=args.split_offset_ms,
+        )
+        print(json.dumps(tl, indent=2))
+        return 0
+    if args.command == "timeline-reorder":
+        tl = worker.timelines.reorder_clips(
+            project_id=args.project_id,
+            timeline_id=args.timeline_id,
+            expected_revision=args.expected_revision,
+            clip_ids=args.clip_ids,
+            track_index=args.track_index,
+        )
+        print(json.dumps(tl, indent=2))
+        return 0
+    if args.command == "timeline-set-transition":
+        tl = worker.timelines.set_transition(
+            project_id=args.project_id,
+            timeline_id=args.timeline_id,
+            expected_revision=args.expected_revision,
+            clip_id=args.clip_id,
+            kind=args.transition,
+            duration_ms=args.transition_ms,
+        )
+        print(json.dumps(tl, indent=2))
+        return 0
+    if args.command == "render-timeline":
+        job = worker.scheduler.submit_job(
+            project_id=args.project_id,
+            task_type="timeline_render",
+            payload={"timeline_id": args.timeline_id, "mode": args.mode},
+            idempotency_key=args.idempotency_key,
+            timeout_seconds=300.0,
+        )
+        if args.wait:
+            _wait_worker(worker, timeout_seconds=300.0)
+            job = worker.scheduler.get_job(job["job_id"])
+        print(json.dumps(job, indent=2))
+        return 0
+    if args.command == "job-status":
+        print(json.dumps(worker.scheduler.get_job(args.job_id), indent=2))
+        return 0
+    if args.command == "job-cancel":
+        print(json.dumps(worker.scheduler.request_cancel(args.job_id, project_id=args.project_id), indent=2))
+        return 0
     if args.command == "issue-grant":
-        print(json.dumps(worker.permissions.issue_grant(
-            client_id=args.client_id, project_id=args.project_id,
-            scopes=args.scopes, ttl_seconds=args.ttl_seconds
-        ), indent=2))
+        grant = worker.permissions.issue_grant(
+            client_id=args.client_id,
+            project_id=args.project_id,
+            scopes=args.scopes,
+            ttl_seconds=args.ttl_seconds,
+        )
+        if not args.no_endpoint_file:
+            ep_path = args.endpoint_file or _default_endpoint_file(args.data_root)
+            if ep_path.is_file():
+                ep = read_endpoint_descriptor(ep_path)
+                grant["pipe_name"] = ep["pipe_name"]
+                grant["expected_server_pid"] = ep["expected_server_pid"]
+                grant["server_auth_key_hex"] = ep["server_auth_key"].hex()
+        print(json.dumps(grant, indent=2))
         return 0
     if args.command == "revoke-grant":
         worker.permissions.revoke_grant(args.grant_id)
@@ -128,13 +376,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "serve":
         pipe_server = WorkerPipeServer(worker, args.pipe_name)
+        ep_path = args.endpoint_file or _default_endpoint_file(args.data_root)
         worker.startup()
         try:
             pipe_server.start()
+            write_endpoint_descriptor(
+                ep_path,
+                pipe_name=pipe_server.pipe_name,
+                pid=os.getpid(),
+                server_auth_key=pipe_server.server_auth_key,
+            )
             asyncio.run(worker.run_loop())
         except KeyboardInterrupt:
             worker.stop()
         finally:
+            remove_endpoint_descriptor(ep_path)
             pipe_server.stop()
             worker.shutdown_sync()
         return 0

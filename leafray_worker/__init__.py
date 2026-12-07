@@ -1,4 +1,4 @@
-"""LeafRay Stage 00-D persistent local worker and shared state foundation."""
+"""LeafRay persistent local worker, timeline engine, and shared state foundation."""
 
-WORKER_VERSION = "0.1.0"
-SCHEMA_VERSION = 2
+WORKER_VERSION = "0.2.0"
+SCHEMA_VERSION = 3

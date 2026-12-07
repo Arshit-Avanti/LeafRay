@@ -17,6 +17,7 @@ from .resources import ResourceManager, ResourcePolicy
 from .scheduler import JobScheduler
 from .security import PermissionManager
 from .tasks import TaskContext, TaskRegistry
+from .timeline import TimelineRepository
 
 
 class LeafRayWorker:
@@ -38,6 +39,7 @@ class LeafRayWorker:
         self.permissions = PermissionManager(self.db)
         self.resources = ResourceManager(self.data_root / "temp" / "jobs", policy=policy)
         self.repo = ProjectRepository(self.db)
+        self.timelines = TimelineRepository(self.db)
         self.media = MediaStore(self.repo, self.data_root)
         self.registry = TaskRegistry()
         self.scheduler = JobScheduler(self.db, self.registry, self.worker_id, lease_seconds=lease_seconds)
@@ -125,6 +127,40 @@ class LeafRayWorker:
             grant_id=grant_id, token=token, project_id=project_id, required_scope="project:read"
         )
         return self.repo.get_project(project_id)
+
+    @staticmethod
+    def _summarize_timeline(tl: dict[str, Any]) -> dict[str, Any]:
+        spec = tl["spec"]
+        clip_count = sum(len(vt["clips"]) for vt in spec["video_tracks"]) + sum(
+            len(at["clips"]) for at in spec["audio_tracks"]
+        )
+        return {
+            "timeline_id": tl["timeline_id"],
+            "project_id": tl["project_id"],
+            "name": tl["name"],
+            "revision": tl["revision"],
+            "spec_sha256": tl["spec_sha256"],
+            "total_duration_ms": tl["total_duration_ms"],
+            "output": spec["output"],
+            "video_track_count": len(spec["video_tracks"]),
+            "audio_track_count": len(spec["audio_tracks"]),
+            "clip_count": clip_count,
+            "updated_at": tl["updated_at"],
+        }
+
+    def client_timeline_list(self, *, grant_id: str, token: str, project_id: str) -> list[dict[str, Any]]:
+        self.permissions.authorize(
+            grant_id=grant_id, token=token, project_id=project_id, required_scope="project:read"
+        )
+        return [self._summarize_timeline(tl) for tl in self.timelines.list_timelines(project_id)]
+
+    def client_timeline_get(
+        self, *, grant_id: str, token: str, project_id: str, timeline_id: str
+    ) -> dict[str, Any]:
+        self.permissions.authorize(
+            grant_id=grant_id, token=token, project_id=project_id, required_scope="project:read"
+        )
+        return self._summarize_timeline(self.timelines.get_timeline(project_id, timeline_id))
 
     def client_advance_revision(
         self, *, grant_id: str, token: str, project_id: str, expected_revision: int, summary: str
@@ -243,7 +279,7 @@ class LeafRayWorker:
                 spec.handler(ctx, validated_payload),
                 timeout=job["timeout_seconds"],
             )
-            if job["task_type"] == "local_render":
+            if job["task_type"] in ("local_render", "timeline_render"):
                 self.media.reconcile(self.scheduler, job_id)
                 reconciled = True
                 return
@@ -292,7 +328,7 @@ class LeafRayWorker:
                 await proc.wait()
             self._cancel_events.pop(job_id, None)
             self._active_procs.pop(job_id, None)
-            if job["task_type"] == "local_render" and not reconciled:
+            if job["task_type"] in ("local_render", "timeline_render") and not reconciled:
                 self.media.reconcile(self.scheduler, job_id)
             self.resources.release(resource_class)
             if temp_dir is not None:

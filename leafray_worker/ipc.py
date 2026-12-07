@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+from pathlib import Path
 import secrets
 import threading
 import time
@@ -45,6 +46,7 @@ Identifier = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[a-z][
 GrantId = Annotated[str, Field(min_length=1, max_length=64)]
 TokenStr = Annotated[str, Field(min_length=1, max_length=256)]
 JobId = Annotated[str, Field(min_length=5, max_length=40, pattern=r"^job-[a-f0-9]+$")]
+TimelineId = Annotated[str, Field(min_length=5, max_length=32, pattern=r"^tl-[a-f0-9]{16}$")]
 
 
 class StrictIPCModel(BaseModel):
@@ -101,6 +103,13 @@ class JobListParams(StrictIPCModel):
     project_id: Identifier
     status: str | None = Field(default=None, max_length=32)
     limit: int = Field(default=50, ge=1, le=100)
+
+
+class TimelineLookupParams(StrictIPCModel):
+    grant_id: GrantId
+    token: TokenStr
+    project_id: Identifier
+    timeline_id: TimelineId
 
 
 class IPCEnvelope(StrictIPCModel):
@@ -266,7 +275,7 @@ def _dispatch_request(
         )
 
     if method == "job_submit":
-        if raw_params.get("task_type") in ("synthetic_probe", "synthetic_preview", "local_render"):
+        if raw_params.get("task_type") in ("synthetic_probe", "synthetic_preview", "local_render", "timeline_render"):
             # Fixture-only and media-store handlers require operator-controlled storage.
             raise WorkerError(WorkerFailure.DENIED)
         try:
@@ -319,6 +328,26 @@ def _dispatch_request(
             raise WorkerError(WorkerFailure.INVALID_INPUT) from None
         return worker.client_cancel_job(
             grant_id=p.grant_id, token=p.token, project_id=p.project_id, job_id=p.job_id
+        )
+
+    if method == "timeline_list":
+        try:
+            p = ProjectStatusParams.model_validate(raw_params)
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        return {
+            "timelines": worker.client_timeline_list(
+                grant_id=p.grant_id, token=p.token, project_id=p.project_id
+            )
+        }
+
+    if method == "timeline_status":
+        try:
+            p = TimelineLookupParams.model_validate(raw_params)
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        return worker.client_timeline_get(
+            grant_id=p.grant_id, token=p.token, project_id=p.project_id, timeline_id=p.timeline_id
         )
 
     raise WorkerError(WorkerFailure.INVALID_INPUT)
@@ -496,6 +525,57 @@ class WorkerPipeServer:
                     pass
 
 
+def write_endpoint_descriptor(
+    endpoint_path: Path,
+    *,
+    pipe_name: str,
+    pid: int,
+    server_auth_key: bytes,
+) -> Path:
+    """Persist active IPC server endpoint identity and HMAC auth key atomically."""
+    endpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = endpoint_path.with_suffix(".tmp")
+    payload = {
+        "pipe_name": pipe_name,
+        "expected_server_pid": pid,
+        "server_auth_key_hex": server_auth_key.hex(),
+    }
+    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    os.replace(tmp, endpoint_path)
+    return endpoint_path
+
+
+def read_endpoint_descriptor(endpoint_path: Path) -> dict[str, Any]:
+    """Load and validate a worker endpoint descriptor."""
+    try:
+        data = json.loads(endpoint_path.read_text(encoding="utf-8"))
+        pipe_name = data["pipe_name"]
+        pid = int(data["expected_server_pid"])
+        auth_hex = data["server_auth_key_hex"]
+        if (
+            not isinstance(pipe_name, str)
+            or not pipe_name.startswith(r"\\.\pipe\leafray_")
+            or pid <= 0
+            or not isinstance(auth_hex, str)
+            or len(auth_hex) != 64
+        ):
+            raise ValueError
+        return {
+            "pipe_name": pipe_name,
+            "expected_server_pid": pid,
+            "server_auth_key": bytes.fromhex(auth_hex),
+        }
+    except (OSError, KeyError, TypeError, ValueError):
+        raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+
+
+def remove_endpoint_descriptor(endpoint_path: Path) -> None:
+    try:
+        endpoint_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 class WorkerPipeClient:
     """Overlapped same-user Named Pipe client verifying server identity before sending grants."""
 
@@ -515,6 +595,23 @@ class WorkerPipeClient:
         self.expected_server_image = expected_server_image
         self.server_auth_key = server_auth_key
         self.timeout_ms = timeout_ms
+
+    @classmethod
+    def from_endpoint_file(
+        cls,
+        endpoint_path: Path,
+        *,
+        expected_server_image: str | None = None,
+        timeout_ms: int = DEFAULT_IPC_TIMEOUT_MS,
+    ) -> "WorkerPipeClient":
+        info = read_endpoint_descriptor(endpoint_path)
+        return cls(
+            info["pipe_name"],
+            expected_server_pid=info["expected_server_pid"],
+            expected_server_image=expected_server_image,
+            server_auth_key=info["server_auth_key"],
+            timeout_ms=timeout_ms,
+        )
 
     def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         payload = json.dumps({"method": method, "params": params or {}}).encode("utf-8")

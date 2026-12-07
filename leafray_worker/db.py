@@ -164,6 +164,50 @@ MIGRATIONS: list[tuple[int, str, str]] = [
             result_json TEXT, size_bytes INTEGER
         );
     """),
+    (3, "Multi-format media assets, 540p proxies, and versioned project timelines.", """
+        ALTER TABLE media_assets ADD COLUMN asset_kind TEXT NOT NULL DEFAULT 'video';
+        ALTER TABLE media_assets ADD COLUMN container_format TEXT NOT NULL DEFAULT 'mov';
+        ALTER TABLE media_assets ADD COLUMN relative_path TEXT NOT NULL DEFAULT '';
+        ALTER TABLE media_assets ADD COLUMN has_video INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE media_assets ADD COLUMN has_audio INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE media_assets ADD COLUMN duration_seconds REAL NOT NULL DEFAULT 0.0;
+
+        CREATE TABLE IF NOT EXISTS media_proxies (
+            asset_id TEXT PRIMARY KEY REFERENCES media_assets(asset_id) ON DELETE CASCADE,
+            project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+            relative_path TEXT NOT NULL,
+            file_identity TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            width INTEGER NOT NULL,
+            height INTEGER NOT NULL,
+            fps REAL NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS timelines (
+            timeline_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+            spec_json TEXT NOT NULL,
+            spec_sha256 TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS timeline_revisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timeline_id TEXT NOT NULL REFERENCES timelines(timeline_id) ON DELETE CASCADE,
+            revision INTEGER NOT NULL CHECK (revision >= 1),
+            spec_json TEXT NOT NULL,
+            spec_sha256 TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (timeline_id, revision)
+        );
+    """),
 
 ]
 

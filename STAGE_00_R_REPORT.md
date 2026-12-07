@@ -50,7 +50,13 @@ All critical and high-severity defects identified in [FOUNDATION_AUDIT.md](FOUND
 - **INTENTIONAL POLICY RESTRICTION**: Media task submission (`local_render`, `synthetic_probe`, `synthetic_preview`) remains closed over MCP/IPC and restricted to the operator CLI/worker boundary.
 - **BLOCKED**: Redistribution of GPL-enabled FFmpeg builds pending license/codec review; paid APIs/billing and private footage on unpaid Gemini remain blocked.
 
-## 5. Handover for Codex Independent Verification
+## 5. Changed Files & Local Git Checkpoint
+- **Code & Test Checkpoint**: `b3cc06b` on `main` (`Complete LeafRay Stage 00-R critical foundation remediation`, 25 files changed, ₹0 expenditure, no remote pushed).
+- **Created**: `STAGE_00_R_REPORT.md`, `leafray_worker/decoder.py`, `leafray_worker/local_files.py`, `leafray_worker/media_store.py`, `leafray_worker/publication.py`, `tests/test_stage00r.py`.
+- **Modified**: `leafray_worker/__init__.py`, `leafray_worker/cli.py`, `leafray_worker/db.py`, `leafray_worker/ipc.py`, `leafray_worker/repository.py`, `leafray_worker/scheduler.py`, `leafray_worker/security.py`, `leafray_worker/tasks.py`, `leafray_worker/worker.py`, `leafray_mcp/config.py`, `leafray_mcp/service.py`, `DATABASE_SCHEMA.md`, `DECISIONS.md`, `JOB_LIFECYCLE.md`, `KNOWN_ISSUES.md`, `PROGRESS.md`, `SECURITY.md`, `TESTING.md`, `WORKER_ARCHITECTURE.md`.
+- **Preserved Pre-Modification Snapshot**: `D:\LeafRayData\temp\stage00r_astra_snapshot` (`astra.patch`, Astra modules, and removed stray files).
+
+## 6. Handover for Codex Independent Verification
 1. Inspect the Stage 00-R commit on `main` (and optional preserved snapshot at `D:\LeafRayData\temp\stage00r_astra_snapshot`).
 2. Run the full suite from repo root:
    ```powershell

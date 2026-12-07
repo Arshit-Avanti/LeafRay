@@ -132,6 +132,29 @@ class JobListResult(StrictModel):
     jobs: list[JobSummaryResult]
 
 
+class TimelineLookupArgs(StrictModel):
+    project_id: Identifier
+    timeline_id: str = Field(min_length=5, max_length=32, pattern=r"^tl-[a-f0-9]{16}$")
+
+
+class TimelineSummaryResult(StrictModel):
+    timeline_id: str
+    project_id: Identifier
+    name: str
+    revision: int
+    spec_sha256: str
+    total_duration_ms: int
+    output: dict[str, object]
+    video_track_count: int
+    audio_track_count: int
+    clip_count: int
+    updated_at: str
+
+
+class TimelineListResult(StrictModel):
+    timelines: list[TimelineSummaryResult]
+
+
 @dataclass(frozen=True)
 class Tool:
     schema: types.Tool
@@ -163,6 +186,10 @@ def register(service: LeafRayService) -> dict[str, Tool]:
              JobSummaryResult, service.job_status, True),
             ("job_list", "List jobs for an authorized project from the shared worker.", JobListArgs,
              JobListResult, service.job_list, True),
+            ("timeline_list", "List project timelines from the shared worker (read-only).", ProjectArgs,
+             TimelineListResult, service.timeline_list, True),
+            ("timeline_status", "Read timeline summary and output profile from the shared worker.", TimelineLookupArgs,
+             TimelineSummaryResult, service.timeline_status, True),
         ])
         if service.config.worker.enable_write_tools:
             specs.extend([
