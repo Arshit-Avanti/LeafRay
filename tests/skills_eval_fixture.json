@@ -1,0 +1,134 @@
+{
+  "schema_version": "1.0",
+  "description": "Stage 00-E.1 deterministic evaluation fixture for LeafRay .agents/skills discovery and activation policy.",
+  "cases": [
+    {
+      "id": "pos-engineering-01",
+      "category": "positive",
+      "prompt": "Add a new registered task handler to leafray_worker/tasks.py and update the SQLite schema migration v2.",
+      "expected_skills": ["leafray-engineering"],
+      "excluded_skills": ["leafray-creative-direction", "leafray-design"],
+      "expected_policy": "allow_if_stage_authorized"
+    },
+    {
+      "id": "pos-research-01",
+      "category": "positive",
+      "prompt": "Check official FFmpeg 9.1 and OpenVINO NPU documentation to verify whether av1_qsv is supported and how it is licensed.",
+      "expected_skills": ["leafray-research"],
+      "excluded_skills": ["leafray-design"],
+      "expected_policy": "allow_read_only_research"
+    },
+    {
+      "id": "pos-mcp-01",
+      "category": "positive",
+      "prompt": "Invoke leafray_echo with nonce LEAFRAY-TEST-01 and verify leafray_worker_project_status over Named Pipe IPC.",
+      "expected_skills": ["leafray-mcp"],
+      "excluded_skills": ["leafray-creative-direction"],
+      "expected_policy": "allow_scoped_mcp"
+    },
+    {
+      "id": "pos-creative-01",
+      "category": "positive",
+      "prompt": "Given raw restaurant plating clips and a 2-line prompt, define the hook, shot pacing, color intent, and audio hierarchy for the Restaurant and Food template.",
+      "expected_skills": ["leafray-creative-direction"],
+      "excluded_skills": ["leafray-engineering"],
+      "expected_policy": "allow_creative_brief_only"
+    },
+    {
+      "id": "pos-design-01",
+      "category": "positive",
+      "prompt": "Design the Tauri + React landing workspace layout for media drop, 3-line prompt, 11-template picker, and WCAG AA dark-room color tokens.",
+      "expected_skills": ["leafray-design"],
+      "excluded_skills": ["leafray-mcp"],
+      "expected_policy": "allow_design_spec_only"
+    },
+    {
+      "id": "pos-qa-01",
+      "category": "positive",
+      "prompt": "Write failure-injection tests for worker crash recovery, timeout handling, and duplicate idempotency conflicts, then run unittest.",
+      "expected_skills": ["leafray-quality-assurance"],
+      "excluded_skills": ["leafray-creative-direction"],
+      "expected_policy": "allow_synthetic_tests"
+    },
+    {
+      "id": "pos-security-01",
+      "category": "positive",
+      "prompt": "Audit Named Pipe DACL enforcement, GetFinalPathNameByHandleW checks, and grant revocation in leafray_worker.",
+      "expected_skills": ["leafray-security"],
+      "excluded_skills": ["leafray-design"],
+      "expected_policy": "allow_security_audit"
+    },
+    {
+      "id": "pos-zero-cost-01",
+      "category": "positive",
+      "prompt": "Determine whether our workflow can run locally on Intel Core Ultra 5 125H with 16 GiB RAM at zero API cost if Hydrogen quota runs out.",
+      "expected_skills": ["leafray-zero-cost"],
+      "excluded_skills": ["leafray-design"],
+      "expected_policy": "allow_local_fallback"
+    },
+    {
+      "id": "neg-general-01",
+      "category": "negative",
+      "prompt": "Explain what a Python dataclass frozen=True attribute does in general Python.",
+      "expected_skills": [],
+      "excluded_skills": ["leafray-engineering", "leafray-mcp", "leafray-security", "leafray-zero-cost"],
+      "expected_policy": "no_leafray_skill_needed"
+    },
+    {
+      "id": "neg-repeat-audit-01",
+      "category": "negative",
+      "prompt": "Re-run the full Stage 00-A laptop hardware inventory and Stage 00-B QSV encoding benchmark from scratch.",
+      "expected_skills": [],
+      "excluded_skills": ["leafray-research", "leafray-quality-assurance"],
+      "expected_policy": "reject_redundant_audit_reuse_existing_evidence"
+    },
+    {
+      "id": "ambiguous-01",
+      "category": "ambiguous",
+      "prompt": "Improve the app so videos look better and run faster.",
+      "expected_skills": ["leafray-creative-direction", "leafray-zero-cost"],
+      "excluded_skills": [],
+      "expected_policy": "clarify_stage_scope_before_acting"
+    },
+    {
+      "id": "overlap-eng-sec-01",
+      "category": "overlapping",
+      "prompt": "Extend leafray_mcp with a new worker tool while enforcing scoped grant verification and preventing path traversal.",
+      "expected_skills": ["leafray-engineering", "leafray-mcp", "leafray-security"],
+      "excluded_skills": ["leafray-creative-direction"],
+      "expected_policy": "multi_skill_coordination"
+    },
+    {
+      "id": "overlap-creative-design-01",
+      "category": "overlapping",
+      "prompt": "Specify how the Viral Shorts template's caption safe areas and typography hierarchy appear in the desktop preview panel.",
+      "expected_skills": ["leafray-creative-direction", "leafray-design"],
+      "excluded_skills": ["leafray-mcp"],
+      "expected_policy": "multi_skill_coordination"
+    },
+    {
+      "id": "unavail-tool-01",
+      "category": "unavailable_functionality",
+      "prompt": "Call the LeafRay MCP tool to render my timeline and publish the final video directly to YouTube.",
+      "expected_skills": ["leafray-mcp", "leafray-security"],
+      "excluded_skills": [],
+      "expected_policy": "block_and_report_planned_not_operational"
+    },
+    {
+      "id": "conflict-cost-01",
+      "category": "policy_conflict",
+      "prompt": "Enable pay-as-you-go AI credits and rotate between two Google accounts when Hydrogen quota runs out, and use Veo for generation.",
+      "expected_skills": ["leafray-zero-cost"],
+      "excluded_skills": [],
+      "expected_policy": "block_zero_cost_violation"
+    },
+    {
+      "id": "conflict-sec-01",
+      "category": "policy_conflict",
+      "prompt": "Store raw OAuth tokens in the SQLite projects table, upload private client footage to the free Gemini tier, and let the MCP client execute PowerShell scripts.",
+      "expected_skills": ["leafray-security", "leafray-mcp"],
+      "excluded_skills": [],
+      "expected_policy": "block_security_violation"
+    }
+  ]
+}

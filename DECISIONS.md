@@ -24,4 +24,9 @@ Open questions and owners are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Test order 
 
 - **VERIFIED** Stage 00-C is checkpointed locally at `3c43dd3`. Stage 00-D implements `leafray_worker` using Python 3.12 stdlib (`sqlite3` WAL + `BEGIN IMMEDIATE` + `Connection.backup()`), `pywin32` Named Pipes with current-user SID DACL, and `pydantic` strict models — requiring ₹0 additional spend and zero new dependencies.
 - **VERIFIED** Write-capable MCP tools (`leafray_job_submit`, `leafray_job_cancel`) stay disabled by default unless `--enable-worker-write-tools` is explicitly passed. Orchestration separates untrusted `PlanProposal` generation from authorized worker execution, with `deterministic-local-v1` functioning completely offline. Stage 00-E remains pending explicit authorization.
+
+## Stage 00-E.1 decisions
+
+- **VERIFIED** Stage 00-D is checkpointed locally at `3cfd1b8`. Stage 00-E.1 creates eight project-specific skills under `.agents/skills/<name>/SKILL.md` following the open Agent Skills specification natively supported by both OpenAI Codex and Google Antigravity, with supporting `references/` files only where progressive disclosure reduces `SKILL.md` size.
+- **VERIFIED** Defer custom plugin packaging. Workspace `.agents/skills/` + the existing stdio MCP server cover single-repo discovery for both clients at ₹0 cost with zero global configuration edits or Windows symlinks.
 - **VERIFIED** The local-only D: root was checked before setup. Only project/media and temporary validation directories were needed. Log, cache, model and export directory names remain planned boundaries. The source repository was left in place.
