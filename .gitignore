@@ -50,5 +50,6 @@ grant*.json
 __pycache__/
 .pytest_cache/
 node_modules/
+**/.hyperframes/
 dist/
 target/

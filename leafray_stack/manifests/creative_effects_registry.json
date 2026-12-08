@@ -1,0 +1,154 @@
+{
+  "schema_version": "1.0",
+  "owner": "AG-02 Creative Effects & Transitions Library (Codex runtime contract aligned with leafray_worker/effects.py)",
+  "effects": [
+    {
+      "effect_id": "fx.trans.whip_pan_blur",
+      "category": "transition",
+      "engine": "glsl / hyperframes",
+      "shader_path": "creative_assets/shaders/whip_pan_blur.glsl",
+      "license": "MIT",
+      "parameter_schema": {
+        "angle": {"type": "number", "min": -3.14159, "max": 3.14159, "default": 0.0},
+        "strength": {"type": "number", "min": 0.05, "max": 0.85, "default": 0.35},
+        "duration_s": {"type": "number", "min": 0.15, "max": 0.65, "default": 0.28}
+      },
+      "keyframe_capable": false,
+      "preview_support": true,
+      "resource_requirements": "Low (single pass 12-tap GLSL fragment shader)",
+      "security_restrictions": "Numeric uniforms only; no external texture URLs",
+      "creative_guidance": "Best when adjacent shots share directional camera whip/swipe momentum."
+    },
+    {
+      "effect_id": "fx.trans.directional_luma_wipe",
+      "category": "transition",
+      "engine": "glsl / hyperframes",
+      "shader_path": "creative_assets/shaders/directional_luma_wipe.glsl",
+      "license": "MIT",
+      "parameter_schema": {
+        "softness": {"type": "number", "min": 0.02, "max": 0.5, "default": 0.18},
+        "invert": {"type": "number", "enum": [0.0, 1.0], "default": 0.0},
+        "duration_s": {"type": "number", "min": 0.25, "max": 1.2, "default": 0.5}
+      },
+      "keyframe_capable": false,
+      "preview_support": true,
+      "resource_requirements": "Low",
+      "security_restrictions": "Deterministic single pass",
+      "creative_guidance": "Ideal for cinematic & commercial reveal transitions."
+    },
+    {
+      "effect_id": "fx.trans.chromatic_pulse",
+      "category": "transition",
+      "engine": "glsl / hyperframes",
+      "shader_path": "creative_assets/shaders/chromatic_pulse_transition.glsl",
+      "license": "MIT",
+      "parameter_schema": {
+        "zoomAmount": {"type": "number", "min": 0.05, "max": 0.5, "default": 0.24},
+        "chromaOffset": {"type": "number", "min": 0.0, "max": 0.03, "default": 0.012},
+        "duration_s": {"type": "number", "min": 0.15, "max": 0.6, "default": 0.28}
+      },
+      "keyframe_capable": false,
+      "preview_support": true,
+      "resource_requirements": "Low",
+      "security_restrictions": "Clamped UV bounds",
+      "creative_guidance": "Sync apex cleanly with musical downbeat for High-Energy Motion."
+    },
+    {
+      "effect_id": "fx.trans.liquid_wave_dissolve",
+      "category": "transition",
+      "engine": "glsl / hyperframes",
+      "shader_path": "creative_assets/shaders/liquid_wave_dissolve.glsl",
+      "license": "MIT",
+      "parameter_schema": {
+        "amplitude": {"type": "number", "min": 0.01, "max": 0.12, "default": 0.045},
+        "frequency": {"type": "number", "min": 4.0, "max": 24.0, "default": 11.0},
+        "duration_s": {"type": "number", "min": 0.25, "max": 1.0, "default": 0.45}
+      },
+      "keyframe_capable": false,
+      "preview_support": true,
+      "resource_requirements": "Low",
+      "security_restrictions": "Numeric uniforms only",
+      "creative_guidance": "Use for wellness, beverage pour, or fashion textures — avoid in podcast/corporate."
+    },
+    {
+      "effect_id": "fx.trans.split_panel_parallax",
+      "category": "transition",
+      "engine": "glsl / hyperframes",
+      "shader_path": "creative_assets/shaders/split_panel_parallax.glsl",
+      "license": "MIT",
+      "parameter_schema": {
+        "gapWidth": {"type": "number", "min": 0.0, "max": 0.04, "default": 0.012},
+        "parallax": {"type": "number", "min": 0.02, "max": 0.35, "default": 0.16}
+      },
+      "keyframe_capable": false,
+      "preview_support": true,
+      "resource_requirements": "Low",
+      "security_restrictions": "Numeric uniforms only",
+      "creative_guidance": "Sharp editorial curtain open between comparison chapters."
+    },
+    {
+      "effect_id": "fx.vfx.film_halation_glow",
+      "category": "vfx",
+      "engine": "glsl / ffmpeg",
+      "shader_path": "creative_assets/shaders/film_halation_glow.glsl",
+      "license": "MIT",
+      "parameter_schema": {
+        "threshold": {"type": "number", "min": 0.55, "max": 0.95, "default": 0.76},
+        "intensity": {"type": "number", "min": 0.0, "max": 0.65, "default": 0.22}
+      },
+      "keyframe_capable": true,
+      "preview_support": true,
+      "resource_requirements": "Moderate (25-tap kernel)",
+      "security_restrictions": "Isolated WebGL/AppContainer",
+      "creative_guidance": "Softens harsh digital highlights cleanly in Cinematic and Luxury presets."
+    },
+    {
+      "effect_id": "fx.color.lut3d_cube",
+      "category": "color",
+      "engine": "ffmpeg",
+      "filter_template": "lut3d=file='{lut_path}':interp=tetrahedral",
+      "license": "CC0-1.0",
+      "parameter_schema": {
+        "lut_id": {"type": "string", "pattern": "^lut\\.[a-z0-9_]+$"},
+        "mix": {"type": "number", "min": 0.0, "max": 1.0, "default": 0.85}
+      },
+      "keyframe_capable": false,
+      "preview_support": true,
+      "resource_requirements": "Low inside LeafRay.LocalDecoder",
+      "security_restrictions": "Verify SHA-256 of .cube file and pass read-only FD/path via allowlist",
+      "creative_guidance": "Select from 13 niche-matched skin-safe .cube LUTs in creative_assets/luts."
+    },
+    {
+      "effect_id": "fx.stabilize.vidstab_two_pass",
+      "category": "stabilization",
+      "engine": "ffmpeg",
+      "filter_template": "vidstabdetect=shakiness=5:accuracy=12,vidstabtransform=smoothing=12:zoom=4:optzoom=1",
+      "license": "GPL-2.0+ (FFmpeg built-in)",
+      "parameter_schema": {
+        "smoothing": {"type": "integer", "min": 4, "max": 30, "default": 12},
+        "max_zoom_pct": {"type": "integer", "min": 0, "max": 12, "default": 4}
+      },
+      "keyframe_capable": false,
+      "preview_support": true,
+      "resource_requirements": "Moderate (two-pass AppContainer)",
+      "security_restrictions": "Write .trf transform strictly inside isolated job scratch dir",
+      "creative_guidance": "Apply selectively when mean motion jitter exceeds smooth handheld bounds."
+    },
+    {
+      "effect_id": "fx.audio.dialogue_loudnorm_duck",
+      "category": "audio",
+      "engine": "ffmpeg",
+      "filter_template": "highpass=f=70,acompressor=threshold=0.20:ratio=2.2:attack=12:release=140,loudnorm=I=-14:TP=-1.0:LRA=9",
+      "license": "LGPL/GPL (FFmpeg built-in)",
+      "parameter_schema": {
+        "target_lufs": {"type": "number", "min": -20.0, "max": -12.0, "default": -14.0},
+        "true_peak_dbtp": {"type": "number", "min": -3.0, "max": -1.0, "default": -1.0}
+      },
+      "keyframe_capable": false,
+      "preview_support": true,
+      "resource_requirements": "Low",
+      "security_restrictions": "AppContainer codec sandbox",
+      "creative_guidance": "Always anchor dialogue bus cleanly ahead of ducked music & SFX."
+    }
+  ]
+}

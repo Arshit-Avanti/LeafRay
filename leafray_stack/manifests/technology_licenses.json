@@ -1,0 +1,1229 @@
+{
+  "schema_version": "1.0",
+  "summary": {
+    "gpl_runtime_binaries": [
+      "ffmpeg.exe (9.1-full_build GPL-3.0)",
+      "ffprobe.exe (9.1-full_build GPL-3.0)",
+      "libx264",
+      "libx265",
+      "frei0r",
+      "vid.stab",
+      "rubberband"
+    ],
+    "restricted_or_conditional": [
+      {
+        "tech": "remotion",
+        "rule": "Free only for individuals, nonprofits, and <= 3 team size; >= 4 requires Company/Automators license."
+      },
+      {
+        "tech": "lygia",
+        "rule": "Prosperity Public License 3.0 (non-commercial) / Patron License required for commercial use -> excluded at \u20b90; replaced by MIT LeafRay shaders."
+      },
+      {
+        "tech": "essentia",
+        "rule": "AGPLv3 license -> excluded; replaced by librosa (ISC) + scipy (BSD)."
+      },
+      {
+        "tech": "juce",
+        "rule": "GPLv3 / paid Indie/Pro -> excluded."
+      },
+      {
+        "tech": "gsap",
+        "rule": "Free commercial Standard License except competing no-code visual website builder SaaS."
+      }
+    ],
+    "permissive_commercial_ready": [
+      "hyperframes (Apache-2.0)",
+      "three (MIT)",
+      "pixi.js (MIT)",
+      "animejs (MIT)",
+      "lottie-web (MIT)",
+      "@motion-canvas/core (MIT)",
+      "@theatre/core (Apache-2.0)",
+      "d3 (ISC)",
+      "konva (MIT)",
+      "@svgdotjs/svg.js (MIT)",
+      "gl-transitions (MIT)",
+      "regl (MIT)",
+      "glslify (MIT)",
+      "@resvg/resvg-js (MPL-2.0)",
+      "numpy/scipy/scikit-image/scenedetect (BSD)",
+      "opencv-python (Apache-2.0)",
+      "pysubs2/fonttools (MIT)",
+      "Noto Fonts (SIL OFL 1.1)",
+      "LeafRay GLSL/LUTs/SFX (MIT / CC0-1.0)"
+    ]
+  },
+  "entries": [
+    {
+      "tech_id": "tech.ffmpeg",
+      "name": "FFmpeg",
+      "version": "9.1-full_build (gyan.dev)",
+      "license": "GPL-3.0-or-later (full build)",
+      "commercial_use_eligibility": "Local execution allowed; redistribution requires GPLv3/patent compliance review",
+      "redistribution_requirements": "Must publish corresponding source & GPL notice if redistributing binary",
+      "status": "Integrated into LeafRay"
+    },
+    {
+      "tech_id": "tech.ffprobe",
+      "name": "FFprobe",
+      "version": "9.1-full_build (gyan.dev)",
+      "license": "GPL-3.0-or-later (full build)",
+      "commercial_use_eligibility": "Same as FFmpeg 9.1",
+      "redistribution_requirements": "Same as FFmpeg 9.1",
+      "status": "Integrated into LeafRay"
+    },
+    {
+      "tech_id": "tech.hyperframes",
+      "name": "HyperFrames",
+      "version": "0.10.23",
+      "license": "Apache-2.0",
+      "commercial_use_eligibility": "Eligible for commercial use",
+      "redistribution_requirements": "Retain Apache-2.0 NOTICE & LICENSE",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.remotion",
+      "name": "Remotion",
+      "version": "4.0.549",
+      "license": "Remotion License (Source-Available)",
+      "commercial_use_eligibility": "Free ONLY for individuals, nonprofits, and teams <= 3; >= 4 team or commercial batch render requires paid license",
+      "redistribution_requirements": "Comply with Remotion Company/Automators license before multi-seat commercial rollout",
+      "status": "License-restricted"
+    },
+    {
+      "tech_id": "tech.mlt",
+      "name": "MLT Framework",
+      "version": "Cataloged",
+      "license": "LGPL-2.1 / GPL-2.0",
+      "commercial_use_eligibility": "Depends on enabled plugins",
+      "redistribution_requirements": "Dynamic link / GPL if GPL modules enabled",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.gstreamer",
+      "name": "GStreamer",
+      "version": "Cataloged",
+      "license": "LGPL-2.0+",
+      "commercial_use_eligibility": "Commercial eligible with LGPL rules",
+      "redistribution_requirements": "Include LGPL attribution",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.libopenshot",
+      "name": "libopenshot",
+      "version": "Cataloged",
+      "license": "LGPL-3.0",
+      "commercial_use_eligibility": "Commercial eligible with LGPL-3.0",
+      "redistribution_requirements": "Dynamic linking / attribution",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.vapoursynth",
+      "name": "VapourSynth",
+      "version": "FFmpeg demuxer compiled (--enable-vapoursynth)",
+      "license": "LGPL-2.1",
+      "commercial_use_eligibility": "Eligible with LGPL",
+      "redistribution_requirements": "Include LGPL notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.pyav",
+      "name": "PyAV",
+      "version": "19.0.2",
+      "license": "BSD-3-Clause (FFmpeg LGPL/GPL wheels)",
+      "commercial_use_eligibility": "Eligible (note bundled FFmpeg libs)",
+      "redistribution_requirements": "Preserve BSD & FFmpeg notices",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.moviepy",
+      "name": "MoviePy",
+      "version": "Identified",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT attribution",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.gsap",
+      "name": "GSAP",
+      "version": "3.15.1",
+      "license": "GSAP Standard 'No Charge' License",
+      "commercial_use_eligibility": "Free commercial use (including bonus plugins) except competing visual no-code website builder SaaS",
+      "redistribution_requirements": "Keep copyright notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.threejs",
+      "name": "Three.js",
+      "version": "0.187.0",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.pixijs",
+      "name": "PixiJS",
+      "version": "8.23.0",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.animejs",
+      "name": "Anime.js",
+      "version": "5.0.0",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.motion_canvas",
+      "name": "Motion Canvas",
+      "version": "3.17.2",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.lottie",
+      "name": "Lottie (lottie-web)",
+      "version": "5.13.0",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.p5js",
+      "name": "p5.js",
+      "version": "2.4.0",
+      "license": "LGPL-2.1",
+      "commercial_use_eligibility": "Eligible with LGPL-2.1 compliance",
+      "redistribution_requirements": "Preserve LGPL license & replaceable lib",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.d3js",
+      "name": "D3.js",
+      "version": "7.9.2",
+      "license": "ISC",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include ISC notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.motion",
+      "name": "Motion (Framer Motion)",
+      "version": "Cataloged",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.theatrejs",
+      "name": "Theatre.js",
+      "version": "0.7.2",
+      "license": "Apache-2.0",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Retain Apache-2.0 notice",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.skia",
+      "name": "Skia",
+      "version": "Chromium 2D Canvas engine",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include Chromium/Skia notices",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.resvg",
+      "name": "resvg (@resvg/resvg-js)",
+      "version": "2.6.2",
+      "license": "MPL-2.0",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MPL-2.0 file-level disclosures",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.thorvg",
+      "name": "ThorVG",
+      "version": "Cataloged",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.rlottie",
+      "name": "rlottie",
+      "version": "Cataloged",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.cairo",
+      "name": "Cairo",
+      "version": "FFmpeg 9.1 built-in (--enable-cairo)",
+      "license": "LGPL-2.1 / MPL-1.1",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Preserve LGPL/MPL notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.paperjs",
+      "name": "Paper.js",
+      "version": "0.17.0",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.fabricjs",
+      "name": "Fabric.js",
+      "version": "Cataloged",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.konva",
+      "name": "Konva.js",
+      "version": "10.13.0",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.svgjs",
+      "name": "SVG.js",
+      "version": "3.2.8",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.tiny_skia",
+      "name": "tiny-skia",
+      "version": "Bundled inside resvg",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include BSD notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.frei0r",
+      "name": "frei0r",
+      "version": "FFmpeg 9.1 built-in (--enable-frei0r)",
+      "license": "GPL-2.0-or-later",
+      "commercial_use_eligibility": "Permitted in GPLv3 workflow; external plugins are untrusted",
+      "redistribution_requirements": "Do not execute arbitrary 3rd-party .dll/.so plugins without sandbox",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.gl_transitions",
+      "name": "GL Transitions",
+      "version": "3.7.0",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT notices per shader author",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.lygia",
+      "name": "LYGIA",
+      "version": "1.4.1 (uninstalled)",
+      "license": "Prosperity Public License 3.0 & Patron License",
+      "commercial_use_eligibility": "NON-COMMERCIAL ONLY free tier (commercial use requires paid Patron license)",
+      "redistribution_requirements": "Do NOT bundle into commercial LeafRay builds at \u20b90 budget",
+      "status": "License-restricted"
+    },
+    {
+      "tech_id": "tech.regl",
+      "name": "regl",
+      "version": "2.1.1",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.glslify",
+      "name": "glslify",
+      "version": "7.1.1",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT license",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.openfx",
+      "name": "OpenFX",
+      "version": "Standard 1.4",
+      "license": "BSD-3-Clause (spec)",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Untrusted native plug-ins blocked without AppContainer",
+      "status": "Blocked"
+    },
+    {
+      "tech_id": "tech.vidstab",
+      "name": "VidStab",
+      "version": "FFmpeg 9.1 built-in (--enable-libvidstab)",
+      "license": "GPL-2.0-or-later",
+      "commercial_use_eligibility": "Same as FFmpeg GPLv3 runtime",
+      "redistribution_requirements": "Same as FFmpeg",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.libplacebo",
+      "name": "libplacebo",
+      "version": "FFmpeg 9.1 built-in (--enable-libplacebo)",
+      "license": "LGPL-2.1+",
+      "commercial_use_eligibility": "Commercial eligible with LGPL",
+      "redistribution_requirements": "Include LGPL notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.zimg",
+      "name": "zimg",
+      "version": "FFmpeg 9.1 built-in (--enable-libzimg)",
+      "license": "WTFPL",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "None",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.avisynth",
+      "name": "AviSynth+",
+      "version": "FFmpeg demuxer hook (--enable-avisynth)",
+      "license": "GPL-2.0+",
+      "commercial_use_eligibility": "GPL obligations if enabled",
+      "redistribution_requirements": "Preserve GPL notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.opencv",
+      "name": "OpenCV (opencv-python)",
+      "version": "5.1.0.95",
+      "license": "Apache-2.0",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include OpenCV & bundled third-party notices",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.pyscenedetect",
+      "name": "PySceneDetect",
+      "version": "0.7.4",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include BSD license",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.scikit_image",
+      "name": "scikit-image",
+      "version": "0.26.0",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include BSD license",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.numpy",
+      "name": "NumPy",
+      "version": "2.5.5",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include BSD notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.scipy",
+      "name": "SciPy",
+      "version": "1.18.1",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include BSD notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.pillow",
+      "name": "Pillow",
+      "version": "13.0.0",
+      "license": "HPND (MIT-CF)",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include HPND notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.imagemagick",
+      "name": "ImageMagick",
+      "version": "Cataloged",
+      "license": "Apache-2.0 (ImageMagick License)",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Respect security policy.xml hardening",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.libvips",
+      "name": "libvips",
+      "version": "Cataloged",
+      "license": "LGPL-2.1+",
+      "commercial_use_eligibility": "Commercial eligible with LGPL",
+      "redistribution_requirements": "Preserve LGPL notices",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.imageio",
+      "name": "imageio",
+      "version": "2.38.2",
+      "license": "BSD-2-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include BSD notice",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.mahotas",
+      "name": "Mahotas",
+      "version": "Cataloged (C++ wheel sparse on Win Py3.12)",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.opencolorio",
+      "name": "OpenColorIO",
+      "version": "FFmpeg 9.1 built-in (--enable-libopencolorio)",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include ASWF BSD notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.aces",
+      "name": "ACES (Academy Color Encoding System)",
+      "version": "ACES 1.3 / 2.0 spec",
+      "license": "ACES Open Source License (BSD-like)",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Follow ACES trademark rules",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.openimageio",
+      "name": "OpenImageIO",
+      "version": "Cataloged",
+      "license": "Apache-2.0",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Apache-2.0 notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.openexr",
+      "name": "OpenEXR",
+      "version": "Cataloged",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "BSD-3-Clause notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.little_cms",
+      "name": "Little CMS (lcms2)",
+      "version": "FFmpeg 9.1 (--enable-lcms2) & Pillow",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.libraw",
+      "name": "LibRaw",
+      "version": "Cataloged",
+      "license": "LGPL-2.1 / CDDL",
+      "commercial_use_eligibility": "Commercial eligible with LGPL/CDDL",
+      "redistribution_requirements": "License notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.colour_science",
+      "name": "Colour Science (Python)",
+      "version": "0.4.7",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include BSD-3 notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.libpng",
+      "name": "libpng",
+      "version": "Bundled in FFmpeg & Pillow",
+      "license": "libpng license",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include libpng notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.libjpeg_turbo",
+      "name": "libjpeg-turbo",
+      "version": "Bundled in Pillow/OpenCV",
+      "license": "IJG / BSD-3-Clause / zlib",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Preserve license notices",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.libwebp",
+      "name": "libwebp",
+      "version": "FFmpeg 9.1 (--enable-libwebp) & Pillow",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "BSD notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.librosa",
+      "name": "librosa",
+      "version": "1.0.1",
+      "license": "ISC",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "ISC notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.rubberband",
+      "name": "Rubber Band",
+      "version": "FFmpeg 9.1 built-in (--enable-librubberband)",
+      "license": "GPL-2.0+",
+      "commercial_use_eligibility": "Allowed inside GPLv3 local FFmpeg; commercial proprietary license required for closed non-GPL",
+      "redistribution_requirements": "GPL compliance",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.soundtouch",
+      "name": "SoundTouch",
+      "version": "Cataloged",
+      "license": "LGPL-2.1",
+      "commercial_use_eligibility": "Commercial eligible with LGPL",
+      "redistribution_requirements": "LGPL notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.essentia",
+      "name": "Essentia",
+      "version": "Cataloged",
+      "license": "AGPLv3 (commercial license required for proprietary servers)",
+      "commercial_use_eligibility": "Restricted: AGPLv3 unless dual-licensed",
+      "redistribution_requirements": "Flagged AGPLv3 restriction",
+      "status": "License-restricted"
+    },
+    {
+      "tech_id": "tech.aubio",
+      "name": "aubio",
+      "version": "Cataloged",
+      "license": "GPL-3.0",
+      "commercial_use_eligibility": "GPL-3.0 obligations",
+      "redistribution_requirements": "GPL notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.sox",
+      "name": "SoX",
+      "version": "Cataloged",
+      "license": "GPL/LGPL",
+      "commercial_use_eligibility": "CLI",
+      "redistribution_requirements": "Source attribution",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.libsoxr",
+      "name": "libsoxr",
+      "version": "FFmpeg 9.1 built-in (--enable-libsoxr)",
+      "license": "LGPL-2.1+",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "LGPL notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.libsamplerate",
+      "name": "libsamplerate",
+      "version": "Cataloged",
+      "license": "BSD-2-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "BSD notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.speexdsp",
+      "name": "SpeexDSP",
+      "version": "FFmpeg libs (--enable-libspeex)",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "BSD notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.libebur128",
+      "name": "libebur128 / FFmpeg loudnorm",
+      "version": "FFmpeg ebur128 & loudnorm built-in",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.ladspa",
+      "name": "LADSPA",
+      "version": "FFmpeg built-in (--enable-ladspa)",
+      "license": "LGPL-2.1",
+      "commercial_use_eligibility": "Plugin host hook present",
+      "redistribution_requirements": "Untrusted native DLL plugins disallowed",
+      "status": "Blocked"
+    },
+    {
+      "tech_id": "tech.lv2",
+      "name": "LV2",
+      "version": "Spec / Plugin ABI",
+      "license": "ISC",
+      "commercial_use_eligibility": "Spec open; arbitrary native plugins untrusted",
+      "redistribution_requirements": "Sandbox required",
+      "status": "Blocked"
+    },
+    {
+      "tech_id": "tech.vamp",
+      "name": "Vamp Plugin SDK",
+      "version": "Spec",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "BSD notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.juce",
+      "name": "JUCE",
+      "version": "Framework 8",
+      "license": "GPLv3 or Paid Commercial Indie/Pro",
+      "commercial_use_eligibility": "Restricted: Paid commercial license if closed-source",
+      "redistribution_requirements": "Flagged license restriction",
+      "status": "License-restricted"
+    },
+    {
+      "tech_id": "tech.miniaudio",
+      "name": "miniaudio",
+      "version": "C header lib",
+      "license": "MIT-0 / Public Domain",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Minimal",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.portaudio",
+      "name": "PortAudio",
+      "version": "Cataloged",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.libsndfile",
+      "name": "libsndfile",
+      "version": "0.14.0",
+      "license": "LGPL-2.1+",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "LGPL notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.fftw",
+      "name": "FFTW",
+      "version": "FFmpeg/SciPy pocketfft covers FFT",
+      "license": "GPL-2.0+ (commercial license separate)",
+      "commercial_use_eligibility": "GPL if linked",
+      "redistribution_requirements": "Use SciPy pocketfft (BSD) instead",
+      "status": "License-restricted"
+    },
+    {
+      "tech_id": "tech.kissfft",
+      "name": "KissFFT",
+      "version": "BSD C lib",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "BSD notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.opus_tools",
+      "name": "opus-tools",
+      "version": "FFmpeg libopus compiled",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "BSD notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.libass",
+      "name": "libass",
+      "version": "FFmpeg 9.1 built-in (--enable-libass)",
+      "license": "ISC",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "ISC notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.harfbuzz",
+      "name": "HarfBuzz",
+      "version": "FFmpeg 9.1 (--enable-libharfbuzz) & Chromium",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.freetype",
+      "name": "FreeType",
+      "version": "FFmpeg 9.1 (--enable-libfreetype) & Pillow",
+      "license": "FTL / GPLv2",
+      "commercial_use_eligibility": "Commercial eligible under FTL",
+      "redistribution_requirements": "Include FTL credit notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.fonttools",
+      "name": "FontTools",
+      "version": "4.69.1",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.noto_fonts",
+      "name": "Noto Fonts / Windows Nirmala UI",
+      "version": "Windows Nirmala.ttc + Segoe + SIL OFL Noto manifest",
+      "license": "SIL OFL 1.1 (Noto) / Microsoft System Font",
+      "commercial_use_eligibility": "Noto OFL free commercial use (embeddable); system fonts local OS render",
+      "redistribution_requirements": "Preserve OFL-1.1 text when bundling Noto TTFs",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.pango",
+      "name": "Pango",
+      "version": "Chromium/GTK layout alternative",
+      "license": "LGPL-2.1+",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "LGPL notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.icu",
+      "name": "ICU (Unicode BiDi/Segmentation)",
+      "version": "Built into Chromium & Windows",
+      "license": "Unicode License v3",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include Unicode notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.fribidi",
+      "name": "FriBidi",
+      "version": "FFmpeg 9.1 built-in (--enable-libfribidi)",
+      "license": "LGPL-2.1+",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "LGPL notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.pysubs2",
+      "name": "pysubs2",
+      "version": "1.9.1",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.subtitle_edit",
+      "name": "Subtitle Edit CLI",
+      "version": "Cataloged",
+      "license": "GPL-3.0",
+      "commercial_use_eligibility": "GPL-3.0",
+      "redistribution_requirements": "GPL notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.qsv",
+      "name": "Intel Quick Sync Video",
+      "version": "Intel Driver 32.0.101.8331",
+      "license": "Proprietary Hardware Driver",
+      "commercial_use_eligibility": "Standard Windows OEM driver",
+      "redistribution_requirements": "System driver",
+      "status": "Integrated into LeafRay"
+    },
+    {
+      "tech_id": "tech.onevpl",
+      "name": "Intel oneVPL",
+      "version": "FFmpeg 9.1 built-in (--enable-libvpl)",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.d3d11",
+      "name": "Direct3D 11",
+      "version": "Windows 11 26H2",
+      "license": "System OS API",
+      "commercial_use_eligibility": "System API",
+      "redistribution_requirements": "None",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.d3d11va",
+      "name": "D3D11VA",
+      "version": "FFmpeg 9.1 built-in (--enable-d3d11va)",
+      "license": "OS + FFmpeg",
+      "commercial_use_eligibility": "System API",
+      "redistribution_requirements": "None",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.angle",
+      "name": "ANGLE",
+      "version": "Bundled in Chrome/Edge/WebView2",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include BSD notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.wgpu",
+      "name": "wgpu",
+      "version": "Cataloged (requires Rust toolchain)",
+      "license": "MIT / Apache-2.0",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include MIT/Apache notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.vulkan",
+      "name": "Vulkan",
+      "version": "FFmpeg 9.1 (--enable-vulkan)",
+      "license": "Apache-2.0 + Intel ICD",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "System ICD",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.opengl",
+      "name": "OpenGL / WebGL2",
+      "version": "Driver 4.6 + WebGL2 via ANGLE",
+      "license": "Open standard",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "None",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.webgpu",
+      "name": "WebGPU",
+      "version": "Chrome/Edge modern WebGPU",
+      "license": "W3C Royalty-Free",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "None",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.chromium",
+      "name": "Chromium / Chrome / Edge Headless",
+      "version": "Installed Chrome & Edge + Playwright cache",
+      "license": "BSD-3-Clause (Chromium)",
+      "commercial_use_eligibility": "Commercial eligible (unmodified headless engine)",
+      "redistribution_requirements": "Preserve BSD notices",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.libx264",
+      "name": "libx264",
+      "version": "FFmpeg 9.1 built-in (--enable-libx264)",
+      "license": "GPL-2.0-or-later",
+      "commercial_use_eligibility": "Local use allowed; commercial binary redistribution requires GPL or commercial x264 license",
+      "redistribution_requirements": "Same as FFmpeg GPL",
+      "status": "Integrated into LeafRay"
+    },
+    {
+      "tech_id": "tech.libx265",
+      "name": "libx265",
+      "version": "FFmpeg 9.1 built-in (--enable-libx265)",
+      "license": "GPL-2.0-or-later",
+      "commercial_use_eligibility": "GPL + HEVC patent licensing review required before distribution",
+      "redistribution_requirements": "Review HEVC patents",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.svt_av1",
+      "name": "SVT-AV1 (libsvtav1)",
+      "version": "FFmpeg 9.1 built-in (--enable-libsvtav1)",
+      "license": "BSD-3-Clause-Clear",
+      "commercial_use_eligibility": "Permissive BSD + AOM royalty-free patent grant",
+      "redistribution_requirements": "Include BSD notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.libaom",
+      "name": "libaom",
+      "version": "FFmpeg 9.1 built-in (--enable-libaom)",
+      "license": "BSD-2-Clause + AOM Patent",
+      "commercial_use_eligibility": "Royalty-free AV1",
+      "redistribution_requirements": "Include notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.libvpx",
+      "name": "libvpx",
+      "version": "FFmpeg 9.1 built-in (--enable-libvpx)",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible (supports alpha VP9 WebM)",
+      "redistribution_requirements": "Include BSD notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.libopus",
+      "name": "libopus",
+      "version": "FFmpeg 9.1 built-in (--enable-libopus)",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Royalty-free commercial eligible",
+      "redistribution_requirements": "Include BSD notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.flac",
+      "name": "FLAC",
+      "version": "FFmpeg 9.1 built-in",
+      "license": "Xiph BSD-like",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.gpac",
+      "name": "GPAC (MP4Box)",
+      "version": "Cataloged",
+      "license": "LGPL-2.1+",
+      "commercial_use_eligibility": "Commercial eligible with LGPL",
+      "redistribution_requirements": "LGPL notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.bento4",
+      "name": "Bento4",
+      "version": "Cataloged",
+      "license": "GPL-2.0 / Commercial",
+      "commercial_use_eligibility": "GPL if used",
+      "redistribution_requirements": "GPL notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.mkvtoolnix",
+      "name": "MKVToolNix",
+      "version": "Cataloged",
+      "license": "GPL-2.0",
+      "commercial_use_eligibility": "GPL",
+      "redistribution_requirements": "GPL notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.otio",
+      "name": "OpenTimelineIO",
+      "version": "0.18.1",
+      "license": "Apache-2.0",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Apache-2.0 notice",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.mediainfo",
+      "name": "MediaInfo (pymediainfo)",
+      "version": "7.0.1",
+      "license": "BSD-2-Clause / MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Include notices",
+      "status": "Identified"
+    },
+    {
+      "tech_id": "tech.vmaf",
+      "name": "VMAF (libvmaf)",
+      "version": "FFmpeg 9.1 built-in (--enable-libvmaf)",
+      "license": "BSD+Patent",
+      "commercial_use_eligibility": "Section 06 policy: use deterministic SSIM/PSNR/decode checks instead of extra quality model downloads",
+      "redistribution_requirements": "No extra neural VMAF model weights downloaded",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.qctools",
+      "name": "QCTools",
+      "version": "Cataloged",
+      "license": "GPL-3.0",
+      "commercial_use_eligibility": "GPL",
+      "redistribution_requirements": "GPL",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.exiftool",
+      "name": "ExifTool",
+      "version": "Cataloged",
+      "license": "Perl Artistic / GPL",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Artistic License",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.bwf_metaedit",
+      "name": "BWF MetaEdit",
+      "version": "Cataloged",
+      "license": "CC0 / Public Domain",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "None",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.playwright",
+      "name": "Playwright",
+      "version": "1.65.2",
+      "license": "Apache-2.0",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Apache-2.0 notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.puppeteer",
+      "name": "Puppeteer",
+      "version": "Cataloged",
+      "license": "Apache-2.0",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Apache-2.0 notice",
+      "status": "Deferred"
+    },
+    {
+      "tech_id": "tech.libyuv",
+      "name": "libyuv",
+      "version": "Bundled inside Chromium & PyAV/FFmpeg",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "BSD notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.openjpeg",
+      "name": "OpenJPEG",
+      "version": "FFmpeg 9.1 built-in (--enable-libopenjpeg)",
+      "license": "BSD-2-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "BSD notice",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.pydantic",
+      "name": "Pydantic",
+      "version": "2.14.4",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT notice",
+      "status": "Integrated into LeafRay"
+    },
+    {
+      "tech_id": "tech.sqlite",
+      "name": "SQLite (WAL)",
+      "version": "3.12.10",
+      "license": "Public Domain",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "None",
+      "status": "Integrated into LeafRay"
+    },
+    {
+      "tech_id": "tech.ssim_psnr",
+      "name": "FFmpeg/skimage SSIM & PSNR",
+      "version": "FFmpeg built-in + skimage",
+      "license": "BSD-3-Clause / GPL",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "Notice per implementation",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.pytest",
+      "name": "pytest",
+      "version": "9.2.0",
+      "license": "MIT",
+      "commercial_use_eligibility": "Dev/test use",
+      "redistribution_requirements": "MIT notice",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.hypothesis",
+      "name": "Hypothesis",
+      "version": "6.170.33",
+      "license": "MPL-2.0",
+      "commercial_use_eligibility": "Dev/test use",
+      "redistribution_requirements": "MPL-2.0 notice",
+      "status": "Installed"
+    },
+    {
+      "tech_id": "tech.psutil",
+      "name": "psutil",
+      "version": "7.2.2",
+      "license": "BSD-3-Clause",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "BSD notice",
+      "status": "Tested"
+    },
+    {
+      "tech_id": "tech.svg_glsl_wasm",
+      "name": "SVG / GLSL / WebAssembly / Web Workers",
+      "version": "Web Standards",
+      "license": "Open Standards",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "None",
+      "status": "Already available"
+    },
+    {
+      "tech_id": "tech.pyside6",
+      "name": "PySide6",
+      "version": "6.12.1 (stage00c)",
+      "license": "LGPL-3.0",
+      "commercial_use_eligibility": "Commercial eligible with LGPL dynamic linking",
+      "redistribution_requirements": "Include Qt/PySide6 LGPL notices",
+      "status": "Integrated into LeafRay"
+    },
+    {
+      "tech_id": "tech.mcp_sdk",
+      "name": "MCP Python SDK",
+      "version": "1.30.0 (stage00c)",
+      "license": "MIT",
+      "commercial_use_eligibility": "Commercial eligible",
+      "redistribution_requirements": "MIT notice",
+      "status": "Integrated into LeafRay"
+    },
+    {
+      "tech_id": "tech.blender_excluded",
+      "name": "Blender",
+      "version": "EXCLUDED",
+      "license": "GPL-3.0",
+      "commercial_use_eligibility": "Explicitly excluded by operator constraint",
+      "redistribution_requirements": "Do not install",
+      "status": "Not applicable"
+    }
+  ]
+}

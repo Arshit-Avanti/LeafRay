@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en" data-composition-variables='[
+  {"id":"badge","type":"string","label":"Product Eyebrow","default":"COMMERCIAL REVEAL · 3D STAGE"},
+  {"id":"title","type":"string","label":"Product Headline","default":"Crystal Clarity. Studio Speed."},
+  {"id":"spec1","type":"string","label":"Spec 1","default":"Intel Quick Sync 1080p"},
+  {"id":"spec2","type":"string","label":"Spec 2","default":"Skin-Safe 3D LUTs"},
+  {"id":"spec3","type":"string","label":"Spec 3","default":"AppContainer Sandboxed"},
+  {"id":"cta","type":"string","label":"CTA Label","default":"Create Video Locally"}
+]'>
+<head>
+  <meta charset="utf-8" />
+  <title>LeafRay Landscape 3D Product Reveal (16:9)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px; height: 1080px; overflow: hidden;
+      font-family: "Segoe UI", "Arial Rounded MT Bold", Arial, sans-serif;
+      background: #FFFFFF;
+      color: #0F172A;
+    }
+    #root {
+      position: relative; width: 1920px; height: 1080px; overflow: hidden;
+      background: linear-gradient(180deg, #FFFFFF 0%, #F4F9FF 100%);
+    }
+    #stageWrap {
+      position: absolute; left: 72px; right: 72px; top: 64px; bottom: 64px;
+      border-radius: 36px; overflow: hidden;
+      background:
+        radial-gradient(65% 85% at 72% 46%, rgba(14, 165, 233, 0.92) 0%, rgba(9, 104, 224, 0.88) 45%, #0747B8 100%);
+      box-shadow: 0 36px 80px rgba(9, 55, 132, 0.24);
+    }
+    #threeCanvas {
+      position: absolute; inset: 0; width: 1776px; height: 952px; display: block;
+    }
+    .copy-col {
+      position: absolute; left: 92px; top: 120px; width: 820px; z-index: 4;
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 12px;
+      padding: 12px 24px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.96);
+      color: #0B1222; font-size: 20px; font-weight: 800; letter-spacing: 0.1em;
+      box-shadow: 0 14px 32px rgba(4, 20, 56, 0.22);
+    }
+    .badge-dot { width: 11px; height: 11px; border-radius: 50%; background: #1D9BF0; }
+    h1 {
+      margin-top: 32px;
+      font-size: 86px; line-height: 1.03; font-weight: 800; letter-spacing: -0.03em;
+      color: #FFFFFF;
+      text-shadow: 0 8px 30px rgba(5, 24, 68, 0.35);
+    }
+    .spec-grid {
+      margin-top: 36px; display: flex; flex-direction: column; gap: 16px; width: 580px;
+    }
+    .spec-pill {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 18px 26px; border-radius: 20px;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1.5px solid rgba(255, 255, 255, 0.34);
+      color: #FFFFFF; font-size: 26px; font-weight: 700;
+      box-shadow: 0 12px 28px rgba(4, 18, 48, 0.18);
+    }
+    .spec-num { font-size: 20px; font-weight: 800; color: #BAE6FD; }
+    .cta-pill {
+      display: inline-flex; align-items: center; gap: 12px;
+      margin-top: 38px;
+      padding: 20px 38px; border-radius: 999px;
+      background: linear-gradient(180deg, #1E293B 0%, #090D16 100%);
+      color: #FFFFFF; font-size: 26px; font-weight: 800;
+      box-shadow: 0 22px 44px rgba(2, 6, 18, 0.42);
+    }
+    .callout-leader {
+      position: absolute; right: 110px; bottom: 88px; z-index: 4;
+      padding: 18px 26px; border-radius: 22px;
+      background: rgba(255, 255, 255, 0.94); color: #0F172A;
+      font-size: 22px; font-weight: 700;
+      box-shadow: 0 20px 44px rgba(3, 18, 52, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1920" data-height="1080" data-duration="5" data-fps="30">
+    <div id="stageWrap">
+      <canvas id="threeCanvas" width="1776" height="952"></canvas>
+      <div class="copy-col">
+        <div class="badge" id="badgePill"><span class="badge-dot"></span><span id="badgeTxt">COMMERCIAL REVEAL · 3D STAGE</span></div>
+        <h1 id="headlineEl">Crystal Clarity.<br/>Studio Speed.</h1>
+        <div class="spec-grid">
+          <div class="spec-pill" id="sp1"><span id="spec1Txt">Intel Quick Sync 1080p</span><span class="spec-num">01</span></div>
+          <div class="spec-pill" id="sp2"><span id="spec2Txt">Skin-Safe 3D LUTs</span><span class="spec-num">02</span></div>
+          <div class="spec-pill" id="sp3"><span id="spec3Txt">AppContainer Sandboxed</span><span class="spec-num">03</span></div>
+        </div>
+        <div class="cta-pill" id="ctaBtn">Create Video Locally →</div>
+      </div>
+      <div class="callout-leader" id="calloutBox">Procedural Three.js Stage · 30 fps Deterministic</div>
+    </div>
+  </div>
+
+  <script src="vendor/gsap.min.js"></script>
+  <script type="module">
+    import * as THREE from "./vendor/three.module.js";
+
+    const vars = (window.__hyperframes && window.__hyperframes.getVariables)
+      ? window.__hyperframes.getVariables()
+      : {};
+    if (vars.badge) document.getElementById("badgeTxt").textContent = vars.badge;
+    if (vars.spec1) document.getElementById("spec1Txt").textContent = vars.spec1;
+    if (vars.spec2) document.getElementById("spec2Txt").textContent = vars.spec2;
+    if (vars.spec3) document.getElementById("spec3Txt").textContent = vars.spec3;
+    if (vars.cta) document.getElementById("ctaBtn").textContent = vars.cta + " →";
+
+    const canvas = document.getElementById("threeCanvas");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setSize(1776, 952, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, 1776 / 952, 0.1, 100);
+    camera.position.set(1.6, 1.35, 7.2);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.8);
+    keyLight.position.set(3.5, 5.5, 4.5);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.PointLight(0x7dd3fc, 22, 18);
+    rimLight.position.set(-2.5, 2.2, -2.5);
+    scene.add(rimLight);
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.85));
+
+    // Procedural Studio Hero Object Group (shifted cleanly to right third)
+    const heroGroup = new THREE.Group();
+    heroGroup.position.set(1.75, 0.05, 0);
+    scene.add(heroGroup);
+
+    // Pedestal cylinder
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.35, 1.48, 0.28, 64),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.22, metalness: 0.08 })
+    );
+    plinth.position.y = -1.25;
+    plinth.receiveShadow = true;
+    heroGroup.add(plinth);
+
+    // Floating Porcelain/Acrylic Display Slate (representing LeafRay studio frame)
+    const slate = new THREE.Mesh(
+      new THREE.BoxGeometry(1.85, 1.25, 0.16),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xffffff, roughness: 0.14, metalness: 0.05,
+        clearcoat: 1.0, clearcoatRoughness: 0.1, transmission: 0.25
+      })
+    );
+    slate.castShadow = true;
+    heroGroup.add(slate);
+
+    // Play prism inside frame
+    const prism = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.28, 0.22, 3),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.55 })
+    );
+    prism.rotation.x = Math.PI / 2;
+    prism.rotation.z = -Math.PI / 6;
+    prism.position.z = 0.06;
+    heroGroup.add(prism);
+
+    // Orbital metallic gimbal halo ring
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.58, 0.032, 24, 96),
+      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.15, metalness: 0.85 })
+    );
+    ring.rotation.x = 1.08;
+    heroGroup.add(ring);
+
+    // Ambient floating orbs
+    const orbs = [];
+    for (let i = 0; i < 18; i++) {
+      const m = new THREE.Mesh(
+        new THREE.SphereGeometry(0.045 + (i % 3) * 0.025, 16, 16),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2, metalness: 0.1, emissive: 0x38bdf8, emissiveIntensity: 0.35 })
+      );
+      orbs.push({ mesh: m, angle: i * 0.42, rad: 1.9 + (i % 4) * 0.28, y0: ((i % 5) - 2) * 0.45 });
+      heroGroup.add(m);
+    }
+
+    const animState = { t: 0 };
+    function render3dAt(t) {
+      const p = t / 5.0;
+      heroGroup.rotation.y = -0.35 + Math.sin(p * Math.PI * 2) * 0.38;
+      slate.position.y = Math.sin(p * Math.PI * 2) * 0.11;
+      ring.rotation.z = p * Math.PI * 2 * 0.65;
+      ring.rotation.y = p * Math.PI * 0.5;
+      camera.position.x = 1.6 - Math.sin(p * Math.PI) * 0.45;
+      camera.lookAt(0.45, 0.0, 0);
+      for (const o of orbs) {
+        const a = o.angle + p * Math.PI * 2 * 0.5;
+        o.mesh.position.set(Math.cos(a) * o.rad, o.y0 + Math.sin(a * 2) * 0.18, Math.sin(a) * o.rad * 0.65);
+      }
+      renderer.render(scene, camera);
+    }
+    render3dAt(0);
+
+    const tl = gsap.timeline({ paused: true });
+    tl.to(animState, { t: 5.0, duration: 5.0, ease: "none", onUpdate: () => render3dAt(animState.t) }, 0)
+      .fromTo("#badgePill", { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, ease: "back.out(1.6)" }, 0.15)
+      .fromTo("#headlineEl", { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.65, ease: "expo.out" }, 0.32)
+      .fromTo("#sp1", { x: -45, opacity: 0 }, { x: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 0.62)
+      .fromTo("#sp2", { x: -45, opacity: 0 }, { x: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 0.78)
+      .fromTo("#sp3", { x: -45, opacity: 0 }, { x: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 0.94)
+      .fromTo("#ctaBtn", { y: 24, opacity: 0, scale: 0.95 }, { y: 0, opacity: 1, scale: 1, duration: 0.55, ease: "back.out(1.5)" }, 1.15)
+      .fromTo("#calloutBox", { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: "power2.out" }, 1.35);
+
+    window.__timelines = window.__timelines || {};
+    window.__timelines["root"] = tl;
+  </script>
+</body>
+</html>
