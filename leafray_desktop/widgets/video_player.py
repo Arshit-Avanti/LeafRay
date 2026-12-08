@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from PySide6.QtCore import QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoFrame, QVideoSink
 from PySide6.QtWidgets import (
@@ -233,6 +233,7 @@ class VideoPreviewPlayer(QFrame):
     def clear_media(self, message: str = "Select a clip or render to preview") -> None:
         self._player.stop()
         self._player.setSource(QUrl())
+        QCoreApplication.processEvents()
         self._viewport.set_empty_text(message)
         self._play_btn.setEnabled(False)
         self._play_btn.setIcon(svg_icon("play", "#FFFFFF", 14))
@@ -241,6 +242,13 @@ class VideoPreviewPlayer(QFrame):
         self._scrub.set_shots(None)
         self._time_lbl.setText("00:00.0 / 00:00.0")
         self._source_badge.setText("Ready")
+
+    def release_handles(self) -> None:
+        """Detach video/audio sinks cleanly on shutdown so Windows releases file locks."""
+        self.clear_media()
+        self._player.setVideoSink(None)
+        self._player.setAudioOutput(None)
+        QCoreApplication.processEvents()
 
     def toggle_play(self) -> None:
         if not self._play_btn.isEnabled():

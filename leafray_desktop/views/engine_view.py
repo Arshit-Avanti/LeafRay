@@ -76,10 +76,10 @@ class EngineStatusView(QWidget):
         grid = QGridLayout()
         grid.setSpacing(10)
         extensions = [
-            ("AI Creative Director", "Autonomous story assembly and cut planning grounded in measured footage."),
-            ("Interactive NLE Timeline", "Frame-accurate multi-track editing and animated keyframe curves."),
-            ("Motion Graphics & Captions", "Template typography, lower thirds, and local speech transcription."),
-            ("Publishing & Analytics", "Opt-in YouTube publishing and performance feedback (disabled by default)."),
+            ("AI Creative Director & Semantic Niche", "Autonomous story assembly, semantic tagging, and niche intelligence (Codex planned)."),
+            ("Production Stack Integrations (No Blender)", "Extension points prepared for Faster-Whisper, HyperFrames, Remotion, GSAP, Three.js, OpenCV, MediaPipe, OpenVINO, ONNX Runtime, Skia & resvg."),
+            ("Motion Graphics & Multilingual Captions", "Animated typography, lower thirds, audio mix/mastering, and speech captions (planned)."),
+            ("Controlled RSI & Opt-In Publishing", "Revision/approval feedback hooks and opt-in Private-default YouTube upload (disabled by default)."),
         ]
         for idx, (name, desc) in enumerate(extensions):
             box = QFrame()
