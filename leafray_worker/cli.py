@@ -6,12 +6,15 @@ import getpass
 import json
 import os
 from pathlib import Path
+import sys
+import threading
 
 from pydantic import ValidationError
 
 from .db import Database
 from .composition import Canvas, CompositionSpec, FrameRate
 from .decoder import BIN, PINS, setup_decoder_profile
+from .desktop_ipc import DesktopOperatorServer
 from .editing import CreativeBrief, TimelineReference
 from .errors import WorkerError, WorkerFailure, configure_worker_logging
 from .ipc import (
@@ -198,6 +201,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv = sub.add_parser("serve", help="Run worker execution loop and Named Pipe IPC server.")
     p_srv.add_argument("--pipe-name", default=r"\\.\pipe\leafray_worker_dev")
     p_srv.add_argument("--endpoint-file", type=Path, default=None)
+
+    p_dsrv = sub.add_parser("desktop-serve", help="Run parent-authenticated Desktop Named Pipe IPC server.")
+    p_dsrv.add_argument("--pipe-name", required=True)
     return parser
 
 
@@ -487,6 +493,42 @@ def main(argv: list[str] | None = None) -> int:
             worker.stop()
         finally:
             remove_endpoint_descriptor(ep_path)
+            pipe_server.stop()
+            worker.shutdown_sync()
+        return 0
+    if args.command == "desktop-serve":
+        try:
+            init_line = sys.stdin.readline()
+            init_data = json.loads(init_line)
+            session_key = bytes.fromhex(init_data["session_key_hex"])
+            parent_pid = int(init_data["parent_pid"]) if init_data.get("parent_pid") is not None else None
+        except (OSError, KeyError, TypeError, ValueError):
+            raise WorkerError(WorkerFailure.UNAUTHORIZED) from None
+
+        pipe_server = DesktopOperatorServer(
+            worker,
+            args.pipe_name,
+            session_auth_key=session_key,
+            allowed_client_pid=parent_pid,
+        )
+        worker.startup()
+
+        def _watch_parent_stdin() -> None:
+            try:
+                while sys.stdin.read(1):
+                    pass
+            except OSError:
+                pass
+            worker.stop()
+
+        threading.Thread(target=_watch_parent_stdin, daemon=True).start()
+        try:
+            pipe_server.start()
+            print(json.dumps({"ready": True, "pipe_name": pipe_server.pipe_name, "pid": os.getpid()}), flush=True)
+            asyncio.run(worker.run_loop())
+        except KeyboardInterrupt:
+            worker.stop()
+        finally:
             pipe_server.stop()
             worker.shutdown_sync()
         return 0

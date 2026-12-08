@@ -240,6 +240,25 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX footage_analyses_asset
             ON footage_analyses(project_id, asset_id, created_at DESC, analysis_id DESC);
     """),
+    (6, "Project creative briefs (independent niche, sub-niche, 11-template intent, and delivery settings).", """
+        CREATE TABLE IF NOT EXISTS project_briefs (
+            project_id TEXT PRIMARY KEY REFERENCES projects(project_id) ON DELETE CASCADE,
+            prompt TEXT NOT NULL DEFAULT '',
+            niche TEXT NOT NULL DEFAULT 'General Creator',
+            sub_niche TEXT NOT NULL DEFAULT '',
+            template_id TEXT NOT NULL DEFAULT 'ai-auto-director',
+            audience TEXT NOT NULL DEFAULT '',
+            objective TEXT NOT NULL DEFAULT '',
+            platform TEXT NOT NULL DEFAULT 'YouTube',
+            brand_name TEXT NOT NULL DEFAULT '',
+            brand_accent_hex TEXT NOT NULL DEFAULT '#2DD4BF',
+            brand_constraints_json TEXT NOT NULL DEFAULT '[]',
+            target_duration_seconds INTEGER NOT NULL DEFAULT 30 CHECK(target_duration_seconds BETWEEN 3 AND 300),
+            aspect_ratio TEXT NOT NULL DEFAULT '16:9' CHECK(aspect_ratio IN ('16:9', '9:16', '1:1')),
+            render_quality_preset TEXT NOT NULL DEFAULT 'standard' CHECK(render_quality_preset IN ('preview', 'standard', 'high')),
+            updated_at TEXT NOT NULL
+        );
+    """),
 ]
 
 

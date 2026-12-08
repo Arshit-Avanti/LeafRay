@@ -1,12 +1,12 @@
 # LeafRay SQLite Database Schema
 
-**VERIFIED** Schema version `5` lives outside OneDrive under `<data_root>\projects\leafray.sqlite3` (default `D:\LeafRayData\projects\leafray.sqlite3`) with `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`, and `PRAGMA busy_timeout = 5000`.
+**VERIFIED** Schema version `6` lives outside OneDrive under `<data_root>\projects\leafray.sqlite3` (default `D:\LeafRayData\projects\leafray.sqlite3`) with `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`, and `PRAGMA busy_timeout = 5000`.
 
 ## Tables
 
 | Table | Purpose |
 | --- | --- |
-| `schema_migrations` | Tracks applied migration versions and timestamps (v1–v5). |
+| `schema_migrations` | Tracks applied migration versions and timestamps (v1–v6). |
 | `projects` | Project metadata, status (`active`, `archived`, `read_only_fixture`), monotonic `revision`, and `workspace_root`. |
 | `project_revisions` | Audit trail of every project revision increment with summary and actor. |
 | `jobs` | Durable job queue with state, priority (`0–100`), progress (`0.0–1.0`), retry budget, timeout, `resource_class`, lease, and result. |
@@ -23,6 +23,7 @@
 | `timeline_revisions` | Schema v3 immutable revision history (`timeline_id`, `revision`, `spec_json`, `spec_sha256`, `summary`, `actor`, `created_at`). |
 | `timeline_proposals` | Schema v4 receipt keyed by timeline and proposal ID. Stores canonical request hash, bounded producer provenance and a foreign key to the resulting revision. |
 | `footage_analyses` | Schema v5 validated JSON reports with opaque ID, project, asset, source SHA-256, configuration SHA-256, coverage, schema and engine versions, creation time and cache eligibility. |
+| `project_briefs` | Schema v6 creative intent storage per project (`prompt`, `niche`, `sub_niche`, `template_id`, `audience`, `objective`, `platform`, `brand_name`, `brand_accent_hex`, `brand_constraints_json`, `target_duration_seconds`, `aspect_ratio`, `render_quality_preset`, `updated_at`). |
 | `export_intents` | Schema v2 durable two-phase export log (`job_id`, `stage_id`, `file_identity`, `state` in `rendering`/`validated`/`published`/`conflict`, `result_json`, `size_bytes`). |
 
 Render jobs store the pinned timeline ID, revision, and spec hash in their durable payload. The completed job result links those fields to the artifact, whose row retains the job ID. V4 adds proposal receipts without rewriting earlier specifications or hashes.

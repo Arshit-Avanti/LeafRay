@@ -397,10 +397,15 @@ class LeafRayWorker:
             started = await self.step()
             active = [t for t in self._active_tasks.values() if not t.done()]
             if not started and not active:
-                # Check if any queued job is waiting on retry_delay_seconds
+                # Keep draining while any queued job or transiently resource-blocked job remains
                 with self.db.read_connection() as conn:
                     pending = conn.execute(
-                        "SELECT COUNT(*) AS cnt FROM jobs WHERE status = 'queued'"
+                        """
+                        SELECT COUNT(*) AS cnt FROM jobs
+                        WHERE status = 'queued'
+                           OR (status = 'blocked' AND error_code = ?)
+                        """,
+                        (WorkerFailure.RESOURCE_BLOCKED.name,),
                     ).fetchone()["cnt"]
                 if pending == 0:
                     return

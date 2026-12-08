@@ -1,6 +1,7 @@
 """Authoritative project repository with optimistic concurrency and artifact tracking."""
 
 import hashlib
+import json
 from pathlib import Path
 import re
 import secrets
@@ -8,6 +9,7 @@ import secrets
 from .db import Database, utc_now_iso
 from .errors import WorkerError, WorkerFailure, audit_event
 from .security import resolve_within_root, unlinked_path
+from .templates import CreativeIntent, TEMPLATE_BY_ID
 
 PROJECT_ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 
@@ -190,3 +192,150 @@ class ProjectRepository:
             "size_bytes": len(data),
             "created_at": now,
         }
+
+    def list_projects(self, limit: int = 100) -> list[dict]:
+        """List projects ordered by most recently updated with summary counts and creative intent."""
+        with self.db.read_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    p.project_id, p.name, p.status, p.revision, p.created_at, p.updated_at,
+                    (SELECT COUNT(*) FROM media_assets m WHERE m.project_id = p.project_id) AS asset_count,
+                    (SELECT COUNT(*) FROM timelines t WHERE t.project_id = p.project_id) AS timeline_count,
+                    (SELECT COUNT(*) FROM artifacts a WHERE a.project_id = p.project_id) AS artifact_count,
+                    (SELECT COUNT(*) FROM footage_analyses fa WHERE fa.project_id = p.project_id) AS analysis_count,
+                    (SELECT COUNT(*) FROM jobs j WHERE j.project_id = p.project_id AND j.status IN ('queued','running','blocked','cancellation_requested')) AS active_job_count,
+                    b.template_id, b.niche, b.sub_niche, b.aspect_ratio, b.prompt
+                FROM projects p
+                LEFT JOIN project_briefs b ON b.project_id = p.project_id
+                ORDER BY p.updated_at DESC, p.created_at DESC
+                LIMIT ?
+                """,
+                (max(1, min(limit, 200)),),
+            ).fetchall()
+        items = []
+        for r in rows:
+            items.append({
+                "project_id": r["project_id"],
+                "name": r["name"],
+                "status": r["status"],
+                "revision": int(r["revision"]),
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+                "asset_count": int(r["asset_count"]),
+                "timeline_count": int(r["timeline_count"]),
+                "artifact_count": int(r["artifact_count"]),
+                "analysis_count": int(r["analysis_count"]),
+                "active_job_count": int(r["active_job_count"]),
+                "template_id": r["template_id"] or "ai-auto-director",
+                "niche": r["niche"] or "General Creator",
+                "sub_niche": r["sub_niche"] or "",
+                "aspect_ratio": r["aspect_ratio"] or "16:9",
+                "prompt": r["prompt"] or "",
+            })
+        return items
+
+    def get_creative_intent(self, project_id: str) -> dict:
+        """Return persisted creative intent for a project or validated defaults."""
+        if not PROJECT_ID_RE.fullmatch(project_id):
+            raise WorkerError(WorkerFailure.INVALID_INPUT)
+        with self.db.read_connection() as conn:
+            proj = conn.execute("SELECT 1 FROM projects WHERE project_id = ?", (project_id,)).fetchone()
+            if proj is None:
+                raise WorkerError(WorkerFailure.NOT_FOUND)
+            row = conn.execute(
+                "SELECT * FROM project_briefs WHERE project_id = ?", (project_id,)
+            ).fetchone()
+        if row is None:
+            return CreativeIntent().model_dump(mode="json") | {"updated_at": None}
+        return {
+            "prompt": row["prompt"],
+            "niche": row["niche"],
+            "sub_niche": row["sub_niche"],
+            "template_id": row["template_id"],
+            "audience": row["audience"],
+            "objective": row["objective"],
+            "platform": row["platform"],
+            "brand_name": row["brand_name"],
+            "brand_accent_hex": row["brand_accent_hex"],
+            "brand_constraints": json.loads(row["brand_constraints_json"]),
+            "target_duration_seconds": int(row["target_duration_seconds"]),
+            "aspect_ratio": row["aspect_ratio"],
+            "render_quality_preset": row["render_quality_preset"],
+            "updated_at": row["updated_at"],
+        }
+
+    def save_creative_intent(self, project_id: str, raw_intent: dict) -> dict:
+        """Validate and persist creative brief, independent niche, and template choice."""
+        if not PROJECT_ID_RE.fullmatch(project_id):
+            raise WorkerError(WorkerFailure.INVALID_INPUT)
+        intent = CreativeIntent.model_validate(raw_intent)
+        if intent.template_id not in TEMPLATE_BY_ID:
+            raise WorkerError(WorkerFailure.INVALID_INPUT)
+        now = utc_now_iso()
+        with self.db.write_transaction() as conn:
+            proj = conn.execute("SELECT status FROM projects WHERE project_id = ?", (project_id,)).fetchone()
+            if proj is None:
+                raise WorkerError(WorkerFailure.NOT_FOUND)
+            if proj["status"] == "read_only_fixture":
+                raise WorkerError(WorkerFailure.DENIED)
+            conn.execute(
+                """
+                INSERT INTO project_briefs (
+                    project_id, prompt, niche, sub_niche, template_id, audience, objective,
+                    platform, brand_name, brand_accent_hex, brand_constraints_json,
+                    target_duration_seconds, aspect_ratio, render_quality_preset, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(project_id) DO UPDATE SET
+                    prompt=excluded.prompt,
+                    niche=excluded.niche,
+                    sub_niche=excluded.sub_niche,
+                    template_id=excluded.template_id,
+                    audience=excluded.audience,
+                    objective=excluded.objective,
+                    platform=excluded.platform,
+                    brand_name=excluded.brand_name,
+                    brand_accent_hex=excluded.brand_accent_hex,
+                    brand_constraints_json=excluded.brand_constraints_json,
+                    target_duration_seconds=excluded.target_duration_seconds,
+                    aspect_ratio=excluded.aspect_ratio,
+                    render_quality_preset=excluded.render_quality_preset,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    project_id,
+                    intent.prompt,
+                    intent.niche,
+                    intent.sub_niche,
+                    intent.template_id,
+                    intent.audience,
+                    intent.objective,
+                    intent.platform,
+                    intent.brand_name,
+                    intent.brand_accent_hex,
+                    json.dumps(intent.brand_constraints),
+                    intent.target_duration_seconds,
+                    intent.aspect_ratio,
+                    intent.render_quality_preset,
+                    now,
+                ),
+            )
+            conn.execute("UPDATE projects SET updated_at = ? WHERE project_id = ?", (now, project_id))
+        audit_event("creative_intent_saved")
+        return self.get_creative_intent(project_id)
+
+    def get_artifact(self, project_id: str, artifact_id: str) -> dict:
+        """Return a single project-scoped artifact record."""
+        if not PROJECT_ID_RE.fullmatch(project_id) or not artifact_id:
+            raise WorkerError(WorkerFailure.INVALID_INPUT)
+        with self.db.read_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT artifact_id, project_id, job_id, kind, relative_path, sha256, size_bytes, created_at
+                FROM artifacts WHERE project_id = ? AND artifact_id = ?
+                """,
+                (project_id, artifact_id),
+            ).fetchone()
+        if row is None:
+            raise WorkerError(WorkerFailure.NOT_FOUND)
+        return dict(row)

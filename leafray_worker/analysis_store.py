@@ -1,5 +1,7 @@
 """Worker-owned analysis, cache publication, and project-scoped retrieval."""
 
+from __future__ import annotations
+
 import asyncio
 from dataclasses import dataclass
 import hashlib
@@ -251,6 +253,23 @@ class AnalysisStore:
     def list(self, project_id, asset_id, **options):
         with self.db.read_connection() as conn:
             return self.list_in_conn(conn, project_id, asset_id, **options)
+
+    def list_project(self, project_id: str, *, limit: int = 50) -> list[dict]:
+        """List recent footage analysis receipts across all assets of a project."""
+        if not 1 <= limit <= 200:
+            raise _failure(WorkerFailure.INVALID_INPUT)
+        with self.db.read_connection() as conn:
+            if conn.execute("SELECT 1 FROM projects WHERE project_id=?", (project_id,)).fetchone() is None:
+                raise _failure(WorkerFailure.NOT_FOUND)
+            return [dict(row) for row in conn.execute(
+                """SELECT f.analysis_id, f.asset_id, f.source_sha256, f.start_us, f.end_us,
+                          f.schema_version, f.engine_version, f.created_at, f.reusable,
+                          a.asset_kind, a.container_format, a.duration_seconds
+                   FROM footage_analyses f JOIN media_assets a USING (asset_id, project_id)
+                   WHERE f.project_id=? AND f.source_sha256=a.sha256
+                   ORDER BY f.created_at DESC, f.analysis_id DESC LIMIT ?""",
+                (project_id, limit),
+            )]
 
     def _cached(self, project_id, asset_id, source_sha, config_sha):
         with self.db.read_connection() as conn:

@@ -1,13 +1,13 @@
 # LeafRay Worker Architecture
 
-**VERIFIED** `leafray_worker` (v0.4.0, schema v5) owns project state, media ingestion, proxy caching, timeline management, sandboxed rendering and footage analysis, durable job scheduling, and same-user Windows Named Pipe IPC.
+**VERIFIED** `leafray_worker` (v0.5.0, schema v6) owns project state, media ingestion, proxy caching, creative briefs and template catalogs, timeline management, sandboxed rendering and footage analysis, durable job scheduling, same-user MCP IPC, and parent-PID-pinned Desktop Operator IPC.
 
 ## Components
 
 | Module | Responsibility |
 | --- | --- |
 | `leafray_worker/worker.py` | `LeafRayWorker` execution loop, startup recovery (`media.recover()` + `scheduler.recover_on_startup()`), cooperative/forced cancellation, and authorized read-only/job client methods. |
-| `leafray_worker/db.py` | SQLite WAL connection management, `BEGIN IMMEDIATE` write serialization, v1–v5 versioned migrations, online backup/restore. |
+| `leafray_worker/db.py` | SQLite WAL connection management, `BEGIN IMMEDIATE` write serialization, v1–v6 versioned migrations, online backup/restore. |
 | `leafray_worker/timeline.py` | Versioned `TimelineSpec` v1.0 (`OutputProfile`, `VideoTrack`, `AudioTrack`, `VideoClip`, `AudioClip`, `ClipTransform`, `CropSpec`, `TransitionSpec`, extension slots) and `TimelineRepository` (`create_timeline`, `add_clip`, `trim_clip`, `split_clip`, `reorder_clips`, `set_transition`) with `REVISION_CONFLICT` guards. |
 | `leafray_worker/composition.py` and `composition_render.py` | V2 frame/sample-addressed layers, transforms and keyframes. Bounded compilation into the shared FFmpeg executor. V2 preview samples original media at the same cadence as final. |
 | `leafray_worker/editing.py` | Versioned planning context, typed edit proposals and validation diagnostics. Scoped, transactional and idempotent proposal application adds a reversible timeline revision. |
@@ -23,7 +23,9 @@
 | `leafray_worker/resources.py` | `ResourceManager` laptop-tuned limits (`max_heavy_jobs=1`, `max_light_jobs=2`, RAM/disk thresholds, job temp cleanup). |
 | `leafray_worker/orchestration.py` | `OrchestrationRouter` separating untrusted plan proposals from authorized worker execution. |
 | `leafray_worker/ipc.py` | Concurrent overlapped pipe server with current-user DACL and HMAC challenge, endpoint descriptor helpers, scoped read-only timeline and footage methods, and operator-only media task submission. |
-| `leafray_worker/cli.py` | Operator CLI (`leafray_worker_cli.py`) for decoder setup, multi-format media import/list, 540p proxy generation, timeline CRUD, `render-timeline`, `job-status`, `job-cancel`, grants, backups, and `serve` (publishing/cleaning `worker_endpoint.json`). |
+| `leafray_worker/templates.py` | Canonical 11 adaptive `TEMPLATE_CATALOG` families, independent `NICHE_CATALOG` taxonomy, and `CreativeIntent` brief model. |
+| `leafray_worker/desktop_ipc.py` | `DesktopOperatorServer` and `DesktopPipeClient` (`\\.\pipe\leafray_desktop_*`) with current-user SID DACL, `GetNamedPipeClientProcessId` parent-PID pinning, HMAC challenge auth, and strict desktop schemas without weakening MCP `WorkerPipeServer`. |
+| `leafray_worker/cli.py` | Operator CLI (`leafray_worker_cli.py`) for decoder setup, multi-format media import/list, 540p proxy generation, timeline CRUD, `render-timeline`, `job-status`, `job-cancel`, grants, backups, `serve`, and `desktop-serve` (private stdin key/PID handshake). |
 
 See [Assignment 02](ASSIGNMENT_02_REPORT.md) for v2 composition semantics, local edit entry points, and measured rendering limits.
 

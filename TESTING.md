@@ -64,3 +64,8 @@ Client-specific validation is recorded separately in [AGENT_INTEGRATION.md](AGEN
 
 - **VERIFIED** `python -B -m unittest discover -s tests -v` ran 74 tests in 173.733 seconds. 73 passed, zero failed, and the Windows symlink test skipped with error 1314. `python -m pip check` reported no broken requirements.
 - **VERIFIED** `test_assignment03.py` generated and processed VFR landscape, portrait, MOV/MKV with delayed audio, sharp/blurred images and audio-only controls. Its 11 cases exercised transition timing, duplicate shots, audio alignment, reports and caching, cancellation, restart recovery, changed-file denial, semantic adapter validation and degradation, scoped Named Pipe access, and planning proposal application. [Assignment 03 report](ASSIGNMENT_03_REPORT.md)
+
+## Assignment 04/33 Liquid Sky desktop application, 2026-12-08
+
+- **VERIFIED** Final post-edit full suite (`D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe -B -m unittest discover -s tests -v`) ran **78 tests in 247.926 s**: **77 passed**, **0 failures**, and **1 skipped** (`test_symlink`: `Symlink unavailable (1314)`). `pip check` exited `0` (`No broken requirements found.`).
+- **VERIFIED** `test_assignment04.py` verifies Schema v6 `project_briefs`, all 11 templates & niches, `DesktopOperatorServer` parent-PID pinning and strict MCP `WorkerPipeServer` isolation, AppContainer JPEG thumbnails & 540p proxies, footage analysis, timeline `xfade` compilation (`settb=1/fps` timebase normalization), optimistic `REVISION_CONFLICT`, export copy checksum integrity, job cancellation, restart recovery, and live PySide6 `MainWindow` view navigation (`1360×860` & `1024×680` compact header) + `QVideoSink` playback. [Assignment 04 report](ASSIGNMENT_04_REPORT.md)

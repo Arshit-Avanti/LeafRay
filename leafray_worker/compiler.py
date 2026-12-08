@@ -69,7 +69,7 @@ def _build_video_clip_chain(
         parts.append(f"trim=start={in_s:.6f}:end={out_s:.6f},setpts=PTS-STARTPTS")
 
     # Normalize VFR and timebase deterministically.
-    parts.append(f"fps={target_fps}")
+    parts.append(f"fps={target_fps},settb=1/{target_fps}")
 
     t: ClipTransform = clip.transform
     if t.crop is not None:
@@ -163,7 +163,7 @@ def compile_render_plan(
             lbl = f"vgap_{gap_count}"
             gap_count += 1
             filters.append(
-                f"color=c=black:s={target_w}x{target_h}:r={target_fps}:d={dur_ms / 1000.0:.6f},setsar=1,format=yuv420p[{lbl}]"
+                f"color=c=black:s={target_w}x{target_h}:r={target_fps}:d={dur_ms / 1000.0:.6f},setsar=1,format=yuv420p,settb=1/{target_fps}[{lbl}]"
             )
             return lbl
 
@@ -181,7 +181,7 @@ def compile_render_plan(
                 if clip.start_ms > 0:
                     g_lbl = add_gap(clip.start_ms)
                     joined = f"vjoin_start"
-                    filters.append(f"[{g_lbl}][{clip_lbl}]concat=n=2:v=1:a=0[{joined}]")
+                    filters.append(f"[{g_lbl}][{clip_lbl}]concat=n=2:v=1:a=0,settb=1/{target_fps}[{joined}]")
                     running_label = joined
                 else:
                     running_label = clip_lbl
@@ -192,23 +192,23 @@ def compile_render_plan(
                     dur_s = clip.transition_in.duration_ms / 1000.0
                     out_lbl = f"vxf_{idx}"
                     filters.append(
-                        f"[{running_label}][{clip_lbl}]xfade=transition={clip.transition_in.kind}:duration={dur_s:.6f}:offset={offset_s:.6f}[{out_lbl}]"
+                        f"[{running_label}][{clip_lbl}]xfade=transition={clip.transition_in.kind}:duration={dur_s:.6f}:offset={offset_s:.6f},settb=1/{target_fps}[{out_lbl}]"
                     )
                     running_label = out_lbl
                 elif clip.start_ms > cursor_ms:
                     g_lbl = add_gap(clip.start_ms - cursor_ms)
                     out_lbl = f"vcat_{idx}"
-                    filters.append(f"[{running_label}][{g_lbl}][{clip_lbl}]concat=n=3:v=1:a=0[{out_lbl}]")
+                    filters.append(f"[{running_label}][{g_lbl}][{clip_lbl}]concat=n=3:v=1:a=0,settb=1/{target_fps}[{out_lbl}]")
                     running_label = out_lbl
                 else:
                     out_lbl = f"vcat_{idx}"
-                    filters.append(f"[{running_label}][{clip_lbl}]concat=n=2:v=1:a=0[{out_lbl}]")
+                    filters.append(f"[{running_label}][{clip_lbl}]concat=n=2:v=1:a=0,settb=1/{target_fps}[{out_lbl}]")
                     running_label = out_lbl
                 cursor_ms = clip.start_ms + clip.duration_ms
 
         if cursor_ms < total_ms:
             g_lbl = add_gap(total_ms - cursor_ms)
-            filters.append(f"[{running_label}][{g_lbl}]concat=n=2:v=1:a=0[vbase]")
+            filters.append(f"[{running_label}][{g_lbl}]concat=n=2:v=1:a=0,settb=1/{target_fps}[vbase]")
         else:
             filters.append(f"[{running_label}]null[vbase]")
 

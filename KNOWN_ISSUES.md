@@ -15,13 +15,20 @@
 | UNVERIFIED | Isolated headless `agy` CLI prompt turn with explicit credit-fallback exclusion, model-selected Codex tool calls, and Gemini project billing and allowance. | Keep cloud workflows optional. See [PLANS.md](PLANS.md). |
 | UNVERIFIED | Live model-selected activation of `.agents/skills/*` in fresh Codex and Antigravity sessions (static structure, frontmatter, references, and 16-case eval fixture verified without consuming Codex quota). | Run the reproducible future activation test in [SKILLS_REGISTRY.md](SKILLS_REGISTRY.md) when authorized. |
 | UNVERIFIED | The host denied symbolic-link creation in the test process (`WinError 1314`). | Repeat the symlink case in an authorized symlink-capable environment without altering host Windows security policy. Junction and hard-link rejections passed on this host. |
-| UNVERIFIED | Tauri packaging, preview playback and CPU/FFmpeg graph performance on realistic projects. | Use measured gates before expanding the UI or shipping. |
+| VERIFIED | Tauri 2 + React + TypeScript desktop packaging & MSVC toolchain unavailable on host without major C: disk installs (`rustc`/`cargo`/MSVC/Windows SDK missing, `C:` ~13.89 GiB free). Switched to documented PySide6 6.12.1 desktop shell (`3.57 s` warm/script launch, `151.6 MiB` idle UI + `4.2 MiB` worker working set, `35.02 ms` p50 `QVideoSink` seek). | Revisit Tauri or PyInstaller/briefcase redistribution only when dedicated packaging headroom exists. |
 | UNVERIFIED | YouTube OAuth, account quotas, audit restrictions and recovery against actual upload endpoints. | First validate mocked resume and reconciliation. Any live upload requires separate explicit authorization. |
 | BLOCKED | Private media through the unpaid Gemini path and paid-only inference or generation. | Preserve a local workflow. |
 | BLOCKED | Redistribution of the installed FFmpeg build is pending license and codec review. | Review actual build options, distribution model and grants first. |
+
+| Assignment 03 & 04 limits | See below | Record semantic AI & desktop packaging boundaries explicitly. |
 
 ## Assignment 03 footage analysis
 
 - **MISSING** Production person, face-region, object, framing scale and speech-like classification models. The default path reports unavailable capabilities. [Model evaluation](ASSIGNMENT_03_REPORT.md#model-availability-and-licensing)
 - **UNVERIFIED** Natural-footage precision for cuts, dissolves, scene grouping, duplicate detection, quality flags and rhythmic activity. Synthetic accuracy applies to the annotated fixtures only.
 - **VERIFIED scope limit** Scene and duplicate relationships are local to a window of up to 120 seconds. Analysis measures video and the first audio stream. Context-dependent classifications should remain review evidence. [Assignment 03 report](ASSIGNMENT_03_REPORT.md)
+
+## Assignment 04 desktop shell
+
+- **VERIFIED boundary** Windows Qt desktop app requires explicit media-handle release (`QMediaPlayer.setSource(QUrl())`) on shutdown to prevent `WinError 32` cleanup locks; wired cleanly into `MainWindow.closeEvent`.
+- **UNVERIFIED** Long-duration >1080p consumer footage drag-and-drop stress testing and standalone signed `.exe` installer packaging (currently launched via `leafray_desktop_app.py` with the isolated Python 3.12 PySide6 environment). [Assignment 04 report](ASSIGNMENT_04_REPORT.md)

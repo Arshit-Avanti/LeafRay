@@ -26,6 +26,7 @@ from .local_files import (
     locked_reader,
 )
 from .publication import discard_owned, owned_file, rename_new
+from .security import resolve_within_root
 from .timeline import TimelineRepository, parse_timeline
 from .composition import CompositionSpec
 
@@ -591,6 +592,101 @@ class MediaStore:
                     discard_owned(stage, file_id)
                     raise
 
+    async def ensure_thumbnail(self, project_id: str, asset_id: str, *, cancel=None) -> bytes | None:
+        """Generate or return cached JPEG thumbnail bytes inside LeafRay.LocalDecoder."""
+        project = self.project(project_id)
+        with self.db.read_connection() as conn:
+            asset = conn.execute(
+                "SELECT * FROM media_assets WHERE asset_id=? AND project_id=?",
+                (asset_id, project_id),
+            ).fetchone()
+        if asset is None:
+            raise WorkerError(WorkerFailure.NOT_FOUND)
+        if asset["asset_kind"] == "audio" or not bool(asset["has_video"]):
+            return None
+
+        thumb_rel = f"cache/thumb_{asset_id}_{asset['sha256'][:12]}.jpg"
+        thumb_path = resolve_within_root(project, thumb_rel)
+        if os.path.lexists(thumb_path):
+            with locked_reader(thumb_path) as tfh:
+                data = tfh.read(256 * 1024 + 1)
+            if 0 < len(data) <= 256 * 1024:
+                return data
+
+        src_path = resolve_within_root(project, self._asset_relative_path(asset))
+        demuxer = asset["container_format"] or "mov"
+        dur = float(asset["duration_seconds"] or 0.0)
+        seek_s = 0.0 if asset["asset_kind"] == "image" or dur <= 0.6 else min(0.5, dur * 0.25)
+        stage_rel = f"cache/thumb_{asset_id}_{secrets.token_hex(4)}.jpg.part"
+        stage = resolve_within_root(project, stage_rel)
+
+        with (
+            locked_reader(src_path) as source,
+            locked_directory(project / "cache", create=True),
+        ):
+            src_id = identity(source)
+            if src_id != asset["file_identity"]:
+                raise WorkerError(WorkerFailure.DENIED)
+            args = [
+                "-hide_banner", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1",
+                *(["-ss", f"{seek_s:.3f}"] if seek_s > 0 else []),
+                *_demux_input_flags(demuxer),
+                "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1",
+                "-vf", "scale=320:180:force_original_aspect_ratio=decrease",
+                "-c:v", "mjpeg", "-q:v", "4", "-f", "mjpeg", "pipe:1",
+            ]
+            with owned_file(stage, new=True) as dest:
+                file_id = identity(dest)
+                try:
+                    await run_codec(
+                        "ffmpeg",
+                        args,
+                        source,
+                        dest,
+                        limit=256 * 1024,
+                        cancel=cancel,
+                        timeout=20,
+                    )
+                    dest.flush()
+                    os.fsync(dest.fileno())
+                    dest.seek(0)
+                    thumb_bytes = dest.read(256 * 1024 + 1)
+                    if not 0 < len(thumb_bytes) <= 256 * 1024:
+                        raise WorkerError(WorkerFailure.TASK_FAILED)
+                    if not os.path.lexists(thumb_path):
+                        rename_new(dest, thumb_path)
+                    else:
+                        discard_owned(stage, file_id)
+                    return thumb_bytes
+                except BaseException:
+                    discard_owned(stage, file_id)
+                    raise
+
+    def resolve_preview_media(self, project_id: str, asset_id: str) -> dict[str, Any]:
+        """Return verified read-only project-scoped media path (preferring cached 540p proxy)."""
+        project = self.project(project_id)
+        asset = self.get_asset(project_id, asset_id)
+        if asset.get("proxy"):
+            proxy_path = resolve_within_root(project, asset["proxy"]["relative_path"])
+            if os.path.lexists(proxy_path):
+                with locked_reader(proxy_path):
+                    pass
+                return {"asset_id": asset_id, "source": "proxy", "path": str(proxy_path), "asset": asset}
+        orig_path = resolve_within_root(project, asset["relative_path"])
+        with locked_reader(orig_path):
+            pass
+        return {"asset_id": asset_id, "source": "original", "path": str(orig_path), "asset": asset}
+
+    def resolve_artifact_path(self, project_id: str, artifact_id: str) -> dict[str, Any]:
+        """Verify and return the project-scoped completed artifact path."""
+        project = self.project(project_id)
+        art = self.repo.get_artifact(project_id, artifact_id)
+        art_path = resolve_within_root(project, art["relative_path"])
+        with locked_reader(art_path) as fh:
+            if fingerprint(fh) != art["sha256"]:
+                raise WorkerError(WorkerFailure.DENIED)
+        return {"artifact": art, "path": str(art_path)}
+
     async def render(self, ctx, asset_id: str):
         project = self.project(ctx.project_id)
         with self.db.read_connection() as conn:
@@ -933,7 +1029,7 @@ class MediaStore:
                 proj_dir = self.project(pid)
             except WorkerError:
                 continue
-            for sub in ("imports", "proxies", "outputs"):
+            for sub in ("imports", "proxies", "outputs", "cache"):
                 folder = proj_dir / sub
                 if not folder.is_dir():
                     continue

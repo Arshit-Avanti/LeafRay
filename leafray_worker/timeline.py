@@ -310,6 +310,25 @@ class TimelineRepository:
             ).fetchall()
         return [self.get_timeline(project_id, r["timeline_id"]) for r in rows]
 
+    def list_revisions(self, project_id: str, timeline_id: str) -> list[dict[str, Any]]:
+        with self.db.read_connection() as conn:
+            owner = conn.execute(
+                "SELECT 1 FROM timelines WHERE timeline_id=? AND project_id=?",
+                (timeline_id, project_id),
+            ).fetchone()
+            if owner is None:
+                raise WorkerError(WorkerFailure.NOT_FOUND)
+            rows = conn.execute(
+                """
+                SELECT revision, spec_sha256, summary, actor, created_at
+                FROM timeline_revisions
+                WHERE timeline_id=?
+                ORDER BY revision DESC
+                """,
+                (timeline_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     @staticmethod
     def _validate_assets_in_conn(conn, project_id: str, spec: TimelineSpec | CompositionSpec) -> None:
         asset_rows = {
