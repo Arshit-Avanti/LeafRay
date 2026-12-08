@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .analysis_store import AnalysisStore, PreparedAnalysis
 from .errors import WorkerError, WorkerFailure
 from .footage import AnalysisRequest
+from .production import PRODUCTION_TASK, ProductionPayload, run_production
 from .repository import ProjectRepository
 from .media_store import MediaStore
 from .security import resolve_within_root, verify_opened_file
@@ -193,6 +194,7 @@ class TaskRegistry:
 
     def __init__(self) -> None:
         self._specs: dict[str, TaskSpec] = {}
+        self.register(TaskSpec(PRODUCTION_TASK, "heavy", True, ProductionPayload, run_production))
         self.register(TaskSpec("footage_analysis", "heavy", True, AnalysisRequest, _handle_footage_analysis))
         self.register(TaskSpec("local_render", "heavy", True, LocalRenderPayload, _handle_local_render))
         self.register(TaskSpec("timeline_render", "heavy", True, TimelineRenderPayload, _handle_timeline_render))

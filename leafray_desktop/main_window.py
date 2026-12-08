@@ -89,6 +89,7 @@ class MainWindow(QMainWindow):
         self._jobs: list[dict[str, Any]] = []
         self._artifacts: list[dict[str, Any]] = []
         self._tracked_active_jobs: set[str] = set()
+        self._production_submitting = False
         self._current_nav_key = "home"
         self._compact_header = False
         self._active_pct_text: str | None = None
@@ -280,7 +281,7 @@ class MainWindow(QMainWindow):
         for studio in (self._vertical_view, self._landscape_view):
             studio.import_files_requested.connect(self._import_files)
             studio.save_intent_requested.connect(self._save_intent)
-            studio.prepare_timeline_requested.connect(self._prepare_timeline_from_create)
+            studio.create_video_requested.connect(self._start_production)
             studio.analyze_asset_requested.connect(lambda aid: self._run_analysis(aid, "standard"))
             studio.open_library_requested.connect(lambda: self.navigate_to("media"))
 
@@ -570,35 +571,66 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.show_toast(f"Could not save creative brief: {exc}", "error")
 
-    def _prepare_timeline_from_create(self, intent: dict[str, Any]) -> None:
+    def _show_production_status(self, message: str, *, busy: bool = False) -> None:
+        for studio in (self._vertical_view, self._landscape_view):
+            studio.show_production_status(message, busy=busy)
+
+    def _start_production(self, intent: dict[str, Any]) -> None:
+        if self._production_submitting:
+            return
         pid = self._ensure_active_project(intent.get("aspect_ratio", "16:9"))
         if not pid:
             return
-        self._save_intent(intent)
-        try:
-            if not self._timelines:
-                tl_res = self._bridge.call_sync("timeline_create", {
-                    "project_id": pid,
-                    "name": f"{intent.get('template_id', 'sequence').replace('-', ' ').title()}",
-                    "aspect_ratio": intent.get("aspect_ratio", "16:9"),
-                    "fps": 30,
-                    "composition": False,
-                })
-                tl = tl_res["timeline"]
-                for asset in self._assets:
-                    tl = self._bridge.call_sync("timeline_add_clip", {
-                        "project_id": pid,
-                        "timeline_id": tl["timeline_id"],
-                        "expected_revision": tl["revision"],
-                        "asset_id": asset["asset_id"],
-                        "audio_track": asset["asset_kind"] == "audio",
-                        "scale_mode": "fit",
-                    })["timeline"]
-                self.show_toast(f"Prepared sequence '{tl['name']}' with {len(self._assets)} clip(s).", "success")
-            self._refresh_active_project_data()
-            self.navigate_to("timeline")
-        except Exception as exc:
-            self.show_toast(f"Sequence preparation failed: {exc}", "error")
+        if not any(asset["has_video"] for asset in self._assets):
+            self.show_toast("Upload a video or image to get started.", "warning")
+            return
+        if len(self._assets) > 8 or sum(a["asset_kind"] == "audio" for a in self._assets) > 1:
+            self.show_toast("Use up to eight assets including one separate audio track.", "warning")
+            return
+
+        self._production_submitting = True
+        self._show_production_status("Submitting production…", busy=True)
+
+        def submitted(res: dict[str, Any]) -> None:
+            self._production_submitting = False
+            self._tracked_active_jobs.add(res["job"]["job_id"])
+            self._poll_timer.start()
+            self._refresh_jobs()
+            self._bridge.call_async("project_save_brief", {"project_id": pid, "intent": intent}, lambda _: None)
+
+        def failed(_code: str, message: str) -> None:
+            self._production_submitting = False
+            self._show_production_status("")
+            self.show_toast(message, "error")
+
+        self._bridge.call_async(
+            "production_submit",
+            {
+                "project_id": pid, "request_id": secrets.token_hex(16), "intent": intent,
+                "asset_ids": [a["asset_id"] for a in reversed(self._assets)],
+            },
+            submitted, failed,
+        )
+
+    def _show_worker_production(self, run: dict[str, Any]) -> None:
+        job = run["job"]
+        if job["project_id"] != self._active_project_id or job["status"] not in (
+            "queued", "running", "blocked", "cancellation_requested",
+        ):
+            return
+        labels = {
+            "footage_analysis": "Analyzing footage",
+            "waiting_for_render": "Waiting for renderer",
+            "creative_direction": "Building timeline",
+            "rendering": "Rendering video",
+            "rendering_preview": "Rendering and checking preview",
+            "refining_preview": "Retrying preview with simpler edits",
+            "checking_export": "Validating export",
+        }
+        stage = "Cancelling" if job["status"] == "cancellation_requested" else labels.get(run["stage"], "Queued")
+        if job["status"] == "blocked" and job["error_message"]:
+            stage = job["error_message"]
+        self._show_production_status(f"{stage} · {round(run['progress'] * 100)}%", busy=True)
 
     def _apply_template_choice(self, template_id: str, aspect: str) -> None:
         if aspect == "9:16":
@@ -719,6 +751,9 @@ class MainWindow(QMainWindow):
             "artifact_export_copy",
             {"project_id": project_id, "artifact_id": artifact_id, "dest_path": dest_path},
             lambda res: self.show_toast(f"Saved video to {res['exported_path']}", "success"),
+            lambda code, message: self.show_toast(
+                "Choose a new filename or output location." if code == "DENIED" else message, "error"
+            ),
         )
 
     # --- Job Polling ---
@@ -733,6 +768,18 @@ class MainWindow(QMainWindow):
         active = [j for j in self._jobs if j["status"] in ("queued", "running", "blocked", "cancellation_requested")]
         for j in active:
             self._tracked_active_jobs.add(j["job_id"])
+
+        production = next(
+            (j for j in active if j["task_type"] == "production_render" and j["project_id"] == self._active_project_id),
+            None,
+        )
+        if production:
+            self._bridge.call_async(
+                "production_get", {"project_id": production["project_id"], "job_id": production["job_id"]},
+                self._show_worker_production,
+            )
+        elif not self._production_submitting:
+            self._show_production_status("")
 
         if active:
             pct = int(round(active[0].get("progress", 0.0) * 100))
@@ -771,14 +818,20 @@ class MainWindow(QMainWindow):
             self._refresh_jobs()
             finished_now = [
                 j for j in self._jobs
-                if j["job_id"] in self._tracked_active_jobs and j["status"] in ("succeeded", "failed", "cancelled")
+                if j["job_id"] in self._tracked_active_jobs and j["status"] in ("succeeded", "failed", "cancelled", "interrupted")
             ]
             if finished_now:
                 for j in finished_now:
                     self._tracked_active_jobs.discard(j["job_id"])
                     if j["status"] == "succeeded":
                         self.show_toast(f"{j['task_type'].replace('_', ' ').title()} finished.", "success")
-                        if j["task_type"] == "timeline_render" and j.get("result"):
+                        if j["task_type"] == "production_render" and j.get("result"):
+                            if j["project_id"] == self._active_project_id:
+                                self._preview_artifact(j["project_id"], j["result"]["artifact_id"])
+                                if self._current_nav_key in ("vertical", "landscape"):
+                                    self.navigate_to("activity")
+                                    self._activity_view.show_tab("outputs")
+                        elif j["task_type"] == "timeline_render" and j.get("result"):
                             art_id = j["result"].get("artifact_id")
                             if art_id and j["project_id"] == self._active_project_id:
                                 self._bridge.call_async(
@@ -792,7 +845,7 @@ class MainWindow(QMainWindow):
                             aid = j["result"].get("analysis_id")
                             if aid and j["project_id"] == self._active_project_id:
                                 self._load_analysis_report(aid)
-                    elif j["status"] == "failed":
+                    elif j["status"] in ("failed", "interrupted"):
                         self.show_toast(
                             f"{j['task_type'].replace('_', ' ').title()} failed: {j.get('error_message')}",
                             "error",

@@ -1,6 +1,7 @@
 # Official MCP Python SDK, stable v1 protocol adapter.
 mcp==1.30.0
 anyio==4.16.0
+httpx==0.29.0  # Already installed with MCP; also used by optional creative advice.
 pydantic==2.14.4
 jsonschema==4.26.0
 pywin32==312 ; sys_platform == "win32"

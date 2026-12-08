@@ -2,15 +2,18 @@
 
 import argparse
 import asyncio
+from datetime import datetime, timedelta, timezone
 import getpass
 import json
 import os
+import secrets
 from pathlib import Path
 import sys
 import threading
 
 from pydantic import ValidationError
 
+from .creative_advice import CreativeSignals, FreeTierGrant, GeminiFreeAdvice, advice_schema
 from .db import Database
 from .composition import Canvas, CompositionSpec, FrameRate
 from .decoder import BIN, PINS, setup_decoder_profile
@@ -24,6 +27,8 @@ from .ipc import (
     write_endpoint_descriptor,
 )
 from .local_files import check_data_root, fingerprint, locked_reader
+from .production import ProductionRequest, production_status, submit_production
+from .templates import CreativeIntent
 from .timeline import ASPECT_PRESETS, ClipTransform, OutputProfile, TRANSITION_KINDS, TransitionSpec
 from .worker import LeafRayWorker
 
@@ -39,6 +44,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("health", help="Initialize DB if needed and print worker health.")
     sub.add_parser("setup-decoder", help="Create the zero-capability Windows AppContainer decoder profile and verify pinned codecs.")
+
+    sub.add_parser("creative-advice-schema", help="Print the JSON contract for the manual Antigravity handoff.")
+    advice = sub.add_parser("creative-advice", help="Request one structured suggestion for approved fixture metadata.")
+    advice.add_argument("--signals", type=Path, required=True, help="Local CreativeSignals JSON.")
+    advice.add_argument("--approved-fixture", required=True, choices=["approved_synthetic", "approved_public"])
+    advice.add_argument("--confirmed-billing-disabled", required=True, action="store_true",
+                        help="Attest that the designated key belongs to a currently eligible Free tier project.")
+    production = sub.add_parser("produce", help="Queue analysis, an editable timeline, and a validated video.")
+    production.add_argument("--project-id", required=True)
+    production.add_argument("--asset-id", action="append", required=True)
+    production.add_argument("--brief", type=Path, help="Local CreativeIntent JSON.")
+    production.add_argument("--advice", type=Path, help="Optional structured creative advice JSON.")
+    production.add_argument("--request-id", default=None)
+    production.add_argument("--cpu", action="store_true")
+    production.add_argument("--wait", action="store_true")
 
     p_proj = sub.add_parser("create-project", help="Create a disposable local project.")
     p_proj.add_argument("--project-id", required=True)
@@ -249,7 +269,46 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"restored": True, "integrity_ok": restored.integrity_check()}))
         return 0
 
+    if args.command == "creative-advice-schema":
+        print(json.dumps(advice_schema(), indent=2))
+        return 0
+
+    if args.command == "creative-advice":
+        try:
+            signals = CreativeSignals.model_validate(_read_edit_json(args.signals))
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        grant = FreeTierGrant(datetime.now(timezone.utc) + timedelta(minutes=5), 1, args.approved_fixture)
+        receipt = asyncio.run(GeminiFreeAdvice(grant).advise(signals))
+        print(json.dumps({
+            "provider": receipt.provider, "model": receipt.model,
+            "input_tokens": receipt.input_tokens, "output_tokens": receipt.output_tokens,
+        }), file=sys.stderr)
+        print(receipt.advice.model_dump_json())
+        return 0
+
     worker = LeafRayWorker(data_root=args.data_root)
+
+    if args.command == "produce":
+        try:
+            intent = CreativeIntent.model_validate(_read_edit_json(args.brief)) if args.brief else CreativeIntent()
+            req = ProductionRequest.model_validate({
+                "asset_ids": args.asset_id, "intent": intent, "prefer_qsv": not args.cpu,
+                "creative_advice": _read_edit_json(args.advice) if args.advice else None,
+            })
+            request_id = args.request_id or secrets.token_hex(16)
+            if not 8 <= len(request_id) <= 80 or not request_id.isascii() or not all(
+                c.isalnum() or c in "-_" for c in request_id
+            ):
+                raise WorkerError(WorkerFailure.INVALID_INPUT)
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        job = submit_production(worker, args.project_id, req, request_id)
+        if args.wait:
+            _wait_worker(worker, timeout_seconds=1800.0)
+        status = production_status(worker, args.project_id, job["job_id"])
+        print(json.dumps(status, indent=2))
+        return int(args.wait and status["job"]["status"] != "succeeded")
 
     if args.command == "health":
         print(json.dumps(worker.health(), indent=2))
@@ -450,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(worker.scheduler.get_job(args.job_id), indent=2))
         return 0
     if args.command == "job-cancel":
-        print(json.dumps(worker.scheduler.request_cancel(args.job_id, project_id=args.project_id), indent=2))
+        print(json.dumps(worker.cancel_job(args.job_id, project_id=args.project_id), indent=2))
         return 0
     if args.command == "issue-grant":
         grant = worker.permissions.issue_grant(

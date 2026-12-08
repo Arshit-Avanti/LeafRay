@@ -10,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .db import Database, utc_now_iso
+from .effects import Exposure
 from .errors import WorkerError, WorkerFailure, audit_event
 from .composition import CompositionSpec, SAMPLE_RATE
 
@@ -87,6 +88,7 @@ class OutputProfile(StrictTimelineModel):
     video_bitrate: str = Field(default="5M", pattern=r"^[1-9][0-9]{0,3}[kKmM]$")
     audio_bitrate: str = Field(default="128k", pattern=r"^[1-9][0-9]{1,3}[kK]$")
     prefer_qsv: bool = True
+    audio_finish: bool = False
 
     @model_validator(mode="after")
     def _check_even_dimensions(self) -> "OutputProfile":
@@ -127,6 +129,7 @@ class BaseClip(StrictTimelineModel):
 class VideoClip(BaseClip):
     transform: ClipTransform = Field(default_factory=ClipTransform)
     transition_in: TransitionSpec = Field(default_factory=TransitionSpec)
+    exposure_correction: Exposure = "none"
     # Extension slots for Stage 02+ effects, keyframes, and motion graphics.
     effects: list[dict[str, Any]] = Field(default_factory=list, max_length=32)
     keyframes: list[dict[str, Any]] = Field(default_factory=list, max_length=64)
@@ -155,6 +158,7 @@ class TimelineSpec(StrictTimelineModel):
     video_tracks: list[VideoTrack] = Field(default_factory=lambda: [VideoTrack(track_id="v1", layer=0)])
     audio_tracks: list[AudioTrack] = Field(default_factory=lambda: [AudioTrack(track_id="a1")])
     metadata: dict[str, Any] = Field(default_factory=dict)
+    intro_accent: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{6}$")
 
     @model_validator(mode="after")
     def _check_tracks(self) -> "TimelineSpec":
@@ -212,12 +216,25 @@ def _legacy_spec(data: dict) -> TimelineSpec:
 
 
 def _spec_digest(spec: TimelineSpec | CompositionSpec) -> tuple[str, str]:
-    raw = json.dumps(spec.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    data = spec.model_dump(mode="json")
+    if isinstance(spec, TimelineSpec):
+        if spec.intro_accent is None:
+            del data["intro_accent"]
+        if not spec.output.audio_finish:
+            del data["output"]["audio_finish"]
+        for track in data["video_tracks"]:
+            for clip in track["clips"]:
+                if clip["exposure_correction"] == "none":
+                    del clip["exposure_correction"]
+    raw = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return raw, hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _stream_duration(asset, kind: str) -> float:
-    stream = next((s for s in json.loads(asset["streams_json"]) if s.get("codec_type") == kind), {})
+    streams = asset.get("streams") if isinstance(asset, dict) else None
+    if streams is None:
+        streams = json.loads(asset["streams_json"])
+    stream = next((s for s in streams if s.get("codec_type") == kind), {})
     try:
         duration = float(stream.get("duration", 0))
     except (TypeError, ValueError):
@@ -239,14 +256,16 @@ class TimelineRepository:
         output_profile: OutputProfile | None = None,
         composition: CompositionSpec | None = None,
         actor: str = "operator",
+        sequence: TimelineSpec | None = None,
+        timeline_id: str | None = None,
     ) -> dict[str, Any]:
         if not name or len(name) > 120:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
-        if composition is not None and output_profile is not None:
+        if sum(value is not None for value in (composition, sequence, output_profile)) > 1:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
-        spec = composition if composition is not None else TimelineSpec(output=output_profile or OutputProfile())
+        spec = composition or sequence or TimelineSpec(output=output_profile or OutputProfile())
         spec_json, spec_sha = _spec_digest(spec)
-        timeline_id = f"tl-{secrets.token_hex(8)}"
+        timeline_id = timeline_id or f"tl-{secrets.token_hex(8)}"
         now = utc_now_iso()
         with self.db.write_transaction() as conn:
             project = conn.execute("SELECT status FROM projects WHERE project_id=?", (project_id,)).fetchone()
@@ -254,6 +273,12 @@ class TimelineRepository:
                 raise WorkerError(WorkerFailure.NOT_FOUND)
             if project["status"] == "read_only_fixture":
                 raise WorkerError(WorkerFailure.DENIED)
+            existing = conn.execute("SELECT 1 FROM timelines WHERE timeline_id=?", (timeline_id,)).fetchone()
+            if existing is not None:
+                pinned = self.get_in_conn(conn, project_id, timeline_id, 1)
+                if pinned["spec_sha256"] != spec_sha:
+                    raise WorkerError(WorkerFailure.REVISION_CONFLICT)
+                return pinned
             self._validate_assets_in_conn(conn, project_id, spec)
             conn.execute(
                 """
@@ -270,7 +295,7 @@ class TimelineRepository:
                 (timeline_id, spec_json, spec_sha, actor, now),
             )
         audit_event("timeline_created")
-        return self.get_timeline(project_id, timeline_id)
+        return self.get_timeline(project_id, timeline_id, 1)
 
     def get_timeline(self, project_id: str, timeline_id: str, revision: int | None = None) -> dict[str, Any]:
         with self.db.read_connection() as conn:

@@ -150,15 +150,25 @@ class WorkerBridge(QObject):
         on_success: Callable[[dict[str, Any]], None],
         on_error: Callable[[str, str], None] | None = None,
     ) -> None:
-        task = _IpcTask(self._get_client, method, params or {})
+        client = self._client
+        if client is None:
+            if on_error is not None:
+                on_error("DATABASE_ERROR", "Worker connection is not active.")
+            else:
+                self.worker_error.emit("DATABASE_ERROR", "Worker connection is not active.")
+            return
+        task = _IpcTask(lambda: client, method, params or {})
         self._pending_tasks.add(task)
 
         def _done(res: dict[str, Any]) -> None:
             self._pending_tasks.discard(task)
-            on_success(res)
+            if self._client is client:
+                on_success(res)
 
         def _fail(code: str, msg: str) -> None:
             self._pending_tasks.discard(task)
+            if self._client is not client:
+                return
             if on_error is not None:
                 on_error(code, msg)
             else:

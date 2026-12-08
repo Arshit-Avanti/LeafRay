@@ -27,6 +27,7 @@ import win32security
 
 from .composition import Canvas, CompositionSpec, FrameRate
 from .decoder import BIN, PINS
+from .effects import render_capabilities
 from .errors import WorkerError, WorkerFailure, audit_event
 from .ipc import (
     DEFAULT_IPC_TIMEOUT_MS,
@@ -37,7 +38,9 @@ from .ipc import (
     _overlapped_write,
     _verify_pipe_server_process,
 )
-from .local_files import check_data_root, check_local, locked_directory, locked_reader
+from .local_files import check_data_root, check_local, fingerprint, identity, locked_directory, locked_reader
+from .production import ProductionRequest, production_status, submit_production
+from .publication import discard_owned, owned_file, rename_new
 from .resources import available_memory_bytes
 from .security import unlinked_path
 from .templates import CreativeIntent, get_template_catalog_payload
@@ -220,6 +223,11 @@ class JobIdParams(StrictDesktopModel):
     job_id: JobId
 
 
+class ProductionSubmitParams(ProductionRequest):
+    project_id: ProjectId
+    request_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{8,80}$")
+
+
 class ArtifactListParams(StrictDesktopModel):
     project_id: ProjectId | None = None
     limit: int = Field(default=100, ge=1, le=200)
@@ -306,6 +314,7 @@ def _dispatch_desktop_request(
             "ffmpeg_available": ffmpeg_ok,
             "ffprobe_available": ffprobe_ok,
             "pinned_codecs": sorted(PINS.keys()),
+            "render_capabilities": render_capabilities(),
             "free_disk_bytes": free_disk,
             "available_ram_bytes": avail_ram,
             "resource_policy": {
@@ -513,6 +522,15 @@ def _dispatch_desktop_request(
         )
         return {"job": job}, True
 
+    if method == "production_submit":
+        p = _validate(ProductionSubmitParams, raw)
+        request = ProductionRequest.model_validate(p.model_dump(exclude={"project_id", "request_id"}))
+        return {"job": submit_production(worker, p.project_id, request, p.request_id)}, True
+
+    if method == "production_get":
+        p = _validate(JobIdParams, raw)
+        return production_status(worker, p.project_id, p.job_id), True
+
     if method == "job_list":
         p = _validate(JobListParams, raw)
         if p.project_id is not None:
@@ -529,7 +547,7 @@ def _dispatch_desktop_request(
                         "SELECT job_id FROM jobs ORDER BY created_at DESC LIMIT ?",
                         (p.limit,),
                     ).fetchall()
-            jobs = [worker.scheduler.get_job(r["job_id"]) for r in rows]
+                jobs = [worker.scheduler._get_job_in_conn(conn, r["job_id"], include_events=False) for r in rows]
         return {"jobs": jobs}, True
 
     if method == "job_get":
@@ -541,10 +559,7 @@ def _dispatch_desktop_request(
 
     if method == "job_cancel":
         p = _validate(JobIdParams, raw)
-        updated = worker.scheduler.request_cancel(p.job_id, project_id=p.project_id)
-        if worker._loop is not None and not worker._loop.is_closed():
-            worker._loop.call_soon_threadsafe(worker._signal_cancel, p.job_id)
-        return {"job": updated}, True
+        return {"job": worker.cancel_job(p.job_id, project_id=p.project_id)}, True
 
     if method == "artifact_list":
         p = _validate(ArtifactListParams, raw)
@@ -605,23 +620,24 @@ def _dispatch_desktop_request(
         safe_parent = unlinked_path(dest.parent)
         safe_dest = safe_parent / dest.name
         if os.path.lexists(safe_dest):
-            # Refuse symlinks/junctions; allow overwriting user-confirmed regular file atomically.
-            info = safe_dest.lstat()
-            if getattr(info, "st_file_attributes", 0) & 0x400:
-                raise WorkerError(WorkerFailure.DENIED)
-        stage = safe_parent / f".{p.artifact_id}.{secrets.token_hex(4)}.part"
+            raise WorkerError(WorkerFailure.DENIED)
+        stage = safe_parent / f".{p.artifact_id}.{secrets.token_hex(8)}.part"
+        staged_identity = None
         try:
-            with locked_directory(safe_parent), locked_reader(src_path) as rfh:
-                with open(stage, "wb") as wfh:
-                    shutil.copyfileobj(rfh, wfh, length=1024 * 1024)
-                    wfh.flush()
-                    os.fsync(wfh.fileno())
-            os.replace(stage, safe_dest)
+            with locked_directory(safe_parent), locked_reader(src_path) as rfh, owned_file(stage, new=True) as wfh:
+                staged_identity = identity(wfh)
+                shutil.copyfileobj(rfh, wfh, length=1024 * 1024)
+                wfh.flush()
+                os.fsync(wfh.fileno())
+                if fingerprint(wfh) != resolved["artifact"]["sha256"]:
+                    raise WorkerError(WorkerFailure.DENIED)
+                rename_new(wfh, safe_dest)
         except BaseException:
-            try:
-                stage.unlink(missing_ok=True)
-            except OSError:
-                pass
+            if staged_identity is not None:
+                try:
+                    discard_owned(stage, staged_identity)
+                except (OSError, WorkerError, pywintypes.error):
+                    audit_event("artifact_export_cleanup_failed")
             raise
         audit_event("artifact_exported")
         return {"exported_path": str(safe_dest), "sha256": resolved["artifact"]["sha256"]}, True

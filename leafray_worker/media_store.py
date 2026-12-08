@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import asyncio
 import io
 import json
+import math
+import re
 import os
 from pathlib import Path
 import secrets
@@ -25,9 +27,10 @@ from .local_files import (
     locked_directory,
     locked_reader,
 )
+from .production import PRODUCTION_TASK, production_timeline_id
 from .publication import discard_owned, owned_file, rename_new
 from .security import resolve_within_root
-from .timeline import TimelineRepository, parse_timeline
+from .timeline import TimelineRepository, TimelineSpec, parse_timeline
 from .composition import CompositionSpec
 
 INPUT = [
@@ -284,6 +287,56 @@ async def inspect_timeline_output(
         return [video, audio]
     except (StopIteration, KeyError, ValueError, TypeError):
         raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+
+
+_QC_NUMBER = rb"(-?[0-9]+(?:\.[0-9]+)?)"
+_BLACK_SPAN = re.compile(rb"black_start:" + _QC_NUMBER + rb" black_end:" + _QC_NUMBER)
+_SILENCE_END = re.compile(rb"silence_end:\s*" + _QC_NUMBER + rb"\s*\| silence_duration:\s*" + _QC_NUMBER)
+_PEAK = re.compile(rb"Peak level dB:\s*(-inf|[-+]?\d+(?:\.\d+)?)\s*$")
+
+
+async def inspect_export_content(source, *, cancel=None) -> dict[str, Any]:
+    """Decode both streams, retaining only bounded metrics from known filter log lines."""
+    black = []
+    silence = []
+    peak = None
+    overall = False
+    found_peak = False
+
+    def collect(line: bytes) -> None:
+        nonlocal peak, overall, found_peak
+        if match := _BLACK_SPAN.search(line):
+            if len(black) < 64:
+                black.append([round(float(value), 3) for value in match.groups()])
+        elif match := _SILENCE_END.search(line):
+            if len(silence) < 64:
+                end, duration = map(float, match.groups())
+                silence.append([round(max(0, end - duration), 3), round(end, 3)])
+        elif b"Parsed_astats" in line:
+            if line.endswith(b"Overall"):
+                overall = True
+            elif overall and (match := _PEAK.search(line)):
+                found_peak = True
+                value = float(match[1])
+                peak = round(value, 3) if math.isfinite(value) else None
+
+    await run_codec_multi(
+        "ffmpeg",
+        ["-hide_banner", "-nostdin", "-nostats", "-v", "info", "-xerror", "-err_detect", "explode",
+         "-threads", "2", *_demux_input_flags("mov"), "-filter_threads", "1",
+         "-map", "0:v:0", "-vf", "blackdetect=d=0.25:pix_th=0.10:pic_th=0.98",
+         "-map", "0:a:0", "-af", "silencedetect=n=-55dB:d=0.6,astats=reset=0",
+         "-f", "null", "pipe:1"],
+        [source], io.BytesIO(), limit=8192, cancel=cancel, timeout=65,
+        on_stderr_line=collect, use_stdin_for_single=True,
+    )
+    if not found_peak:
+        raise WorkerError(WorkerFailure.TASK_FAILED)
+    return {
+        "strict_decode": True, "black_intervals_seconds": black, "silence_intervals_seconds": silence,
+        "sample_peak_dbfs": peak, "possible_clipping": peak is not None and peak >= -0.05,
+        "intervals_capped": len(black) == 64 or len(silence) == 64,
+    }
 
 
 class MediaStore:
@@ -790,6 +843,8 @@ class MediaStore:
         revision: int,
         spec_sha256: str,
         mode: Literal["preview", "final"] = "final",
+        publish: bool = True,
+        preview_evidence: dict | None = None,
     ) -> dict[str, Any]:
         project = self.project(ctx.project_id)
         tl = TimelineRepository(self.db).get_timeline(ctx.project_id, timeline_id, revision)
@@ -822,7 +877,7 @@ class MediaStore:
                 proxy_path: Path | None = None
                 # v3 proxies carry no source-frame map. V2 evaluates the same
                 # original timestamps in both modes, including for VFR inputs.
-                if mode == "preview" and not advanced:
+                if mode == "preview" and not advanced and "production_plan" not in spec.metadata:
                     prow = conn.execute(
                         "SELECT * FROM media_proxies WHERE asset_id=? AND project_id=?",
                         (aid, ctx.project_id),
@@ -843,7 +898,7 @@ class MediaStore:
                 }
 
         self.reserve(project, self.policy.max_output_bytes)
-        encoder = "h264_qsv" if not advanced or spec.output.prefer_qsv else "libx264"
+        encoder = "h264_qsv" if spec.output.prefer_qsv else "libx264"
         plan = compile_render_plan(spec, asset_records, mode=mode, encoder=encoder)
 
         with ExitStack() as stack:
@@ -856,18 +911,21 @@ class MediaStore:
                     raise WorkerError(WorkerFailure.DENIED)
                 input_files.append(fh)
 
-            folder = stack.enter_context(locked_directory(project / "outputs", create=True))
+            target_dir = project / "outputs" if publish else ctx.temp_dir
+            folder = stack.enter_context(locked_directory(target_dir, create=True))
             stage_id = secrets.token_hex(16)
             stage = folder / (stage_id + ".part")
             dest = stack.enter_context(owned_file(stage, new=True))
             file_id = identity(dest)
-            with self.db.write_transaction() as conn:
-                conn.execute(
-                    "INSERT INTO export_intents(job_id,stage_id,file_identity,state) VALUES(?,?,?,'rendering')",
-                    (ctx.job_id, stage_id, file_id),
-                )
+            if publish:
+                with self.db.write_transaction() as conn:
+                    conn.execute(
+                        "INSERT INTO export_intents(job_id,stage_id,file_identity,state) VALUES(?,?,?,'rendering')",
+                        (ctx.job_id, stage_id, file_id),
+                    )
 
             run_stats: dict[str, Any] = {}
+            hardware_fallback = False
             try:
                 await self.encode_timeline(
                     input_files,
@@ -880,6 +938,7 @@ class MediaStore:
             except WorkerError as exc:
                 if encoder != "h264_qsv" or exc.failure != WorkerFailure.TASK_FAILED:
                     raise
+                hardware_fallback = True
                 await ctx.report_progress(0.4, "hardware_encode_failed_cpu_retry")
                 dest.seek(0)
                 dest.truncate()
@@ -897,6 +956,7 @@ class MediaStore:
 
             dest.flush()
             os.fsync(dest.fileno())
+            await ctx.report_progress(0.95, "checking_export")
             streams = await inspect_timeline_output(
                 dest,
                 expected_width=plan.width,
@@ -925,9 +985,28 @@ class MediaStore:
                 "size_bytes": out_size,
                 "streams": streams,
                 "render_stats": run_stats,
+                "hardware_fallback": hardware_fallback,
+                "validation": ["h264_aac", "geometry", "frame_rate", "duration", "decoded_frames", "av_sync"],
             }
+            if isinstance(spec, TimelineSpec) and "production_plan" in spec.metadata:
+                result["production_plan"] = spec.metadata["production_plan"]
+                if "preview_refinement" in spec.metadata:
+                    result["preview_refinement"] = spec.metadata["preview_refinement"]
+                result["applied_finishing"] = {
+                    "intro_accent": spec.intro_accent,
+                    "audio_finish": spec.output.audio_finish,
+                }
+                result["content_inspection"] = await inspect_export_content(dest, cancel=ctx.cancel_event)
+                result["validation"].append("strict_decode")
+            if preview_evidence is not None:
+                result["preview_validation"] = preview_evidence
             if plan.estimated_memory_bytes is not None:
                 result["estimated_memory_bytes"] = plan.estimated_memory_bytes
+            if not publish:
+                return {k: result[k] for k in (
+                    "encoder", "width", "height", "fps", "total_duration_ms", "sha256",
+                    "validation", "render_stats", "content_inspection",
+                ) if k in result}
             with self.db.write_transaction() as conn:
                 status = conn.execute("SELECT status FROM jobs WHERE job_id=?", (ctx.job_id,)).fetchone()[0]
                 if status != "running":
@@ -961,6 +1040,18 @@ class MediaStore:
             artifact_kind = result.get("artifact_kind", "local_h264")
             candidate = stage if os.path.lexists(stage) else final
             try:
+                if row["task_type"] == PRODUCTION_TASK:
+                    simplified = "preview_refinement" in result
+                    timeline_id = production_timeline_id(job_id, simplified=simplified)
+                    timeline = TimelineRepository(self.db).get_timeline(row["project_id"], timeline_id, 1)
+                    quality = json.loads(row["payload_json"])["intent"]["render_quality_preset"]
+                    if (
+                        result.get("timeline_id") != timeline_id
+                        or result.get("timeline_revision") != 1
+                        or result.get("timeline_spec_sha256") != timeline["spec_sha256"]
+                        or result.get("mode") != ("preview" if quality == "preview" else "final")
+                    ):
+                        raise WorkerError(WorkerFailure.DENIED)
                 if row["task_type"] == "timeline_render":
                     pinned = json.loads(row["payload_json"])
                     if pinned.get("timeline_revision") is not None and (

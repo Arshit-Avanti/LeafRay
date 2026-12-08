@@ -43,3 +43,9 @@ Use a unique key over channel plus render hash and approved publishing intent, w
 ## Audit and budget controls
 
 Rotate redacted local logs. Audit authorization, route, usage, job transitions, exports, publication and rollback. Apply [ZERO_COST_POLICY.md](ZERO_COST_POLICY.md) and [AI_ROUTING.md](AI_ROUTING.md) on every cloud request. When eligibility is unknown or included quota is exhausted, stop cloud work and continue locally or pause. User confirmation is mandatory for credential changes, external publishing outside a recorded grant, system changes, and destructive actions.
+
+## CX-01 production controls
+
+The authenticated desktop or operator CLI submits a typed graph in one database transaction. The worker snapshots asset IDs, checks project scope and immutable source hashes, and retains one heavy execution slot. Raw worker IPC and the generic submit grant cannot enqueue the production task. Cancel checks and graph transitions are transactional. Internally-generated effect filters receive typed inputs. Staged output stays unpublished until its pinned timeline, format, stream integrity, file identity and digest are checked. User-selected export copies are hash-verified and use no-clobber publication.
+
+The optional Gemini route is isolated from the desktop and worker production graph. Its outbound schema has no text, media or paths from a project. It accepts only independently verified billing-disabled projects and approved coarse fixture data. Credentials come from a fixed Windows Credential Manager entry when the operator explicitly runs the route. The route enforces a pinned origin, a short deadline, a bounded response and a no-retry budget. [Provider verification and limitations](CX01_REPORT.md)

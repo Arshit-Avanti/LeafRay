@@ -13,3 +13,16 @@
 | Hardware acceleration | `h264_qsv` multi-clip encode (`451.6 MiB` peak at 1080p) and controlled `libx264` CPU fallback (`1449.5 MiB` peak at 1080p) | HEVC/AV1 profiles, additional decode matrices and OpenVINO | VERIFIED multi-clip QSV encode, 540p proxy preview encode, and controlled `libx264` fallback inside `LeafRay.LocalDecoder` (`1536 MiB` render cap). |
 | Codex and Antigravity | Isolated development and controlled agent tasks | Shared project tools backed by the worker | VERIFIED six-tool discovery in both clients, live Hydrogen invocation, endpoint-file challenge auth, and read-only worker/timeline inspection over Named Pipe IPC. |
 | MCP, plugins and controlled improvement | Core MCP tools + optional worker/timeline read-only bridge | Project skills, additional workflow modules | VERIFIED 78 automated tests (77 passed, 0 failed, 1 skipped `test_symlink`), `pip check` exited `0`. App operates fully offline. |
+
+## CX-01 local production
+
+| Capability | Status |
+| --- | --- |
+| Authenticated one-action Create Video in the committed vertical and landscape studios | Integrated. See CX-01 test evidence. |
+| Evidence-driven trimming, adaptive timeline and sparse dissolves | VERIFIED on generated fixtures. |
+| Procedural brand accent, source-aware fit/fill and local audio finish | VERIFIED on generated fixtures. |
+| Preview, decode, geometry and A/V checks, local no-clobber export | VERIFIED on generated fixtures. |
+| Antigravity advice JSON and Gemini API adapter | Available as contracts. Live authorized inference is BLOCKED. |
+| Semantic recognition, transcription, animated captions and HyperFrames | BLOCKED or MISSING. See the integration dependencies. |
+
+[Implementation and handoff](CX01_REPORT.md)

@@ -291,7 +291,7 @@ def _dispatch_request(
 
     if method == "job_submit":
         if raw_params.get("task_type") in ("synthetic_probe", "synthetic_preview", "local_render", "timeline_render",
-                                           "footage_analysis"):
+                                           "footage_analysis", "production_render"):
             # Fixture-only and media-store handlers require operator-controlled storage.
             raise WorkerError(WorkerFailure.DENIED)
         try:

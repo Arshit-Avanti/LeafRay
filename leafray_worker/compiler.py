@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from .effects import AUDIO_FINISH, EXPOSURE_FILTERS
 from .errors import WorkerError, WorkerFailure
 from .composition import CompositionSpec
 from .timeline import ASPECT_PRESETS, ClipTransform, TimelineSpec, VideoClip
@@ -86,6 +87,9 @@ def _build_video_clip_chain(
     else:
         parts.append(f"scale={box_w}:{box_h}")
 
+    exposure = EXPOSURE_FILTERS.get(clip.exposure_correction)
+    if exposure is not None:
+        parts.append(exposure)
     parts.append("setsar=1")
     if allow_alpha and t.opacity < 1.0:
         parts.append(f"format=yuva420p,colorchannelmixer=aa={t.opacity:.3f}")
@@ -238,6 +242,16 @@ def compile_render_plan(
             )
             current_v = next_v
 
+    if spec.intro_accent is not None:
+        accent_w, accent_h = (target_w // 8) // 2 * 2, max(4, target_h // 96 // 2 * 2)
+        margin = target_w // 14
+        filters.extend([
+            f"color=c=0x{spec.intro_accent}:s={accent_w}x{accent_h}:r={target_fps}:d=1.2[intro_accent]",
+            f"[{current_v}][intro_accent]overlay="
+            f"x='-overlay_w+({margin}+overlay_w)*(1-pow(max(0,1-t/0.34),3))':"
+            "y=main_h*0.87:enable='lt(t,1.2)':eof_action=pass:repeatlast=0[with_accent]",
+        ])
+        current_v = "with_accent"
     filters.append(f"[{current_v}]format=yuv420p[vout]")
 
     # --- 3. Unified synchronized audio mixing ---
@@ -292,8 +306,10 @@ def compile_render_plan(
     if len(audio_branches) == 1:
         filters.append("[abase]anull[aout]")
     else:
+        finish = f",{AUDIO_FINISH}" if spec.output.audio_finish else ""
         filters.append(
-            "".join(audio_branches) + f"amix=inputs={len(audio_branches)}:duration=first:dropout_transition=0:normalize=0[aout]"
+            "".join(audio_branches)
+            + f"amix=inputs={len(audio_branches)}:duration=first:dropout_transition=0:normalize=0{finish}[aout]"
         )
 
     args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-xerror", "-progress", "pipe:2", "-threads", "2"]
@@ -313,6 +329,7 @@ def compile_render_plan(
         "-map_metadata", "-1",
         "-map_chapters", "-1",
         "-c:v", encoder,
+        "-threads:v", "2",
         "-pix_fmt", pix_fmt,
         "-preset", preset,
         "-b:v", v_bitrate,
