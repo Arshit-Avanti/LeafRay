@@ -106,16 +106,6 @@ class JobScheduler:
         spec = self.registry.get(task_type)
         validated_payload = self.registry.validate_payload(task_type, payload).model_dump(mode="json")
         deps = sorted(set(depends_on or []))
-        req_hash = compute_request_hash(
-            project_id,
-            task_type,
-            validated_payload,
-            deps,
-            priority=priority,
-            max_attempts=max_attempts,
-            retry_delay_seconds=retry_delay_seconds,
-            timeout_seconds=timeout_seconds,
-        )
         now = utc_now_iso()
 
         with self.db.write_transaction() as conn:
@@ -129,16 +119,24 @@ class JobScheduler:
             if proj["status"] == "read_only_fixture":
                 raise WorkerError(WorkerFailure.DENIED)
 
-            if idempotency_key is not None:
-                idem = conn.execute(
-                    "SELECT request_hash, job_id FROM idempotency_records WHERE project_id = ? AND idempotency_key = ?",
-                    (project_id, idempotency_key),
-                ).fetchone()
-                if idem is not None:
-                    if idem["request_hash"] != req_hash:
-                        raise WorkerError(WorkerFailure.IDEMPOTENCY_CONFLICT)
-                    audit_event("job_idempotent_hit")
-                    return self._get_job_in_conn(conn, idem["job_id"])
+            idem = conn.execute(
+                "SELECT i.request_hash,i.job_id,j.task_type,j.payload_json "
+                "FROM idempotency_records i JOIN jobs j USING(job_id) "
+                "WHERE i.project_id=? AND i.idempotency_key=?",
+                (project_id, idempotency_key),
+            ).fetchone() if idempotency_key is not None else None
+            if task_type == "timeline_render":
+                self._pin_timeline_render(conn, project_id, validated_payload, idem)
+            req_hash = compute_request_hash(
+                project_id, task_type, validated_payload, deps, priority=priority,
+                max_attempts=max_attempts, retry_delay_seconds=retry_delay_seconds,
+                timeout_seconds=timeout_seconds,
+            )
+            if idem is not None:
+                if idem["request_hash"] != req_hash:
+                    raise WorkerError(WorkerFailure.IDEMPOTENCY_CONFLICT)
+                audit_event("job_idempotent_hit")
+                return self._get_job_in_conn(conn, idem["job_id"])
 
             if expected_revision is not None and int(proj["revision"]) != expected_revision:
                 raise WorkerError(WorkerFailure.REVISION_CONFLICT)
@@ -196,6 +194,35 @@ class JobScheduler:
             )
             audit_event("job_submitted")
             return self._get_job_in_conn(conn, job_id)
+
+    @staticmethod
+    def _pin_timeline_render(conn, project_id, payload, idem) -> None:
+        revision = payload["timeline_revision"]
+        if idem is not None:
+            prior = json.loads(idem["payload_json"])
+            if (idem["task_type"] != "timeline_render"
+                    or prior.get("timeline_id") != payload["timeline_id"]
+                    or (revision is not None and revision != prior.get("timeline_revision"))):
+                raise WorkerError(WorkerFailure.IDEMPOTENCY_CONFLICT)
+            revision = prior.get("timeline_revision")
+            if revision is None:
+                # Preserve replay of legacy submissions without guessing a revision.
+                if payload["spec_sha256"] is not None:
+                    raise WorkerError(WorkerFailure.IDEMPOTENCY_CONFLICT)
+                del payload["timeline_revision"], payload["spec_sha256"]
+                return
+        row = conn.execute(
+            "SELECT r.revision,r.spec_sha256 FROM timelines t "
+            "JOIN timeline_revisions r ON r.timeline_id=t.timeline_id "
+            "AND r.revision=COALESCE(?,t.revision) WHERE t.project_id=? AND t.timeline_id=?",
+            (revision, project_id, payload["timeline_id"]),
+        ).fetchone()
+        if row is None:
+            raise WorkerError(WorkerFailure.NOT_FOUND)
+        if payload["spec_sha256"] not in (None, row["spec_sha256"]):
+            raise WorkerError(WorkerFailure.IDEMPOTENCY_CONFLICT if idem else WorkerFailure.REVISION_CONFLICT)
+        payload["timeline_revision"] = row["revision"]
+        payload["spec_sha256"] = row["spec_sha256"]
 
     def _get_job_in_conn(self, conn, job_id: str, *, include_events: bool = True) -> dict[str, Any]:
         row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()

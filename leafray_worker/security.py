@@ -15,6 +15,7 @@ from .errors import WorkerError, WorkerFailure, audit_event
 VALID_SCOPES = frozenset({
     "project:read",
     "project:write",
+    "timeline:edit",
     "job:read",
     "job:submit",
     "job:cancel",

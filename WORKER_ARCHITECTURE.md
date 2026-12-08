@@ -1,14 +1,16 @@
 # LeafRay Worker Architecture
 
-**VERIFIED** `leafray_worker` (v0.2.0, schema v3) is the authoritative local Python 3.12 service owning mutable project state, SQLite persistence, multi-format media ingestion, 540p proxy caching, versioned timeline management, sandboxed multi-clip rendering, durable job scheduling, and same-user Windows Named Pipe IPC.
+**VERIFIED** `leafray_worker` (v0.3.0, schema v4) is the authoritative local Python 3.12 service owning mutable project state, SQLite persistence, multi-format media ingestion, 540p proxy caching, versioned timeline management, sandboxed multi-clip rendering, durable job scheduling, and same-user Windows Named Pipe IPC.
 
 ## Components
 
 | Module | Responsibility |
 | --- | --- |
 | `leafray_worker/worker.py` | `LeafRayWorker` execution loop, startup recovery (`media.recover()` + `scheduler.recover_on_startup()`), cooperative/forced cancellation, and authorized read-only/job client methods. |
-| `leafray_worker/db.py` | SQLite WAL connection management, `BEGIN IMMEDIATE` write serialization, v1–v3 versioned migrations, online backup/restore. |
+| `leafray_worker/db.py` | SQLite WAL connection management, `BEGIN IMMEDIATE` write serialization, v1–v4 versioned migrations, online backup/restore. |
 | `leafray_worker/timeline.py` | Versioned `TimelineSpec` v1.0 (`OutputProfile`, `VideoTrack`, `AudioTrack`, `VideoClip`, `AudioClip`, `ClipTransform`, `CropSpec`, `TransitionSpec`, extension slots) and `TimelineRepository` (`create_timeline`, `add_clip`, `trim_clip`, `split_clip`, `reorder_clips`, `set_transition`) with `REVISION_CONFLICT` guards. |
+| `leafray_worker/composition.py` and `composition_render.py` | V2 frame/sample-addressed layers, transforms and keyframes. Bounded compilation into the shared FFmpeg executor. V2 preview samples original media at the same cadence as final. |
+| `leafray_worker/editing.py` | Versioned planning context, typed edit proposals and validation diagnostics. Scoped, transactional and idempotent proposal application adds a reversible timeline revision. |
 | `leafray_worker/compiler.py` | Deterministic `compile_render_plan()` mapping `TimelineSpec` + asset/proxy records to explicit multi-fd FFmpeg arguments (`-fd 3..N -i fd:`, VFR normalization, `fit`/`fill`/`stretch`, `xfade`, `overlay`, `amix`, `h264_qsv`/`libx264`, `-progress pipe:2`). |
 | `leafray_worker/scheduler.py` | `JobScheduler` state machine, priority ordering, dependencies, idempotency, bounded retries, lease/heartbeat, recovery. |
 | `leafray_worker/repository.py` | `ProjectRepository` optimistic revision checks (`expected_revision`) and SHA-256 artifact registration. |
@@ -21,6 +23,8 @@
 | `leafray_worker/orchestration.py` | `OrchestrationRouter` separating untrusted plan proposals from authorized worker execution. |
 | `leafray_worker/ipc.py` | Concurrent overlapped `WorkerPipeServer` (`FILE_FLAG_FIRST_PIPE_INSTANCE`, `5000 ms` deadlines, current-user DACL, HMAC challenge), endpoint descriptor helpers, and read-only `timeline_list` / `timeline_status`. Raw `timeline_render` / `local_render` remain denied over IPC. |
 | `leafray_worker/cli.py` | Operator CLI (`leafray_worker_cli.py`) for decoder setup, multi-format media import/list, 540p proxy generation, timeline CRUD, `render-timeline`, `job-status`, `job-cancel`, grants, backups, and `serve` (publishing/cleaning `worker_endpoint.json`). |
+
+See [Assignment 02](ASSIGNMENT_02_REPORT.md) for v2 composition semantics, local edit entry points, and measured rendering limits.
 
 ## Startup, shutdown and recovery
 

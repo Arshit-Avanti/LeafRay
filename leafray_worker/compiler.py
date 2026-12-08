@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .errors import WorkerError, WorkerFailure
+from .composition import CompositionSpec
 from .timeline import ASPECT_PRESETS, ClipTransform, TimelineSpec, VideoClip
 
 PREVIEW_BITRATE = "1500k"
@@ -26,10 +27,11 @@ class CompiledRenderPlan:
     encoder: str
     width: int
     height: int
-    fps: int
+    fps: float
     total_duration_ms: int
     inputs: list[RenderInput]
     ffmpeg_args: list[str]
+    estimated_memory_bytes: int | None = None
 
 
 def _resolve_target_geometry(spec: TimelineSpec, mode: Literal["preview", "final"]) -> tuple[int, int, int, str, str]:
@@ -93,7 +95,7 @@ def _build_video_clip_chain(
 
 
 def compile_render_plan(
-    spec: TimelineSpec,
+    spec: TimelineSpec | CompositionSpec,
     asset_records: dict[str, dict[str, Any]],
     *,
     mode: Literal["preview", "final"],
@@ -102,6 +104,10 @@ def compile_render_plan(
     """Compile a validated TimelineSpec into an explicit multi-fd FFmpeg argument array."""
     if encoder not in ("h264_qsv", "libx264"):
         raise WorkerError(WorkerFailure.INVALID_INPUT)
+    if isinstance(spec, CompositionSpec):
+        from .composition_render import compile_composition
+
+        return compile_composition(spec, asset_records, mode=mode, encoder=encoder)
     total_ms = spec.total_duration_ms()
     if total_ms <= 0:
         raise WorkerError(WorkerFailure.INVALID_INPUT)

@@ -1,5 +1,8 @@
 # Known issues and validation limits
 
+- **UNVERIFIED** Current v1 proxies have no validated source-frame map for v2. V2 preview uses originals, with potentially higher decode cost. Parity is verified on the synthetic rational-rate VFR fixture only.
+- **UNVERIFIED** Sustained long-form, multiple simultaneous high-resolution source decodes, and animated canvases beyond the documented resource envelope. V2 delivers SDR H.264/AAC and applies graph, memory, and duration limits. See [Assignment 02](ASSIGNMENT_02_REPORT.md).
+
 | Status | Finding | Follow-up |
 | --- | --- | --- |
 | VERIFIED | Stage 00-R & Assignment 01/33 multi-clip video engine passed 60 tests (59 passed, 1 skipped `test_symlink`), `pip check` exited 0, with QSV/CPU 1080p renders, 540p proxies, and crash-safe publication verified. Media submission over MCP/IPC remains closed by policy. | Ready for Assignment 02/33 when explicitly authorized. See [ASSIGNMENT_01_REPORT.md](ASSIGNMENT_01_REPORT.md). |

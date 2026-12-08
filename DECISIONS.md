@@ -43,3 +43,10 @@ Open questions and owners are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Test order 
 - **VERIFIED** Timeline authoring uses SQLite Schema v3 (`timelines` + `timeline_revisions`, optimistic `REVISION_CONFLICT`) with canonical Pydantic `TimelineSpec` v1.0 (rational/ms timebase, tracks, trim/split/reorder, `fit`/`fill`/`stretch`, transitions, extension dictionaries) compiled deterministically into `h264_qsv` or controlled `libx264` render graphs.
 - **VERIFIED** Render Job Objects use a `1536 MiB` (`1610612736` byte) cap (`RENDER_JOB_MEMORY_BYTES`) rather than `768 MiB` because empirical 1080p `libx264` crossfade fallback measured `1,519,943,680` bytes (~`1449.5 MiB`) peak Job memory vs `473,587,712` bytes (~`451.6 MiB`) for `h264_qsv`.
 - **VERIFIED** Default IPC security publishes ephemeral `worker_endpoint.json` (`expected_server_pid` + `server_auth_key_hex`) during `serve` and accepts `--worker-endpoint-file` in `leafray_mcp`, enforcing challenge-response HMAC auth without enabling write/render abuse over raw IPC. See [ASSIGNMENT_01_REPORT.md](ASSIGNMENT_01_REPORT.md).
+
+## Assignment 02/33 composition decisions
+
+- **VERIFIED** V2 uses frame addresses at a reduced rational rate and 48 kHz sample addresses for audio. V1 specs retain their original interpretation and hashes. Both versions pin timeline identity at enqueue.
+- **VERIFIED** V2 preview and final sample original timestamps and use normalized coordinates. Current 540p proxies lack sufficient source-frame mapping to establish equivalence for v2.
+- **VERIFIED** Bounded edit proposals share the worker timeline repository with manual edits. Applying a proposal requires a project-scoped `timeline:edit` grant. Template selection and niche remain independent planning inputs.
+- **VERIFIED** The FFmpeg compiler evaluates position, uniform scale, rotation and opacity with a common frame clock. Keep the existing sandbox and Job Object limits, with preflight admission and bounded encoder threading. See [Assignment 02](ASSIGNMENT_02_REPORT.md).

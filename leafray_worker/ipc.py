@@ -464,10 +464,8 @@ class WorkerPipeServer:
         except (pywintypes.error, WorkerError):
             pass
         finally:
-            try:
-                win32pipe.DisconnectNamedPipe(pipe)
-            except pywintypes.error:
-                pass
+            # DisconnectNamedPipe can discard a completed write before the client
+            # drains it. Each connection owns its instance, so close it directly.
             try:
                 win32file.CloseHandle(pipe)
             except pywintypes.error:

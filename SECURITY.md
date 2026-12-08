@@ -7,6 +7,11 @@
 - **VERIFIED**: Worker media submissions (`local_render`, `synthetic_probe`, `synthetic_preview`) are closed through MCP and raw IPC, and operator imports/renders require `D:\LeafRayData` (or `D:\LeafRayData\temp` for tests), ancestor `FILE_READ_ATTRIBUTES` directory locking, handle-verified files (`nlink == 1`, no reparse points), no-clobber `FILE_RENAME_INFO`, and SHA-256-pinned FFmpeg/FFprobe execution inside the zero-capability Windows AppContainer (`LeafRay.LocalDecoder`, `Low` integrity `S-1-16-4096`) + Job Object (`768 MiB` RAM / `60 s` CPU / `ActiveProcessLimit=1`).
 - **VERIFIED**: `WorkerPipeServer` enforces `FILE_FLAG_FIRST_PIPE_INSTANCE`, bounded overlapped `5000 ms` I/O timeouts, strict Pydantic request schemas, and pre-grant server verification (`GetNamedPipeServerProcessId` + user SID + image path + optional HMAC `ipc_challenge`). Grant authorization executes inside the mutation SQLite transaction (`authorize_in_conn`). See [STAGE_00_R_REPORT.md](STAGE_00_R_REPORT.md).
 
+## Assignment 02 editing controls
+
+- **VERIFIED** V2 edit validation requires `project:read`. Application checks the revocable `timeline:edit` grant inside the same database transaction as the optimistic revision check and idempotency receipt. The local CLI reads the grant token from an interactive prompt. IPC and MCP retain their existing timeline read surface.
+- **VERIFIED** Proposals use closed operation schemas and project-scoped asset IDs. Numeric transforms lower to internally generated filter expressions. Proposal text and provenance are data. Render admission checks inputs, layers, graph size, geometry, duration, and estimated memory before FFmpeg runs.
+
 ## Stage 00-C MCP controls
 
 - The read-only stdio adapter exposes no shell, arbitrary file, or network tools. The operator supplies the absolute FFprobe executable and approved project root. Callers supply only typed IDs and bounded test nonces. Tool errors and logs contain fixed code/message values and omit raw inputs, paths and subprocess stderr.

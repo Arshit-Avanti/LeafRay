@@ -209,6 +209,17 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         );
     """),
 
+    (4, "Idempotent scoped timeline proposal application.", """
+        CREATE TABLE timeline_proposals (
+            timeline_id TEXT NOT NULL REFERENCES timelines(timeline_id) ON DELETE CASCADE,
+            proposal_id TEXT NOT NULL,
+            request_sha256 TEXT NOT NULL,
+            provenance_json TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            PRIMARY KEY (timeline_id, proposal_id),
+            FOREIGN KEY (timeline_id, revision) REFERENCES timeline_revisions(timeline_id, revision)
+        );
+    """),
 ]
 
 

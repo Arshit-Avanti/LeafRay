@@ -609,6 +609,7 @@ class Assignment01Tests(unittest.IsolatedAsyncioTestCase):
             "artifact_kind": "timeline_final",
             "timeline_id": tl["timeline_id"],
             "timeline_revision": tl["revision"],
+            "timeline_spec_sha256": tl["spec_sha256"],
             "mode": "final",
             "encoder": "h264_qsv",
             "sha256": stage_sha,

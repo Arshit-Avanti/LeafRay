@@ -43,6 +43,8 @@ class LocalRenderPayload(StrictPayload):
 class TimelineRenderPayload(StrictPayload):
     timeline_id: str = Field(pattern=r"^tl-[0-9a-f]{16}$")
     mode: Literal["preview", "final"] = "final"
+    timeline_revision: int | None = Field(default=None, ge=1)
+    spec_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class FailingTaskPayload(StrictPayload):
@@ -170,7 +172,13 @@ async def _handle_local_render(ctx: TaskContext, payload: LocalRenderPayload) ->
 
 
 async def _handle_timeline_render(ctx: TaskContext, payload: TimelineRenderPayload) -> dict[str, Any]:
-    return await ctx.media_store.render_timeline(ctx, payload.timeline_id, mode=payload.mode)
+    if payload.timeline_revision is None or payload.spec_sha256 is None:
+        # Legacy queued jobs did not record their intended revision.
+        raise WorkerError(WorkerFailure.REVISION_CONFLICT)
+    return await ctx.media_store.render_timeline(
+        ctx, payload.timeline_id, revision=payload.timeline_revision,
+        spec_sha256=payload.spec_sha256, mode=payload.mode,
+    )
 
 
 class TaskRegistry:

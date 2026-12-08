@@ -26,7 +26,8 @@ from .local_files import (
     locked_reader,
 )
 from .publication import discard_owned, owned_file, rename_new
-from .timeline import TimelineRepository, TimelineSpec
+from .timeline import TimelineRepository, parse_timeline
+from .composition import CompositionSpec
 
 INPUT = [
     "-protocol_whitelist", "fd", "-f", "mov", "-enable_drefs", "0",
@@ -244,8 +245,9 @@ async def inspect_timeline_output(
     *,
     expected_width: int,
     expected_height: int,
-    expected_fps: int,
+    expected_fps: float,
     expected_duration_ms: int,
+    expected_frames: int | None = None,
     cancel=None,
 ) -> list[dict[str, Any]]:
     """Validate geometry, FPS, duration, and A/V sync of a rendered timeline MP4."""
@@ -268,6 +270,7 @@ async def inspect_timeline_output(
             and int(video["height"]) == expected_height
             and abs(avg_fps - expected_fps) <= 0.5
             and int(video.get("nb_read_frames") or 0) > 0
+            and (expected_frames is None or int(video["nb_read_frames"]) == expected_frames)
             and abs(v_dur - target_s) <= v_tol
             and audio["codec_name"] == "aac"
             and int(audio.get("nb_read_frames") or 0) > 0
@@ -688,11 +691,16 @@ class MediaStore:
         ctx,
         timeline_id: str,
         *,
+        revision: int,
+        spec_sha256: str,
         mode: Literal["preview", "final"] = "final",
     ) -> dict[str, Any]:
         project = self.project(ctx.project_id)
-        tl = TimelineRepository(self.db).get_timeline(ctx.project_id, timeline_id)
-        spec = TimelineSpec.model_validate(tl["spec"])
+        tl = TimelineRepository(self.db).get_timeline(ctx.project_id, timeline_id, revision)
+        if tl["spec_sha256"] != spec_sha256:
+            raise WorkerError(WorkerFailure.DENIED)
+        spec = parse_timeline(tl["spec"])
+        advanced = isinstance(spec, CompositionSpec)
 
         asset_ids: set[str] = set()
         for vt in spec.video_tracks:
@@ -701,7 +709,7 @@ class MediaStore:
         for at in spec.audio_tracks:
             for ac in at.clips:
                 asset_ids.add(ac.asset_id)
-        if not asset_ids:
+        if not asset_ids and not advanced:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
 
         asset_records: dict[str, dict[str, Any]] = {}
@@ -716,7 +724,9 @@ class MediaStore:
                     raise WorkerError(WorkerFailure.NOT_FOUND)
                 imp_path = project / self._asset_relative_path(row)
                 proxy_path: Path | None = None
-                if mode == "preview":
+                # v3 proxies carry no source-frame map. V2 evaluates the same
+                # original timestamps in both modes, including for VFR inputs.
+                if mode == "preview" and not advanced:
                     prow = conn.execute(
                         "SELECT * FROM media_proxies WHERE asset_id=? AND project_id=?",
                         (aid, ctx.project_id),
@@ -733,10 +743,11 @@ class MediaStore:
                     "has_video": bool(row["has_video"]),
                     "has_audio": bool(row["has_audio"]),
                     "duration_seconds": float(row["duration_seconds"]),
+                    "streams": json.loads(row["streams_json"]),
                 }
 
         self.reserve(project, self.policy.max_output_bytes)
-        encoder = "h264_qsv"
+        encoder = "h264_qsv" if not advanced or spec.output.prefer_qsv else "libx264"
         plan = compile_render_plan(spec, asset_records, mode=mode, encoder=encoder)
 
         with ExitStack() as stack:
@@ -771,7 +782,7 @@ class MediaStore:
                     stats=run_stats,
                 )
             except WorkerError as exc:
-                if exc.failure != WorkerFailure.TASK_FAILED:
+                if encoder != "h264_qsv" or exc.failure != WorkerFailure.TASK_FAILED:
                     raise
                 await ctx.report_progress(0.4, "hardware_encode_failed_cpu_retry")
                 dest.seek(0)
@@ -796,6 +807,7 @@ class MediaStore:
                 expected_height=plan.height,
                 expected_fps=plan.fps,
                 expected_duration_ms=plan.total_duration_ms,
+                expected_frames=spec.frame_count if advanced else None,
                 cancel=ctx.cancel_event,
             )
             out_sha = await asyncio.to_thread(fingerprint, dest)
@@ -805,6 +817,7 @@ class MediaStore:
                 "artifact_kind": "timeline_preview" if mode == "preview" else "timeline_final",
                 "timeline_id": timeline_id,
                 "timeline_revision": tl["revision"],
+                "timeline_spec_sha256": tl["spec_sha256"],
                 "mode": mode,
                 "encoder": encoder,
                 "width": plan.width,
@@ -817,6 +830,8 @@ class MediaStore:
                 "streams": streams,
                 "render_stats": run_stats,
             }
+            if plan.estimated_memory_bytes is not None:
+                result["estimated_memory_bytes"] = plan.estimated_memory_bytes
             with self.db.write_transaction() as conn:
                 status = conn.execute("SELECT status FROM jobs WHERE job_id=?", (ctx.job_id,)).fetchone()[0]
                 if status != "running":
@@ -830,7 +845,7 @@ class MediaStore:
     def reconcile(self, scheduler, job_id: str) -> None:
         with self.db.read_connection() as conn:
             row = conn.execute(
-                "SELECT e.*,j.project_id,j.attempt_count FROM export_intents e "
+            "SELECT e.*,j.project_id,j.attempt_count,j.task_type,j.payload_json FROM export_intents e "
                 "JOIN jobs j USING(job_id) WHERE job_id=?",
                 (job_id,),
             ).fetchone()
@@ -850,6 +865,15 @@ class MediaStore:
             artifact_kind = result.get("artifact_kind", "local_h264")
             candidate = stage if os.path.lexists(stage) else final
             try:
+                if row["task_type"] == "timeline_render":
+                    pinned = json.loads(row["payload_json"])
+                    if pinned.get("timeline_revision") is not None and (
+                        result.get("timeline_id") != pinned["timeline_id"]
+                        or result.get("timeline_revision") != pinned["timeline_revision"]
+                        or result.get("timeline_spec_sha256") != pinned["spec_sha256"]
+                        or result.get("mode") != pinned["mode"]
+                    ):
+                        raise WorkerError(WorkerFailure.DENIED)
                 with owned_file(candidate) as file, self.db.write_transaction() as conn:
                     if (
                         identity(file) != row["file_identity"]

@@ -10,6 +10,7 @@ from typing import Any, BinaryIO
 from . import SCHEMA_VERSION, WORKER_VERSION
 from .db import Database, utc_now_iso
 from .errors import WorkerError, WorkerFailure, audit_event
+from .editing import EditService
 from .orchestration import OrchestrationRouter
 from .media_store import MediaStore
 from .repository import ProjectRepository
@@ -40,6 +41,7 @@ class LeafRayWorker:
         self.resources = ResourceManager(self.data_root / "temp" / "jobs", policy=policy)
         self.repo = ProjectRepository(self.db)
         self.timelines = TimelineRepository(self.db)
+        self.editing = EditService(self.timelines, self.permissions)
         self.media = MediaStore(self.repo, self.data_root)
         self.registry = TaskRegistry()
         self.scheduler = JobScheduler(self.db, self.registry, self.worker_id, lease_seconds=lease_seconds)

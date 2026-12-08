@@ -2,11 +2,15 @@
 
 import argparse
 import asyncio
+import getpass
 import json
 import os
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from .db import Database
+from .composition import Canvas, CompositionSpec, FrameRate
 from .decoder import BIN, PINS, setup_decoder_profile
 from .errors import WorkerError, WorkerFailure, configure_worker_logging
 from .ipc import (
@@ -61,6 +65,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_tl_c.add_argument("--width", type=int, default=None)
     p_tl_c.add_argument("--height", type=int, default=None)
     p_tl_c.add_argument("--fps", type=int, default=30)
+    p_tl_c.add_argument("--fps-denominator", type=int, default=1)
+    p_tl_c.add_argument("--composition", action="store_true", help="Create a frame-addressed v2 composition.")
 
     p_tl_l = sub.add_parser("timeline-list", help="List timelines in a project.")
     p_tl_l.add_argument("--project-id", required=True)
@@ -68,6 +74,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_tl_s = sub.add_parser("timeline-show", help="Show the full JSON specification of a timeline.")
     p_tl_s.add_argument("--project-id", required=True)
     p_tl_s.add_argument("--timeline-id", required=True)
+    p_tl_s.add_argument("--revision", type=int)
+
+    for command in ("timeline-validate-proposal", "timeline-apply-proposal"):
+        proposal = sub.add_parser(command)
+        proposal.add_argument("--proposal", type=Path, required=True)
+        proposal.add_argument("--evidence", type=Path)
+        proposal.add_argument("--grant-id", required=True)
 
     p_tl_add = sub.add_parser("timeline-add-clip", help="Append or place a clip onto a timeline track.")
     p_tl_add.add_argument("--project-id", required=True)
@@ -126,6 +139,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tl_r = sub.add_parser("render-timeline", help="Queue (and optionally execute) a preview or final timeline render.")
     p_tl_r.add_argument("--project-id", required=True)
     p_tl_r.add_argument("--timeline-id", required=True)
+    p_tl_r.add_argument("--revision", type=int, help="Render this historical revision; default pins the head.")
     p_tl_r.add_argument("--mode", choices=["preview", "final"], default="final")
     p_tl_r.add_argument("--idempotency-key", default=None)
     p_tl_r.add_argument("--wait", action="store_true")
@@ -169,6 +183,17 @@ def _wait_worker(worker: LeafRayWorker, timeout_seconds: float = 180.0) -> None:
             worker.shutdown_sync()
 
     asyncio.run(_run_wait())
+
+
+def _read_edit_json(path: Path) -> object:
+    try:
+        with locked_reader(path.absolute()) as source:
+            raw = source.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            raise ValueError
+        return json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        raise WorkerError(WorkerFailure.INVALID_INPUT) from None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -243,21 +268,37 @@ def main(argv: list[str] | None = None) -> int:
             default_w, default_h = ASPECT_PRESETS[args.aspect_ratio]["final"]
             w = args.width or default_w
             h = args.height or default_h
-        prof = OutputProfile(aspect_ratio=args.aspect_ratio, width=w, height=h, fps=args.fps)
-        print(
-            json.dumps(
-                worker.timelines.create_timeline(
-                    project_id=args.project_id, name=args.name, output_profile=prof
-                ),
-                indent=2,
-            )
-        )
+        try:
+            if args.composition:
+                profile = {"composition": CompositionSpec(output=Canvas(
+                    width=w, height=h, frame_rate=FrameRate(numerator=args.fps, denominator=args.fps_denominator),
+                ))}
+            else:
+                if args.fps_denominator != 1:
+                    raise WorkerError(WorkerFailure.INVALID_INPUT)
+                profile = {"output_profile": OutputProfile(aspect_ratio=args.aspect_ratio, width=w, height=h, fps=args.fps)}
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        result = worker.timelines.create_timeline(project_id=args.project_id, name=args.name, **profile)
+        print(json.dumps(result, indent=2))
         return 0
     if args.command == "timeline-list":
         print(json.dumps({"timelines": worker.timelines.list_timelines(args.project_id)}, indent=2))
         return 0
     if args.command == "timeline-show":
-        print(json.dumps(worker.timelines.get_timeline(args.project_id, args.timeline_id), indent=2))
+        print(json.dumps(worker.timelines.get_timeline(args.project_id, args.timeline_id, args.revision), indent=2))
+        return 0
+    if args.command in ("timeline-validate-proposal", "timeline-apply-proposal"):
+        proposal = _read_edit_json(args.proposal)
+        evidence = _read_edit_json(args.evidence) if args.evidence else []
+        if not isinstance(evidence, list):
+            raise WorkerError(WorkerFailure.INVALID_INPUT)
+        auth = {"grant_id": args.grant_id, "token": getpass.getpass("LeafRay grant token: ")}
+        if args.command == "timeline-validate-proposal":
+            result = worker.editing.validate(proposal, evidence=evidence, **auth)
+            print(result.model_dump_json(indent=2))
+            return int(result.candidate is None)
+        print(json.dumps(worker.editing.apply(proposal, evidence=evidence, **auth), indent=2))
         return 0
     if args.command == "timeline-add-clip":
         transform = ClipTransform(
@@ -335,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         job = worker.scheduler.submit_job(
             project_id=args.project_id,
             task_type="timeline_render",
-            payload={"timeline_id": args.timeline_id, "mode": args.mode},
+            payload={"timeline_id": args.timeline_id, "mode": args.mode, "timeline_revision": args.revision},
             idempotency_key=args.idempotency_key,
             timeout_seconds=300.0,
         )

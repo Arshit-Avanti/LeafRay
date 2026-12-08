@@ -4,12 +4,14 @@ import hashlib
 import json
 import re
 import secrets
+from math import floor
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .db import Database, utc_now_iso
 from .errors import WorkerError, WorkerFailure, audit_event
+from .composition import CompositionSpec, SAMPLE_RATE
 
 TIMELINE_SCHEMA_VERSION = "1.0"
 ASPECT_PRESETS: dict[str, dict[str, tuple[int, int]]] = {
@@ -194,9 +196,33 @@ class TimelineSpec(StrictTimelineModel):
         return max(ends)
 
 
-def _spec_digest(spec: TimelineSpec) -> tuple[str, str]:
+def parse_timeline(data: dict) -> TimelineSpec | CompositionSpec:
+    model = CompositionSpec if data.get("schema_version") == "2.0" else TimelineSpec
+    try:
+        return model.model_validate(data)
+    except ValidationError:
+        raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+
+
+def _legacy_spec(data: dict) -> TimelineSpec:
+    spec = parse_timeline(data)
+    if not isinstance(spec, TimelineSpec):
+        raise WorkerError(WorkerFailure.INVALID_INPUT)
+    return spec
+
+
+def _spec_digest(spec: TimelineSpec | CompositionSpec) -> tuple[str, str]:
     raw = json.dumps(spec.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     return raw, hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _stream_duration(asset, kind: str) -> float:
+    stream = next((s for s in json.loads(asset["streams_json"]) if s.get("codec_type") == kind), {})
+    try:
+        duration = float(stream.get("duration", 0))
+    except (TypeError, ValueError):
+        duration = 0
+    return duration if duration > 0 else asset["duration_seconds"]
 
 
 class TimelineRepository:
@@ -211,17 +237,24 @@ class TimelineRepository:
         project_id: str,
         name: str,
         output_profile: OutputProfile | None = None,
+        composition: CompositionSpec | None = None,
         actor: str = "operator",
     ) -> dict[str, Any]:
         if not name or len(name) > 120:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
-        spec = TimelineSpec(output=output_profile or OutputProfile())
+        if composition is not None and output_profile is not None:
+            raise WorkerError(WorkerFailure.INVALID_INPUT)
+        spec = composition if composition is not None else TimelineSpec(output=output_profile or OutputProfile())
         spec_json, spec_sha = _spec_digest(spec)
         timeline_id = f"tl-{secrets.token_hex(8)}"
         now = utc_now_iso()
         with self.db.write_transaction() as conn:
-            if not conn.execute("SELECT 1 FROM projects WHERE project_id=?", (project_id,)).fetchone():
+            project = conn.execute("SELECT status FROM projects WHERE project_id=?", (project_id,)).fetchone()
+            if project is None:
                 raise WorkerError(WorkerFailure.NOT_FOUND)
+            if project["status"] == "read_only_fixture":
+                raise WorkerError(WorkerFailure.DENIED)
+            self._validate_assets_in_conn(conn, project_id, spec)
             conn.execute(
                 """
                 INSERT INTO timelines (timeline_id, project_id, name, revision, spec_json, spec_sha256, created_at, updated_at)
@@ -239,15 +272,24 @@ class TimelineRepository:
         audit_event("timeline_created")
         return self.get_timeline(project_id, timeline_id)
 
-    def get_timeline(self, project_id: str, timeline_id: str) -> dict[str, Any]:
+    def get_timeline(self, project_id: str, timeline_id: str, revision: int | None = None) -> dict[str, Any]:
         with self.db.read_connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM timelines WHERE timeline_id=? AND project_id=?",
-                (timeline_id, project_id),
-            ).fetchone()
-            if row is None:
-                raise WorkerError(WorkerFailure.NOT_FOUND)
-        spec = TimelineSpec.model_validate_json(row["spec_json"])
+            return self.get_in_conn(conn, project_id, timeline_id, revision)
+
+    @staticmethod
+    def get_in_conn(conn, project_id: str, timeline_id: str, revision: int | None = None) -> dict[str, Any]:
+        row = conn.execute(
+            "SELECT t.timeline_id,t.project_id,t.name,t.created_at,r.created_at AS updated_at,"
+            "r.revision,r.spec_json,r.spec_sha256 FROM timelines t JOIN timeline_revisions r "
+            "ON r.timeline_id=t.timeline_id AND r.revision=COALESCE(?,t.revision) "
+            "WHERE t.timeline_id=? AND t.project_id=?",
+            (revision, timeline_id, project_id),
+        ).fetchone()
+        if row is None:
+            raise WorkerError(WorkerFailure.NOT_FOUND)
+        if hashlib.sha256(row["spec_json"].encode("utf-8")).hexdigest() != row["spec_sha256"]:
+            raise WorkerError(WorkerFailure.DENIED)
+        spec = parse_timeline(json.loads(row["spec_json"]))
         return {
             "timeline_id": row["timeline_id"],
             "project_id": row["project_id"],
@@ -268,14 +310,33 @@ class TimelineRepository:
             ).fetchall()
         return [self.get_timeline(project_id, r["timeline_id"]) for r in rows]
 
-    def _validate_assets_in_conn(self, conn, project_id: str, spec: TimelineSpec) -> None:
+    @staticmethod
+    def _validate_assets_in_conn(conn, project_id: str, spec: TimelineSpec | CompositionSpec) -> None:
         asset_rows = {
             r["asset_id"]: r
             for r in conn.execute(
-                "SELECT asset_id, asset_kind, has_video, has_audio, duration_seconds FROM media_assets WHERE project_id=?",
+            "SELECT asset_id, asset_kind, has_video, has_audio, duration_seconds, streams_json "
+            "FROM media_assets WHERE project_id=?",
                 (project_id,),
             ).fetchall()
         }
+        if isinstance(spec, CompositionSpec):
+            for track in spec.video_tracks:
+                for clip in track.clips:
+                    asset = asset_rows.get(clip.asset_id)
+                    if asset is None or not asset["has_video"]:
+                        raise WorkerError(WorkerFailure.INVALID_INPUT)
+                    if asset["asset_kind"] != "image":
+                        source_end = clip.source_frame + clip.frame_count
+                        if source_end > floor(_stream_duration(asset, "video") * spec.output.frame_rate.value + 0.5):
+                            raise WorkerError(WorkerFailure.INVALID_INPUT)
+            for track in spec.audio_tracks:
+                for clip in track.clips:
+                    asset = asset_rows.get(clip.asset_id)
+                    if (asset is None or not asset["has_audio"]
+                            or clip.source_sample + clip.sample_count > round(_stream_duration(asset, "audio") * SAMPLE_RATE)):
+                        raise WorkerError(WorkerFailure.INVALID_INPUT)
+            return
         for vt in spec.video_tracks:
             for vc in vt.clips:
                 asset = asset_rows.get(vc.asset_id)
@@ -298,40 +359,41 @@ class TimelineRepository:
         project_id: str,
         timeline_id: str,
         expected_revision: int,
-        spec: TimelineSpec,
+        spec: TimelineSpec | CompositionSpec,
         summary: str,
         actor: str = "operator",
     ) -> dict[str, Any]:
         if expected_revision < 1 or not summary or len(summary) > 240:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
+        with self.db.write_transaction() as conn:
+            result = self.update_in_conn(conn, project_id, timeline_id, expected_revision, spec, summary, actor)
+        audit_event("timeline_updated")
+        return result
+
+    def update_in_conn(self, conn, project_id, timeline_id, expected_revision, spec, summary, actor):
+        row = conn.execute(
+            "SELECT t.revision,p.status FROM timelines t JOIN projects p USING(project_id) "
+            "WHERE t.timeline_id=? AND t.project_id=?", (timeline_id, project_id),
+        ).fetchone()
+        if row is None:
+            raise WorkerError(WorkerFailure.NOT_FOUND)
+        if row["status"] == "read_only_fixture":
+            raise WorkerError(WorkerFailure.DENIED)
+        if row["revision"] != expected_revision:
+            raise WorkerError(WorkerFailure.REVISION_CONFLICT)
+        self._validate_assets_in_conn(conn, project_id, spec)
         spec_json, spec_sha = _spec_digest(spec)
         now = utc_now_iso()
-        with self.db.write_transaction() as conn:
-            row = conn.execute(
-                "SELECT revision FROM timelines WHERE timeline_id=? AND project_id=?",
-                (timeline_id, project_id),
-            ).fetchone()
-            if row is None:
-                raise WorkerError(WorkerFailure.NOT_FOUND)
-            if int(row["revision"]) != expected_revision:
-                raise WorkerError(WorkerFailure.REVISION_CONFLICT)
-            self._validate_assets_in_conn(conn, project_id, spec)
-            new_rev = expected_revision + 1
-            cur = conn.execute(
-                "UPDATE timelines SET revision=?, spec_json=?, spec_sha256=?, updated_at=? WHERE timeline_id=? AND revision=?",
-                (new_rev, spec_json, spec_sha, now, timeline_id, expected_revision),
-            )
-            if cur.rowcount != 1:
-                raise WorkerError(WorkerFailure.REVISION_CONFLICT)
-            conn.execute(
-                """
-                INSERT INTO timeline_revisions (timeline_id, revision, spec_json, spec_sha256, summary, actor, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (timeline_id, new_rev, spec_json, spec_sha, summary, actor, now),
-            )
-        audit_event("timeline_updated")
-        return self.get_timeline(project_id, timeline_id)
+        revision = expected_revision + 1
+        conn.execute(
+            "UPDATE timelines SET revision=?, spec_json=?, spec_sha256=?, updated_at=? WHERE timeline_id=?",
+            (revision, spec_json, spec_sha, now, timeline_id),
+        )
+        conn.execute(
+            "INSERT INTO timeline_revisions (timeline_id,revision,spec_json,spec_sha256,summary,actor,created_at) "
+            "VALUES (?,?,?,?,?,?,?)", (timeline_id, revision, spec_json, spec_sha, summary, actor, now),
+        )
+        return self.get_in_conn(conn, project_id, timeline_id, revision)
 
     def add_clip(
         self,
@@ -365,7 +427,7 @@ class TimelineRepository:
                 raise WorkerError(WorkerFailure.NOT_FOUND)
         default_dur_ms = 3000 if asset["asset_kind"] == "image" else max(1, int(round(asset["duration_seconds"] * 1000)))
         resolved_out = out_ms if out_ms is not None else default_dur_ms
-        spec = TimelineSpec.model_validate(tl["spec"])
+        spec = _legacy_spec(tl["spec"])
         clip_id = f"clip-{secrets.token_hex(6)}"
 
         if is_audio_track:
@@ -424,7 +486,7 @@ class TimelineRepository:
         actor: str = "operator",
     ) -> dict[str, Any]:
         tl = self.get_timeline(project_id, timeline_id)
-        spec = TimelineSpec.model_validate(tl["spec"])
+        spec = _legacy_spec(tl["spec"])
         found = False
         for vt in spec.video_tracks:
             for idx, c in enumerate(vt.clips):
@@ -472,7 +534,7 @@ class TimelineRepository:
         if split_offset_ms <= 0:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
         tl = self.get_timeline(project_id, timeline_id)
-        spec = TimelineSpec.model_validate(tl["spec"])
+        spec = _legacy_spec(tl["spec"])
         found = False
         for vt in spec.video_tracks:
             for idx, c in enumerate(vt.clips):
@@ -513,7 +575,7 @@ class TimelineRepository:
         actor: str = "operator",
     ) -> dict[str, Any]:
         tl = self.get_timeline(project_id, timeline_id)
-        spec = TimelineSpec.model_validate(tl["spec"])
+        spec = _legacy_spec(tl["spec"])
         if track_index >= len(spec.video_tracks):
             raise WorkerError(WorkerFailure.NOT_FOUND)
         track = spec.video_tracks[track_index]
@@ -555,7 +617,7 @@ class TimelineRepository:
         actor: str = "operator",
     ) -> dict[str, Any]:
         tl = self.get_timeline(project_id, timeline_id)
-        spec = TimelineSpec.model_validate(tl["spec"])
+        spec = _legacy_spec(tl["spec"])
         new_trans = TransitionSpec(kind=kind, duration_ms=duration_ms)
         found = False
         for vt in spec.video_tracks:
