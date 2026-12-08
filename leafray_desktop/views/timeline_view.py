@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from leafray_worker.timeline import TRANSITION_KINDS
 
 from ..icons import svg_icon
-from ..theme import COLORS, apply_glass_shadow, ui_font
+from ..theme import COLORS, apply_glass_shadow, rounded_display_font, ui_font
 from ..widgets.common import StatusBadge, format_ms
 from ..widgets.video_player import VideoPreviewPlayer
 
@@ -157,13 +157,13 @@ class TimelineStudioView(QWidget):
         self._default_aspect = "16:9"
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(32, 18, 32, 22)
-        root.setSpacing(14)
+        root.setContentsMargins(36, 14, 36, 24)
+        root.setSpacing(16)
 
         t_col = QVBoxLayout()
         t_col.setSpacing(2)
         title = QLabel("Timeline Preparation & Export")
-        title.setObjectName("PageTitle")
+        title.setFont(rounded_display_font(23))
         sub = QLabel("Arrange clips, adjust trims and transitions, preview locally, and render your finished video.")
         sub.setObjectName("MutedText")
         sub.setWordWrap(True)

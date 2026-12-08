@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..icons import svg_icon
-from ..theme import COLORS, apply_glass_shadow, ui_font
+from ..theme import COLORS, apply_glass_shadow, rounded_display_font, ui_font
 from ..widgets.common import DropMediaZone, format_bytes, format_ms
 from ..widgets.thumbnail_cache import ThumbnailCache
 from ..widgets.video_player import VideoPreviewPlayer
@@ -41,13 +41,13 @@ class MediaLibraryView(QWidget):
         self._selected_asset_id: str | None = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(32, 20, 32, 24)
-        root.setSpacing(16)
+        root.setContentsMargins(36, 14, 36, 26)
+        root.setSpacing(18)
 
         t_col = QVBoxLayout()
         t_col.setSpacing(3)
         title = QLabel("Media Library")
-        title.setObjectName("PageTitle")
+        title.setFont(rounded_display_font(23))
         sub = QLabel("Imported project clips, cached thumbnails, fast 540p edit proxies, and instant preview.")
         sub.setObjectName("MutedText")
         t_col.addWidget(title)

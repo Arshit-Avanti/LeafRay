@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QPainter
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..icons import svg_icon
-from ..theme import COLORS, MOTION, apply_glass_shadow, mono_font, ui_font
+from ..scene_art import render_atmospheric_blue_panel
+from ..theme import COLORS, MOTION, apply_glass_shadow, display_font, mono_font, rounded_display_font, ui_font
 
 ALLOWLISTED_EXTENSIONS = {
     ".mp4", ".mov", ".m4v", ".m4a", ".mkv", ".webm",
@@ -68,6 +69,53 @@ def format_bytes(size: int | float | None) -> str:
     return f"{val:.1f} GiB"
 
 
+class AtmosphericBanner(QFrame):
+    """Maily-inspired volumetric sky-blue rounded showcase banner for studio headers."""
+
+    def __init__(
+        self,
+        eyebrow: str,
+        title: str,
+        subtitle: str,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setMinimumHeight(138)
+        apply_glass_shadow(self, blur=32, y_offset=10, alpha=26)
+
+        self._lay = QHBoxLayout(self)
+        self._lay.setContentsMargins(32, 26, 32, 26)
+        self._lay.setSpacing(18)
+
+        t_col = QVBoxLayout()
+        t_col.setSpacing(6)
+        if eyebrow:
+            eb = QLabel(eyebrow)
+            eb.setStyleSheet("color: rgba(255, 255, 255, 215); font-size: 11px; font-weight: 700; letter-spacing: 1.5px;")
+            t_col.addWidget(eb)
+        t = QLabel(title)
+        t.setFont(rounded_display_font(25))
+        t.setStyleSheet("color: #FFFFFF;")
+        sub = QLabel(subtitle)
+        sub.setStyleSheet("color: rgba(255, 255, 255, 232); font-size: 13px;")
+        sub.setWordWrap(True)
+        t_col.addWidget(t)
+        t_col.addWidget(sub)
+        self._lay.addLayout(t_col, 1)
+
+    @property
+    def right_layout(self) -> QHBoxLayout:
+        return self._lay
+
+    def paintEvent(self, _event) -> None:
+        w, h = max(64, self.width()), max(48, self.height())
+        pix = render_atmospheric_blue_panel(w, h, radius=26, dpr=2, variant="hero")
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawPixmap(0, 0, pix)
+        p.end()
+
+
 class StatusBadge(QLabel):
     """Restrained luminous pill badge for studio states."""
 
@@ -105,12 +153,19 @@ class SegmentedControl(QFrame):
 
     changed = Signal(str)
 
-    def __init__(self, options: list[tuple[str, str]], parent: QWidget | None = None):
+    def __init__(self, options: list[tuple[str, str]], parent: QWidget | None = None, *, light_on_blue: bool = False):
         super().__init__(parent)
-        self.setStyleSheet(
-            "background-color: rgba(226, 238, 251, 185); "
-            "border: 1px solid rgba(186, 210, 236, 110); border-radius: 18px;"
-        )
+        if light_on_blue:
+            self.setStyleSheet(
+                "QFrame { background-color: rgba(255, 255, 255, 68); "
+                "border: 1px solid rgba(255, 255, 255, 145); border-radius: 17px; } "
+                "QPushButton#SegmentBtn { color: rgba(255, 255, 255, 240); font-weight: 600; } "
+                "QPushButton#SegmentBtn[active=\"true\"] { background-color: #FFFFFF; color: #111827; }"
+            )
+        else:
+            self.setStyleSheet(
+                "background-color: #EDF2FA; border: none; border-radius: 17px;"
+            )
         lay = QHBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(4)

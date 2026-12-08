@@ -3,6 +3,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
+from ..theme import rounded_display_font
 from ..widgets.common import SegmentedControl
 from .outputs_view import OutputsHistoryView
 from .queue_view import RenderQueueView
@@ -14,14 +15,14 @@ class ActivityView(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         root = QVBoxLayout(self)
-        root.setContentsMargins(32, 20, 32, 24)
-        root.setSpacing(16)
+        root.setContentsMargins(36, 14, 36, 24)
+        root.setSpacing(18)
 
         hdr = QHBoxLayout()
         t_col = QVBoxLayout()
         t_col.setSpacing(2)
         title = QLabel("Render Queue & Exports")
-        title.setObjectName("PageTitle")
+        title.setFont(rounded_display_font(23))
         sub = QLabel("Monitor active renders and analyses, or preview and save completed videos.")
         sub.setObjectName("MutedText")
         t_col.addWidget(title)

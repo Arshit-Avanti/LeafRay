@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..theme import apply_glass_shadow, ui_font
-from ..widgets.common import StatusBadge, clear_layout
+from ..widgets.common import AtmosphericBanner, StatusBadge, clear_layout
 
 
 class CreativeStylesView(QWidget):
@@ -33,20 +33,18 @@ class CreativeStylesView(QWidget):
         outer.addWidget(scroll)
 
         body = QWidget()
+        body.setObjectName("WhiteScrollBody")
         scroll.setWidget(body)
         self._lay = QVBoxLayout(body)
-        self._lay.setContentsMargins(36, 22, 36, 36)
-        self._lay.setSpacing(18)
+        self._lay.setContentsMargins(36, 14, 36, 36)
+        self._lay.setSpacing(22)
 
-        title = QLabel("Creative Styles")
-        title.setObjectName("PageTitle")
-        sub = QLabel(
-            "Eleven adaptive style policies that shape pacing, framing, transitions, and sound independently of your subject niche."
+        banner = AtmosphericBanner(
+            "ELEVEN ADAPTIVE STYLES",
+            "Creative Styles",
+            "Eleven style policies shaping pacing, framing, transitions, and sound independently of your subject niche.",
         )
-        sub.setObjectName("MutedText")
-        sub.setWordWrap(True)
-        self._lay.addWidget(title)
-        self._lay.addWidget(sub)
+        self._lay.addWidget(banner)
 
         self._grid_host = QWidget()
         self._grid = QGridLayout(self._grid_host)

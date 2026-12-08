@@ -33,20 +33,26 @@ _ICON_PATHS: dict[str, str] = {
 
 BRAND_MARK_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
   <defs>
-    <linearGradient id="skyGlass" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="55%" stop-color="#0EA5E9"/>
-      <stop offset="100%" stop-color="#0284C7"/>
+    <linearGradient id="obsidianTile" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2E3746"/>
+      <stop offset="45%" stop-color="#151B24"/>
+      <stop offset="100%" stop-color="#090D13"/>
     </linearGradient>
+    <radialGradient id="skyCore" cx="52%" cy="48%" r="52%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.92"/>
+      <stop offset="60%" stop-color="#0284C7" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0"/>
+    </radialGradient>
     <linearGradient id="leafInner" x1="15%" y1="15%" x2="90%" y2="90%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
-      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0.88"/>
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#93D9FF" stop-opacity="0.92"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="32" height="32" rx="10" fill="url(#skyGlass)"/>
-  <rect x="2.75" y="2.75" width="30.5" height="30.5" rx="9.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1"/>
-  <path d="M10.5 24.5 C10.5 14, 16.5 9.5, 25.5 9.5 C25.5 18.5, 20.5 24.5, 10.5 24.5 Z" fill="url(#leafInner)"/>
-  <path d="M10.5 24.5 L21.5 13.5" stroke="#0284C7" stroke-width="1.8" stroke-linecap="round"/>
+  <rect x="1.5" y="1.5" width="33" height="33" rx="10" fill="url(#obsidianTile)"/>
+  <circle cx="18" cy="18" r="14" fill="url(#skyCore)"/>
+  <rect x="2.2" y="2.2" width="31.6" height="31.6" rx="9.3" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="1"/>
+  <path d="M11 24.5 C11 14.5, 16.5 10, 25 10 C25 18.5, 20.5 24.5, 11 24.5 Z" fill="url(#leafInner)"/>
+  <path d="M11 24.5 L21 14" stroke="#0EA5E9" stroke-width="1.8" stroke-linecap="round"/>
 </svg>"""
 
 

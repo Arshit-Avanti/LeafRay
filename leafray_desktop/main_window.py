@@ -47,17 +47,17 @@ from .widgets.thumbnail_cache import ThumbnailCache
 class MainWindow(QMainWindow):
     """Liquid Sky desktop application preserving all authoritative worker boundaries."""
 
-    PRIMARY_NAV: tuple[tuple[str, str, str], ...] = (
-        ("home", "Home", "home"),
-        ("vertical", "Vertical", "vertical"),
-        ("landscape", "Landscape", "landscape"),
-        ("media", "Library", "media"),
-        ("analysis", "Analysis", "analysis"),
-        ("timeline", "Timeline", "timeline"),
-        ("styles", "Styles", "styles"),
+    PRIMARY_NAV: tuple[tuple[str, str], ...] = (
+        ("home", "Home"),
+        ("vertical", "Vertical"),
+        ("landscape", "Landscape"),
+        ("media", "Library"),
+        ("analysis", "Analysis"),
+        ("timeline", "Timeline"),
+        ("styles", "Styles"),
+        ("projects", "Projects"),
     )
     UTILITY_NAV: tuple[tuple[str, str, str], ...] = (
-        ("projects", "Projects", "folder"),
         ("activity", "Activity", "activity"),
         ("settings", "Settings", "settings"),
     )
@@ -115,34 +115,27 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Floating Top Glass Header
+        # Floating Maily White Capsule Header
         header_wrap = QWidget()
-        header_wrap.setFixedHeight(74)
+        header_wrap.setFixedHeight(78)
         self._header_layout = QHBoxLayout(header_wrap)
-        self._header_layout.setContentsMargins(24, 14, 24, 10)
+        self._header_layout.setContentsMargins(24, 14, 24, 12)
         self._header_layout.setSpacing(12)
 
-        # Left Brand + Project Switcher
+        # Quiet left Project Pill + New Project trigger
         brand_row = QHBoxLayout()
-        brand_row.setSpacing(8)
-        logo = QLabel()
-        logo.setPixmap(brand_pixmap(30))
-        self._brand_lbl = QLabel("LeafRay")
-        self._brand_lbl.setFont(ui_font(13.5, weight=ui_font().Weight.Bold))
-        brand_row.addWidget(logo)
-        brand_row.addWidget(self._brand_lbl)
-        brand_row.addSpacing(4)
-
+        brand_row.setSpacing(6)
         self._proj_combo = QComboBox()
-        self._proj_combo.setFixedWidth(164)
+        self._proj_combo.setFixedWidth(156)
         self._proj_combo.setToolTip("Active project")
         self._proj_combo.currentIndexChanged.connect(self._on_project_combo_changed)
         brand_row.addWidget(self._proj_combo)
 
         self._new_proj_btn = QPushButton()
-        self._new_proj_btn.setIcon(svg_icon("plus", COLORS["ink_primary"], 15))
+        self._new_proj_btn.setIcon(svg_icon("plus", COLORS["ink_primary"], 14))
         self._new_proj_btn.setFixedSize(34, 34)
         self._new_proj_btn.setToolTip("New Project")
+        self._new_proj_btn.setStyleSheet("border-radius: 17px; padding: 0px;")
         self._new_proj_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._new_proj_btn.clicked.connect(self._open_new_project_dialog)
         brand_row.addWidget(self._new_proj_btn)
@@ -150,45 +143,65 @@ class MainWindow(QMainWindow):
 
         self._header_layout.addStretch(1)
 
-        # Center Floating Frosted Pill Bar
+        # Center Maily Floating White Capsule Navigation Bar
         pill_bar = QFrame()
         pill_bar.setObjectName("FloatingNavPill")
+        pill_bar.setFixedHeight(52)
         pill_bar.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        apply_glass_shadow(pill_bar, blur=24, y_offset=6, alpha=20)
+        apply_glass_shadow(pill_bar, blur=28, y_offset=8, alpha=26)
         pb_lay = QHBoxLayout(pill_bar)
-        pb_lay.setContentsMargins(6, 5, 6, 5)
+        pb_lay.setContentsMargins(8, 6, 8, 6)
         pb_lay.setSpacing(2)
 
+        logo_btn = QPushButton()
+        logo_btn.setIcon(svg_icon("home", "#FFFFFF", 0))  # replaced by pixmap icon below
+        logo_btn.setIconSize(brand_pixmap(34).size() / 2)
+        from PySide6.QtGui import QIcon
+        logo_btn.setIcon(QIcon(brand_pixmap(34)))
+        logo_btn.setFixedSize(38, 38)
+        logo_btn.setStyleSheet("background: transparent; border: none; padding: 0px; border-radius: 11px;")
+        logo_btn.setToolTip("LeafRay Home")
+        logo_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        logo_btn.clicked.connect(lambda: self.navigate_to("home"))
+        pb_lay.addWidget(logo_btn)
+        pb_lay.addSpacing(6)
+
         self._nav_buttons: dict[str, QPushButton] = {}
-        for key, label, icon_name in self.PRIMARY_NAV:
-            btn = QPushButton(f" {label}")
+        for key, label in self.PRIMARY_NAV:
+            btn = QPushButton(label)
             btn.setObjectName("NavPill")
             btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            btn.setIcon(svg_icon(icon_name, COLORS["ink_secondary"], 14))
             btn.setToolTip(f"{label} Studio" if key in ("vertical", "landscape") else label)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _=False, k=key: self.navigate_to(k))
             pb_lay.addWidget(btn)
             self._nav_buttons[key] = btn
-        self._header_layout.addWidget(pill_bar)
 
+        pb_lay.addSpacing(8)
+        act_btn = QPushButton("Activity")
+        act_btn.setObjectName("CapsuleCta")
+        act_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        act_btn.setToolTip("Render Queue & Output History")
+        act_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        act_btn.clicked.connect(lambda: self.navigate_to("activity"))
+        pb_lay.addWidget(act_btn)
+        self._nav_buttons["activity"] = act_btn
+
+        self._header_layout.addWidget(pill_bar)
         self._header_layout.addStretch(1)
 
-        # Right Utility Pills
-        util_row = QHBoxLayout()
-        util_row.setSpacing(6)
-        for key, label, icon_name in self.UTILITY_NAV:
-            btn = QPushButton(f" {label}")
-            btn.setObjectName("IconPill")
-            btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            btn.setToolTip(label)
-            btn.setIcon(svg_icon(icon_name, COLORS["ink_primary"], 14))
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _=False, k=key: self.navigate_to(k))
-            apply_glass_shadow(btn, blur=16, y_offset=4, alpha=14)
-            util_row.addWidget(btn)
-            self._nav_buttons[key] = btn
-        self._header_layout.addLayout(util_row)
+        # Quiet right Settings circle button
+        set_btn = QPushButton()
+        set_btn.setObjectName("IconPill")
+        set_btn.setFixedSize(36, 36)
+        set_btn.setStyleSheet("border-radius: 18px; padding: 0px;")
+        set_btn.setToolTip("Settings & Engine Diagnostics")
+        set_btn.setIcon(svg_icon("settings", COLORS["ink_primary"], 16))
+        set_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_btn.clicked.connect(lambda: self.navigate_to("settings"))
+        apply_glass_shadow(set_btn, blur=16, y_offset=4, alpha=16)
+        self._nav_buttons["settings"] = set_btn
+        self._header_layout.addWidget(set_btn)
 
         outer.addWidget(header_wrap)
 
@@ -250,6 +263,7 @@ class MainWindow(QMainWindow):
 
         outer.addWidget(self._stack, 1)
         self.navigate_to("home", animate=False)
+        self.setFocus()
 
     def _bind_signals(self) -> None:
         self._bridge.worker_error.connect(lambda code, msg: self.show_toast(f"{code}: {msg}", "error"))
@@ -298,7 +312,7 @@ class MainWindow(QMainWindow):
         self._settings_view.reduced_motion_changed.connect(self._set_reduced_motion)
 
     def _setup_shortcuts(self) -> None:
-        all_keys = [k for k, _, _ in (*self.PRIMARY_NAV, *self.UTILITY_NAV)]
+        all_keys = [k for k, _ in self.PRIMARY_NAV] + [k for k, _, _ in self.UTILITY_NAV]
         for idx, key in enumerate(all_keys):
             num = str((idx + 1) % 10)
             sc = QShortcut(QKeySequence(f"Ctrl+{num}"), self)
@@ -331,17 +345,11 @@ class MainWindow(QMainWindow):
         target = self._view_map[key]
         self._stack.setCurrentWidget(target)
 
-        all_items = (*self.PRIMARY_NAV, *self.UTILITY_NAV)
         for k, btn in self._nav_buttons.items():
             active = k == key
             btn.setProperty("active", active)
-            icon_name = next(ic for nk, _, ic in all_items if nk == k)
-            is_primary = any(nk == k for nk, _, _ in self.PRIMARY_NAV)
-            if is_primary:
-                icon_color = "#FFFFFF" if active else COLORS["ink_secondary"]
-            else:
-                icon_color = COLORS["sky_accent"] if active else COLORS["ink_primary"]
-            btn.setIcon(svg_icon(icon_name, icon_color, 14))
+            if k == "settings":
+                btn.setIcon(svg_icon("settings", COLORS["blue_deep"] if active else COLORS["ink_primary"], 16))
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
@@ -739,21 +747,14 @@ class MainWindow(QMainWindow):
 
     def _update_utility_labels(self) -> None:
         compact = self._compact_header
-        self._header_layout.setContentsMargins(14 if compact else 24, 14, 14 if compact else 24, 10)
+        self._header_layout.setContentsMargins(14 if compact else 24, 14, 14 if compact else 24, 12)
         self._header_layout.setSpacing(6 if compact else 12)
-        self._brand_lbl.setVisible(not compact)
-        self._proj_combo.setFixedWidth(118 if compact else 164)
-        for key, label, _ in self.UTILITY_NAV:
+        self._proj_combo.setFixedWidth(114 if compact else 156)
+        act_btn = self._nav_buttons["activity"]
+        act_btn.setText(f"Activity {self._active_pct_text}" if self._active_pct_text else "Activity")
+        for key, _ in self.PRIMARY_NAV:
             btn = self._nav_buttons[key]
-            if compact:
-                btn.setText(self._active_pct_text if (key == "activity" and self._active_pct_text) else "")
-                btn.setMinimumWidth(36)
-            else:
-                if key == "activity" and self._active_pct_text:
-                    btn.setText(f" Activity ({self._active_pct_text})")
-                else:
-                    btn.setText(f" {label}")
-                btn.setMinimumWidth(0)
+            btn.setStyleSheet("padding: 6px 7px;" if compact else "")
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)

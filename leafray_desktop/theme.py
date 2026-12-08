@@ -1,62 +1,53 @@
-"""LeafRay Liquid Sky design tokens, glass surfaces, motion timings, and Windows DWM integration."""
+"""LeafRay Liquid Sky design tokens aligned to Maily visual specification."""
 
 import ctypes
 import os
 from typing import Final
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import (
-    QBrush,
-    QColor,
-    QFont,
-    QLinearGradient,
-    QPainter,
-    QPalette,
-    QRadialGradient,
-)
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication, QGraphicsDropShadowEffect, QWidget
 
 COLORS: Final[dict[str, str]] = {
-    # Liquid Sky luminous atmospheric palette
-    "sky_zenith": "#D9ECFF",
-    "sky_mid": "#ECF5FF",
-    "sky_cloud": "#F7FAFF",
+    # Pure white editorial stage + saturated Maily atmospheric blues
+    "canvas": "#FFFFFF",
     "surface_pure": "#FFFFFF",
-    "glass_card": "rgba(255, 255, 255, 218)",
-    "glass_elevated": "rgba(255, 255, 255, 240)",
-    "glass_subtle": "rgba(241, 246, 253, 210)",
-    "glass_input": "rgba(255, 255, 255, 232)",
-    "glass_hover": "rgba(235, 245, 255, 235)",
-    # Borders & specular highlights
-    "border_glass": "rgba(148, 179, 214, 78)",
-    "border_strong": "rgba(100, 140, 185, 118)",
-    "border_focus": "#0284C7",
-    # Ink hierarchy (WCAG AA/AAA on light surfaces)
-    "ink_primary": "#0F172A",
-    "ink_secondary": "#475569",
-    "ink_muted": "#64748B",
-    "ink_inverse": "#FFFFFF",
-    # Monochromatic CTA + Sky Blue accents
-    "cta_bg": "#0F172A",
-    "cta_hover": "#1E293B",
-    "cta_pressed": "#334155",
-    "sky_accent": "#0284C7",
-    "sky_bright": "#38BDF8",
-    "sky_tint": "rgba(14, 165, 233, 28)",
+    "surface_soft": "#F5F8FD",
+    "surface_tint": "#EDF5FF",
+    "blue_top": "#66CFFF",
+    "blue_mid": "#2E9FF9",
+    "blue_deep": "#127BEC",
+    "blue_accent": "#1D9BF0",
+    "sky_accent": "#0EA5E9",
+    "sky_bright": "#67D4FF",
+    "sky_tint": "rgba(14, 165, 233, 24)",
     "sky_tint_border": "rgba(14, 165, 233, 95)",
-    # Semantic statuses
+    # Hairline & focus tokens (borderless-first hierarchy)
+    "border_glass": "rgba(226, 235, 246, 160)",
+    "border_strong": "rgba(195, 214, 236, 190)",
+    "border_focus": "#1D9BF0",
+    # High-contrast ink
+    "ink_primary": "#111827",
+    "ink_secondary": "#4B5563",
+    "ink_muted": "#6B7280",
+    "ink_inverse": "#FFFFFF",
+    # Dimensional button colors
+    "cta_bg": "#111827",
+    "cta_hover": "#1F2937",
+    "cta_pressed": "#090D14",
+    # Semantic status colors
     "success": "#059669",
-    "success_bg": "rgba(5, 150, 105, 24)",
-    "success_border": "rgba(5, 150, 105, 78)",
+    "success_bg": "rgba(5, 150, 105, 22)",
+    "success_border": "rgba(5, 150, 105, 65)",
     "warning": "#D97706",
-    "warning_bg": "rgba(217, 119, 6, 24)",
-    "warning_border": "rgba(217, 119, 6, 78)",
+    "warning_bg": "rgba(217, 119, 6, 22)",
+    "warning_border": "rgba(217, 119, 6, 65)",
     "danger": "#DC2626",
-    "danger_bg": "rgba(220, 38, 38, 22)",
-    "danger_border": "rgba(220, 38, 38, 78)",
+    "danger_bg": "rgba(220, 38, 38, 20)",
+    "danger_border": "rgba(220, 38, 38, 65)",
     "planned": "#64748B",
-    "planned_bg": "rgba(100, 116, 139, 20)",
-    "planned_border": "rgba(100, 116, 139, 62)",
+    "planned_bg": "rgba(100, 116, 139, 18)",
+    "planned_border": "rgba(100, 116, 139, 55)",
 }
 
 SPACING: Final[dict[str, int]] = {
@@ -65,14 +56,14 @@ SPACING: Final[dict[str, int]] = {
     "md": 12,
     "lg": 16,
     "xl": 24,
-    "xxl": 32,
+    "xxl": 36,
 }
 
 RADIUS: Final[dict[str, int]] = {
-    "sm": 10,
+    "sm": 12,
     "md": 14,
-    "lg": 20,
-    "xl": 26,
+    "lg": 22,
+    "xl": 30,
     "pill": 999,
 }
 
@@ -83,26 +74,40 @@ MOTION: Final[dict[str, int]] = {
 }
 
 
-def ui_font(size_pt: int = 10, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
-    font = QFont("Segoe UI Variable Text", size_pt)
+def ui_font(size_pt: float = 10, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
+    font = QFont("Segoe UI Variable Text", int(round(size_pt)))
     if not font.exactMatch():
-        font = QFont("Segoe UI", size_pt)
+        font = QFont("Segoe UI", int(round(size_pt)))
+    font.setPointSizeF(float(size_pt))
     font.setWeight(weight)
     return font
 
 
-def display_font(size_pt: int = 22, weight: QFont.Weight = QFont.Weight.DemiBold) -> QFont:
-    font = QFont("Segoe UI Variable Display", size_pt)
+def display_font(size_pt: float = 22, weight: QFont.Weight = QFont.Weight.Bold) -> QFont:
+    font = QFont("Segoe UI Variable Display", int(round(size_pt)))
     if not font.exactMatch():
-        font = QFont("Segoe UI", size_pt)
+        font = QFont("Segoe UI", int(round(size_pt)))
+    font.setPointSizeF(float(size_pt))
     font.setWeight(weight)
+    font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 97.0)
     return font
 
 
-def mono_font(size_pt: int = 9) -> QFont:
-    font = QFont("Cascadia Mono", size_pt)
+def rounded_display_font(size_pt: float = 34) -> QFont:
+    """Rounded bold geometric headline matching Maily's soft hero typography."""
+    font = QFont("Arial Rounded MT Bold", int(round(size_pt)))
     if not font.exactMatch():
-        font = QFont("Consolas", size_pt)
+        font = display_font(size_pt, weight=QFont.Weight.Bold)
+    else:
+        font.setPointSizeF(float(size_pt))
+        font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 97.5)
+    return font
+
+
+def mono_font(size_pt: float = 9) -> QFont:
+    font = QFont("Cascadia Mono", int(round(size_pt)))
+    if not font.exactMatch():
+        font = QFont("Consolas", int(round(size_pt)))
     font.setStyleHint(QFont.StyleHint.Monospace)
     return font
 
@@ -114,17 +119,17 @@ def apply_glass_shadow(
     y_offset: int = 8,
     alpha: int = 22,
 ) -> QGraphicsDropShadowEffect:
-    """Apply soft sky-tinted elevation shadow without heavy compositor overhead."""
+    """Apply soft diffused ambient elevation shadow matching reference depth."""
     eff = QGraphicsDropShadowEffect(widget)
     eff.setBlurRadius(blur)
     eff.setOffset(0, y_offset)
-    eff.setColor(QColor(15, 45, 90, alpha))
+    eff.setColor(QColor(12, 34, 68, alpha))
     widget.setGraphicsEffect(eff)
     return eff
 
 
 def apply_windows_light_titlebar(widget: QWidget) -> None:
-    """Ensure Windows 11 native titlebar uses light mode matching Liquid Sky."""
+    """Keep native Windows 11 frame in crisp light mode."""
     if os.name != "nt":
         return
     try:
@@ -139,120 +144,102 @@ def apply_windows_light_titlebar(widget: QWidget) -> None:
 
 
 class LiquidSkyBackdrop(QWidget):
-    """Luminous Maily-inspired sky-blue & frosted porcelain canvas painted cleanly."""
+    """Clean pure-white outer editorial canvas hosting luminous blue compositions."""
 
     def paintEvent(self, _event) -> None:
+        from PySide6.QtGui import QPainter
+
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h = self.width(), self.height()
-
-        sky = QLinearGradient(0, 0, 0, h)
-        sky.setColorAt(0.0, QColor("#D8ECFF"))
-        sky.setColorAt(0.28, QColor("#ECF5FF"))
-        sky.setColorAt(0.65, QColor("#F8FBFF"))
-        sky.setColorAt(1.0, QColor("#FFFFFF"))
-        p.fillRect(self.rect(), sky)
-
-        # Soft atmospheric sunlight blooms
-        bloom_tr = QRadialGradient(w * 0.84, h * 0.12, max(w, h) * 0.45)
-        bloom_tr.setColorAt(0.0, QColor(125, 211, 252, 82))
-        bloom_tr.setColorAt(0.55, QColor(186, 230, 253, 34))
-        bloom_tr.setColorAt(1.0, QColor(255, 255, 255, 0))
-        p.fillRect(self.rect(), QBrush(bloom_tr))
-
-        bloom_tl = QRadialGradient(w * 0.16, h * 0.18, max(w, h) * 0.40)
-        bloom_tl.setColorAt(0.0, QColor(255, 255, 255, 165))
-        bloom_tl.setColorAt(0.6, QColor(224, 242, 254, 48))
-        bloom_tl.setColorAt(1.0, QColor(255, 255, 255, 0))
-        p.fillRect(self.rect(), QBrush(bloom_tl))
-
-        # Subtle floating cloud horizon band
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 255, 255, 95))
-        p.drawEllipse(int(w * 0.58), int(h * 0.58), int(w * 0.55), int(h * 0.45))
+        p.fillRect(self.rect(), QColor(COLORS["canvas"]))
         p.end()
 
 
 def apply_studio_theme(app: QApplication) -> None:
-    """Apply cohesive Liquid Sky light-first palette and stylesheet."""
+    """Apply pure-white editorial + dimensional dark/pearl Maily controls stylesheet."""
     app.setStyle("Fusion")
     app.setFont(ui_font(10))
 
     pal = QPalette()
-    pal.setColor(QPalette.ColorRole.Window, QColor(COLORS["sky_cloud"]))
+    pal.setColor(QPalette.ColorRole.Window, QColor(COLORS["canvas"]))
     pal.setColor(QPalette.ColorRole.WindowText, QColor(COLORS["ink_primary"]))
     pal.setColor(QPalette.ColorRole.Base, QColor(COLORS["surface_pure"]))
-    pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#F3F7FC"))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor(COLORS["surface_soft"]))
     pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(COLORS["ink_primary"]))
-    pal.setColor(QPalette.ColorRole.ToolTipText, QColor(COLORS["surface_pure"]))
+    pal.setColor(QPalette.ColorRole.ToolTipText, QColor("#FFFFFF"))
     pal.setColor(QPalette.ColorRole.Text, QColor(COLORS["ink_primary"]))
     pal.setColor(QPalette.ColorRole.Button, QColor(COLORS["surface_pure"]))
     pal.setColor(QPalette.ColorRole.ButtonText, QColor(COLORS["ink_primary"]))
-    pal.setColor(QPalette.ColorRole.Highlight, QColor(COLORS["sky_accent"]))
-    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(COLORS["surface_pure"]))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(COLORS["blue_accent"]))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
     pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(COLORS["ink_muted"]))
     app.setPalette(pal)
 
     c = COLORS
     qss = f"""
     QMainWindow {{
-        background-color: {c['sky_cloud']};
+        background-color: {c['canvas']};
         color: {c['ink_primary']};
     }}
     QWidget {{
         color: {c['ink_primary']};
-        selection-background-color: {c['sky_accent']};
-        selection-color: {c['surface_pure']};
+        selection-background-color: {c['blue_accent']};
+        selection-color: #FFFFFF;
+    }}
+    QWidget#WhiteScrollBody {{
+        background-color: #FFFFFF;
     }}
     QFrame#FloatingNavPill {{
-        background-color: rgba(255, 255, 255, 224);
-        border: 1px solid rgba(255, 255, 255, 245);
-        border-radius: 22px;
+        background-color: rgba(255, 255, 255, 248);
+        border: 1px solid rgba(255, 255, 255, 255);
+        border-radius: 26px;
+    }}
+    QFrame#HeroContextPill {{
+        background-color: rgba(255, 255, 255, 246);
+        border: 1px solid rgba(255, 255, 255, 255);
+        border-radius: 19px;
     }}
     QFrame#GlassCard {{
-        background-color: rgba(255, 255, 255, 222);
-        border: 1px solid rgba(186, 210, 236, 120);
-        border-radius: 20px;
+        background-color: #FFFFFF;
+        border: 1px solid rgba(232, 240, 249, 200);
+        border-radius: 22px;
     }}
     QFrame#ElevatedGlassCard {{
-        background-color: rgba(255, 255, 255, 242);
-        border: 1px solid rgba(168, 198, 230, 130);
-        border-radius: 18px;
+        background-color: #FFFFFF;
+        border: 1px solid rgba(226, 236, 247, 210);
+        border-radius: 24px;
     }}
     QFrame#SelectedGlassCard {{
-        background-color: rgba(240, 249, 255, 245);
-        border: 1.5px solid {c['sky_accent']};
-        border-radius: 18px;
+        background-color: #F4FAFF;
+        border: 1.5px solid {c['blue_accent']};
+        border-radius: 22px;
     }}
     QFrame#SoftInsetCard {{
-        background-color: rgba(241, 247, 254, 210);
-        border: 1px solid rgba(186, 210, 236, 95);
-        border-radius: 14px;
+        background-color: {c['surface_soft']};
+        border: none;
+        border-radius: 16px;
     }}
     QFrame#DropZone {{
-        background-color: rgba(246, 250, 255, 225);
-        border: 1.5px dashed rgba(100, 149, 200, 145);
-        border-radius: 18px;
+        background-color: #F6FAFF;
+        border: 1.5px dashed rgba(29, 155, 240, 115);
+        border-radius: 20px;
     }}
     QFrame#DropZone[dragActive="true"] {{
-        background-color: rgba(224, 242, 254, 235);
-        border: 2px dashed {c['sky_accent']};
+        background-color: #E6F4FF;
+        border: 2px dashed {c['blue_accent']};
     }}
     QLabel#HeroTitle {{
-        font-size: 30px;
-        font-weight: 650;
-        color: {c['ink_primary']};
-        letter-spacing: -0.6px;
+        font-size: 36px;
+        font-weight: 700;
+        color: #FFFFFF;
     }}
     QLabel#PageTitle {{
-        font-size: 22px;
-        font-weight: 650;
+        font-size: 24px;
+        font-weight: 700;
         color: {c['ink_primary']};
-        letter-spacing: -0.4px;
     }}
     QLabel#SectionTitle {{
-        font-size: 14px;
-        font-weight: 600;
+        font-size: 16px;
+        font-weight: 650;
         color: {c['ink_primary']};
     }}
     QLabel#MutedText {{
@@ -268,133 +255,170 @@ def apply_studio_theme(app: QApplication) -> None:
         font-size: 11px;
         color: {c['ink_secondary']};
     }}
+    /* Dimensional Pearl / Soft White Button */
     QPushButton {{
-        background-color: rgba(255, 255, 255, 238);
+        background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+            stop:0 #FFFFFF, stop:1 #EEF3F9);
         color: {c['ink_primary']};
-        border: 1px solid rgba(148, 179, 214, 115);
-        border-radius: 999px;
-        padding: 7px 16px;
-        font-weight: 500;
+        border: 1px solid rgba(212, 224, 238, 190);
+        border-radius: 13px;
+        padding: 8px 18px;
+        font-weight: 600;
         font-size: 12.5px;
     }}
     QPushButton:hover {{
-        background-color: #FFFFFF;
-        border-color: rgba(100, 140, 185, 165);
+        background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+            stop:0 #FFFFFF, stop:1 #E5EEF9);
+        border-color: rgba(168, 196, 228, 220);
     }}
     QPushButton:pressed {{
-        background-color: #EDF5FF;
+        background-color: #E2ECF8;
     }}
     QPushButton:focus {{
         border: 1.5px solid {c['border_focus']};
     }}
     QPushButton:disabled {{
-        color: #94A3B8;
-        background-color: rgba(248, 250, 252, 180);
-        border-color: rgba(203, 213, 225, 110);
+        color: #9CA3AF;
+        background-color: #F3F6FA;
+        border-color: #E5EBF3;
     }}
+    /* Dimensional Glossy Charcoal Primary CTA matching Maily */
     QPushButton#PrimaryPill {{
-        background-color: {c['cta_bg']};
-        color: {c['ink_inverse']};
-        border: 1px solid {c['cta_bg']};
+        background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+            stop:0 #353E4D, stop:0.16 #1C232D, stop:1 #090C11);
+        color: #FFFFFF;
+        border: 1px solid #0B0E14;
+        border-top: 1px solid rgba(255, 255, 255, 76);
+        border-radius: 13px;
         font-weight: 600;
-        padding: 9px 20px;
+        padding: 10px 22px;
     }}
     QPushButton#PrimaryPill:hover {{
-        background-color: {c['cta_hover']};
+        background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+            stop:0 #434E60, stop:0.18 #252E3B, stop:1 #11161F);
     }}
     QPushButton#PrimaryPill:pressed {{
-        background-color: {c['cta_pressed']};
+        background-color: #090C11;
     }}
     QPushButton#PrimaryPill:disabled {{
         background-color: #CBD5E1;
         color: #FFFFFF;
-        border-color: #CBD5E1;
+        border: 1px solid #CBD5E1;
+    }}
+    QPushButton#PearlPill {{
+        background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+            stop:0 rgba(255, 255, 255, 245), stop:1 rgba(232, 239, 247, 238));
+        color: #111827;
+        border: 1px solid rgba(255, 255, 255, 255);
+        border-radius: 13px;
+        font-weight: 600;
+        padding: 10px 22px;
+    }}
+    QPushButton#PearlPill:hover {{
+        background-color: #FFFFFF;
     }}
     QPushButton#SkyPill {{
-        background-color: {c['sky_accent']};
+        background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+            stop:0 #3BB5FF, stop:1 #1385F0);
         color: #FFFFFF;
-        border: 1px solid {c['sky_accent']};
+        border: 1px solid #1385F0;
+        border-radius: 13px;
         font-weight: 600;
         padding: 9px 20px;
     }}
-    QPushButton#SkyPill:hover {{
-        background-color: #0369A1;
-    }}
     QPushButton#DangerPill {{
-        background-color: rgba(254, 242, 242, 235);
+        background-color: #FEF2F2;
         color: {c['danger']};
-        border: 1px solid rgba(220, 38, 38, 85);
+        border: 1px solid rgba(220, 38, 38, 70);
+        border-radius: 13px;
     }}
     QPushButton#DangerPill:hover {{
         background-color: #FEE2E2;
     }}
     QPushButton#GhostButton {{
         background-color: transparent;
-        border: 1px solid transparent;
+        border: none;
         color: {c['ink_secondary']};
         padding: 6px 12px;
+        border-radius: 12px;
+        font-weight: 500;
     }}
     QPushButton#GhostButton:hover {{
-        background-color: rgba(255, 255, 255, 180);
+        background-color: #F1F6FC;
         color: {c['ink_primary']};
     }}
+    /* Borderless minimal capsule nav links */
     QPushButton#NavPill {{
         background-color: transparent;
-        border: 1px solid transparent;
-        border-radius: 16px;
-        padding: 6px 10px;
+        border: none;
+        border-radius: 15px;
+        padding: 6px 11px;
         color: {c['ink_secondary']};
         font-size: 12px;
         font-weight: 500;
     }}
     QPushButton#NavPill:hover {{
-        background-color: rgba(236, 245, 255, 210);
+        background-color: #F3F7FC;
         color: {c['ink_primary']};
     }}
     QPushButton#NavPill[active="true"] {{
-        background-color: {c['cta_bg']};
+        background-color: #EDF4FC;
+        color: {c['blue_deep']};
+        font-weight: 650;
+    }}
+    QPushButton#CapsuleCta {{
+        background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+            stop:0 #353E4D, stop:0.18 #1A212B, stop:1 #090C11);
         color: #FFFFFF;
+        border: 1px solid #090C11;
+        border-top: 1px solid rgba(255, 255, 255, 72);
+        border-radius: 15px;
+        padding: 7px 14px;
+        font-size: 12px;
         font-weight: 600;
     }}
+    QPushButton#CapsuleCta:hover {{
+        background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+            stop:0 #444F61, stop:0.2 #242D3A, stop:1 #11161F);
+    }}
     QPushButton#IconPill {{
-        background-color: rgba(255, 255, 255, 224);
-        border: 1px solid rgba(186, 210, 236, 120);
-        border-radius: 17px;
-        padding: 6px 11px;
+        background-color: rgba(255, 255, 255, 245);
+        border: 1px solid rgba(226, 236, 247, 210);
+        border-radius: 18px;
+        padding: 7px 12px;
         color: {c['ink_primary']};
         font-size: 12px;
         font-weight: 500;
     }}
     QPushButton#IconPill:hover {{
-        background-color: #FFFFFF;
-        border-color: rgba(100, 140, 185, 165);
+        background-color: #F4F9FF;
     }}
     QPushButton#IconPill[active="true"] {{
-        background-color: {c['sky_tint']};
-        border: 1.5px solid {c['sky_accent']};
-        color: {c['sky_accent']};
+        background-color: #EBF5FF;
+        border: 1px solid {c['blue_accent']};
+        color: {c['blue_deep']};
         font-weight: 600;
     }}
     QPushButton#SegmentBtn {{
         background-color: transparent;
-        border: 1px solid transparent;
+        border: none;
         border-radius: 14px;
-        padding: 6px 15px;
+        padding: 7px 16px;
         color: {c['ink_secondary']};
         font-weight: 500;
     }}
     QPushButton#SegmentBtn[active="true"] {{
         background-color: #FFFFFF;
         color: {c['ink_primary']};
-        border: 1px solid rgba(186, 210, 236, 125);
+        border: none;
         font-weight: 600;
     }}
     QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
-        background-color: rgba(255, 255, 255, 242);
+        background-color: #F4F7FC;
         color: {c['ink_primary']};
-        border: 1px solid rgba(148, 179, 214, 120);
-        border-radius: 12px;
-        padding: 7px 12px;
+        border: 1.5px solid transparent;
+        border-radius: 13px;
+        padding: 8px 13px;
         font-size: 12.5px;
     }}
     QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
@@ -408,52 +432,51 @@ def apply_studio_theme(app: QApplication) -> None:
     QComboBox QAbstractItemView {{
         background-color: #FFFFFF;
         color: {c['ink_primary']};
-        border: 1px solid rgba(148, 179, 214, 145);
-        selection-background-color: #E0F2FE;
+        border: 1px solid #E2EAF4;
+        selection-background-color: #E6F4FF;
         selection-color: {c['ink_primary']};
         outline: 0;
     }}
     QTableWidget, QListWidget, QTreeWidget {{
-        background-color: rgba(255, 255, 255, 235);
-        alternate-background-color: #F7FAFF;
-        border: 1px solid rgba(186, 210, 236, 115);
-        border-radius: 14px;
-        gridline-color: rgba(203, 219, 238, 115);
+        background-color: #FFFFFF;
+        alternate-background-color: #F8FBFF;
+        border: none;
+        border-radius: 16px;
+        gridline-color: #EEF3FA;
         outline: 0;
     }}
     QHeaderView::section {{
-        background-color: #F2F7FD;
+        background-color: #F4F8FD;
         color: {c['ink_secondary']};
         border: none;
-        border-bottom: 1px solid rgba(186, 210, 236, 120);
-        padding: 8px 12px;
+        padding: 9px 12px;
         font-size: 11px;
         font-weight: 600;
     }}
     QTableWidget::item:selected, QListWidget::item:selected {{
-        background-color: #E0F2FE;
+        background-color: #E6F4FF;
         color: {c['ink_primary']};
     }}
     QTabWidget::pane {{
-        border: 1px solid rgba(186, 210, 236, 115);
-        border-radius: 16px;
-        background-color: rgba(255, 255, 255, 228);
+        border: none;
+        border-radius: 18px;
+        background-color: #F7FAFE;
     }}
     QTabBar::tab {{
         background-color: transparent;
         color: {c['ink_secondary']};
-        padding: 8px 16px;
+        padding: 9px 16px;
         border-bottom: 2px solid transparent;
         font-size: 12.5px;
         font-weight: 500;
     }}
     QTabBar::tab:selected {{
-        color: {c['sky_accent']};
-        border-bottom: 2px solid {c['sky_accent']};
+        color: {c['blue_deep']};
+        border-bottom: 2px solid {c['blue_accent']};
         font-weight: 600;
     }}
     QProgressBar {{
-        background-color: #E2ECF7;
+        background-color: #E6EEF8;
         border: none;
         border-radius: 5px;
         height: 8px;
@@ -461,7 +484,7 @@ def apply_studio_theme(app: QApplication) -> None:
         color: transparent;
     }}
     QProgressBar::chunk {{
-        background-color: {c['sky_accent']};
+        background-color: {c['blue_accent']};
         border-radius: 5px;
     }}
     QScrollArea {{
@@ -474,12 +497,12 @@ def apply_studio_theme(app: QApplication) -> None:
         margin: 4px 2px;
     }}
     QScrollBar::handle:vertical {{
-        background: rgba(148, 179, 214, 130);
+        background: rgba(148, 179, 214, 120);
         border-radius: 4px;
         min-height: 28px;
     }}
     QScrollBar::handle:vertical:hover {{
-        background: rgba(100, 140, 185, 180);
+        background: rgba(100, 140, 185, 175);
     }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
@@ -492,7 +515,7 @@ def apply_studio_theme(app: QApplication) -> None:
         margin: 2px;
     }}
     QScrollBar::handle:horizontal {{
-        background: rgba(148, 179, 214, 130);
+        background: rgba(148, 179, 214, 120);
         border-radius: 4px;
         min-width: 28px;
     }}
@@ -508,7 +531,7 @@ def apply_studio_theme(app: QApplication) -> None:
         background-color: {c['ink_primary']};
         color: #FFFFFF;
         border: none;
-        border-radius: 8px;
+        border-radius: 9px;
         padding: 6px 10px;
         font-size: 11.5px;
     }}

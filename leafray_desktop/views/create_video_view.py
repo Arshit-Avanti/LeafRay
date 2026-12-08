@@ -22,7 +22,15 @@ from PySide6.QtWidgets import (
 
 from ..icons import svg_icon
 from ..theme import COLORS, apply_glass_shadow, ui_font
-from ..widgets.common import CollapsibleSection, DropMediaZone, SegmentedControl, StatusBadge, clear_layout, format_ms
+from ..widgets.common import (
+    AtmosphericBanner,
+    CollapsibleSection,
+    DropMediaZone,
+    SegmentedControl,
+    StatusBadge,
+    clear_layout,
+    format_ms,
+)
 from ..widgets.thumbnail_cache import ThumbnailCache
 
 
@@ -54,46 +62,37 @@ class StudioCreationView(QWidget):
         outer.addWidget(scroll)
 
         body = QWidget()
+        body.setObjectName("WhiteScrollBody")
         scroll.setWidget(body)
         root = QVBoxLayout(body)
-        root.setContentsMargins(36, 22, 36, 36)
-        root.setSpacing(20)
+        root.setContentsMargins(36, 14, 36, 36)
+        root.setSpacing(22)
 
         center = QWidget()
         center.setMaximumWidth(1140)
         self._lay = QVBoxLayout(center)
         self._lay.setContentsMargins(0, 0, 0, 0)
-        self._lay.setSpacing(18)
+        self._lay.setSpacing(20)
 
-        # Studio Hero Header + Mode Switcher (AI Video Editing / AI Video Generation)
-        hdr = QHBoxLayout()
-        hdr.setSpacing(16)
-        t_col = QVBoxLayout()
-        t_col.setSpacing(4)
+        # Saturated Maily Blue Hero Banner for Vertical (9:16) or Landscape (16:9) Studio
         studio_name = "Vertical Studio · 9:16" if fixed_aspect == "9:16" else "Landscape Studio · 16:9"
         studio_sub = (
             "Craft Reels, Shorts, Stories, and vertical ads."
             if fixed_aspect == "9:16"
             else "Craft YouTube videos, films, commercials, and documentaries."
         )
-        eyebrow = QLabel("VERTICAL STUDIO" if fixed_aspect == "9:16" else "LANDSCAPE STUDIO")
-        eyebrow.setStyleSheet(f"color: {COLORS['sky_accent']}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px;")
-        t = QLabel(studio_name)
-        t.setObjectName("PageTitle")
-        sub = QLabel(studio_sub)
-        sub.setObjectName("MutedText")
-        t_col.addWidget(eyebrow)
-        t_col.addWidget(t)
-        t_col.addWidget(sub)
-        hdr.addLayout(t_col, 1)
-
-        self._mode_switch = SegmentedControl([
-            ("edit", "AI Video Editing"),
-            ("generate", "AI Video Generation"),
-        ])
+        banner = AtmosphericBanner(
+            "VERTICAL STUDIO · 9:16" if fixed_aspect == "9:16" else "LANDSCAPE STUDIO · 16:9",
+            studio_name,
+            studio_sub,
+        )
+        self._mode_switch = SegmentedControl(
+            [("edit", "AI Video Editing"), ("generate", "AI Video Generation")],
+            light_on_blue=True,
+        )
         self._mode_switch.changed.connect(self._on_mode_changed)
-        hdr.addWidget(self._mode_switch, alignment=Qt.AlignmentFlag.AlignVCenter)
-        self._lay.addLayout(hdr)
+        banner.right_layout.addWidget(self._mode_switch, alignment=Qt.AlignmentFlag.AlignVCenter)
+        self._lay.addWidget(banner)
 
         # Step 1: Footage or Generation Concept
         step1 = QFrame()

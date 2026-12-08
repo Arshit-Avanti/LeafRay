@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..theme import apply_glass_shadow, ui_font
-from ..widgets.common import EmptyStateView, StatusBadge, clear_layout
+from ..widgets.common import AtmosphericBanner, EmptyStateView, StatusBadge, clear_layout
 
 
 class ProjectsView(QWidget):
@@ -35,28 +35,23 @@ class ProjectsView(QWidget):
         outer.addWidget(scroll)
 
         body = QWidget()
+        body.setObjectName("WhiteScrollBody")
         scroll.setWidget(body)
         lay = QVBoxLayout(body)
-        lay.setContentsMargins(36, 24, 36, 36)
-        lay.setSpacing(20)
+        lay.setContentsMargins(36, 14, 36, 36)
+        lay.setSpacing(22)
 
-        hdr = QHBoxLayout()
-        t_col = QVBoxLayout()
-        t_col.setSpacing(3)
-        title = QLabel("Projects")
-        title.setObjectName("PageTitle")
-        sub = QLabel("Organize creative productions, switch active workspaces, or start something new.")
-        sub.setObjectName("MutedText")
-        t_col.addWidget(title)
-        t_col.addWidget(sub)
-        hdr.addLayout(t_col, 1)
-
+        banner = AtmosphericBanner(
+            "PRODUCTION WORKSPACE",
+            "Projects",
+            "Organize creative productions, switch active workspaces, or start something new.",
+        )
         new_btn = QPushButton("+ New Project")
-        new_btn.setObjectName("PrimaryPill")
+        new_btn.setObjectName("PearlPill")
         new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         new_btn.clicked.connect(self.new_project_requested.emit)
-        hdr.addWidget(new_btn)
-        lay.addLayout(hdr)
+        banner.right_layout.addWidget(new_btn, alignment=Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(banner)
 
         self._grid_host = QWidget()
         self._grid = QGridLayout(self._grid_host)

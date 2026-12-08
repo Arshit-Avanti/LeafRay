@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..icons import svg_icon
-from ..theme import COLORS, apply_glass_shadow
+from ..theme import COLORS, apply_glass_shadow, rounded_display_font
 from ..widgets.common import MetricTile, StatusBadge, format_us
 
 
@@ -126,13 +126,13 @@ class FootageAnalysisView(QWidget):
         self._current_report: dict[str, Any] | None = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(32, 20, 32, 24)
-        root.setSpacing(14)
+        root.setContentsMargins(36, 14, 36, 26)
+        root.setSpacing(16)
 
         t_col = QVBoxLayout()
         t_col.setSpacing(3)
         title = QLabel("Footage Analysis")
-        title.setObjectName("PageTitle")
+        title.setFont(rounded_display_font(23))
         sub = QLabel("Inspect shot boundaries, camera motion, exposure, sharpness, and audio rhythm.")
         sub.setObjectName("MutedText")
         sub.setWordWrap(True)

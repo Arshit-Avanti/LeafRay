@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..theme import apply_glass_shadow
+from ..theme import apply_glass_shadow, rounded_display_font
 from ..widgets.common import SegmentedControl, StatusBadge, format_bytes
 from .engine_view import EngineStatusView
 
@@ -27,14 +27,14 @@ class SettingsView(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         root = QVBoxLayout(self)
-        root.setContentsMargins(32, 20, 32, 24)
-        root.setSpacing(16)
+        root.setContentsMargins(36, 14, 36, 24)
+        root.setSpacing(18)
 
         hdr = QHBoxLayout()
         t_col = QVBoxLayout()
         t_col.setSpacing(2)
         title = QLabel("Settings & Diagnostics")
-        title.setObjectName("PageTitle")
+        title.setFont(rounded_display_font(23))
         sub = QLabel("Privacy defaults, accessibility preferences, and local engine diagnostics.")
         sub.setObjectName("MutedText")
         t_col.addWidget(title)
