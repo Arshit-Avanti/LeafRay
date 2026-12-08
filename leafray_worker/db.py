@@ -220,6 +220,26 @@ MIGRATIONS: list[tuple[int, str, str]] = [
             FOREIGN KEY (timeline_id, revision) REFERENCES timeline_revisions(timeline_id, revision)
         );
     """),
+    (5, "Versioned footage evidence and integrity-keyed analysis reuse.", """
+        CREATE TABLE footage_analyses (
+            analysis_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+            asset_id TEXT NOT NULL REFERENCES media_assets(asset_id) ON DELETE CASCADE,
+            source_sha256 TEXT NOT NULL,
+            configuration_sha256 TEXT NOT NULL,
+            start_us INTEGER NOT NULL CHECK(start_us >= 0),
+            end_us INTEGER NOT NULL CHECK(end_us > start_us),
+            schema_version TEXT NOT NULL,
+            engine_version TEXT NOT NULL,
+            reusable INTEGER NOT NULL CHECK(reusable IN (0, 1)),
+            created_at TEXT NOT NULL,
+            result_json TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX footage_analyses_cache
+            ON footage_analyses(project_id, asset_id, source_sha256, configuration_sha256) WHERE reusable=1;
+        CREATE INDEX footage_analyses_asset
+            ON footage_analyses(project_id, asset_id, created_at DESC, analysis_id DESC);
+    """),
 ]
 
 

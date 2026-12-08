@@ -23,6 +23,8 @@ import win32pipe
 import win32security
 
 from .errors import WorkerError, WorkerFailure, audit_event
+from .composition import AssetId
+from .footage import AnalysisId, AnalysisSection, analysis_page
 from .worker import LeafRayWorker
 
 MAX_IPC_BYTES = 64 * 1024
@@ -110,6 +112,19 @@ class TimelineLookupParams(StrictIPCModel):
     token: TokenStr
     project_id: Identifier
     timeline_id: TimelineId
+
+
+class FootageListParams(ProjectStatusParams):
+    asset_id: AssetId
+    limit: int = Field(default=20, ge=1, le=50)
+    offset: int = Field(default=0, ge=0, le=100_000)
+
+
+class FootageReadParams(ProjectStatusParams):
+    analysis_id: AnalysisId
+    section: AnalysisSection = "summary"
+    limit: int = Field(default=24, ge=1, le=32)
+    offset: int = Field(default=0, ge=0, le=100_000)
 
 
 class IPCEnvelope(StrictIPCModel):
@@ -275,7 +290,8 @@ def _dispatch_request(
         )
 
     if method == "job_submit":
-        if raw_params.get("task_type") in ("synthetic_probe", "synthetic_preview", "local_render", "timeline_render"):
+        if raw_params.get("task_type") in ("synthetic_probe", "synthetic_preview", "local_render", "timeline_render",
+                                           "footage_analysis"):
             # Fixture-only and media-store handlers require operator-controlled storage.
             raise WorkerError(WorkerFailure.DENIED)
         try:
@@ -349,6 +365,22 @@ def _dispatch_request(
         return worker.client_timeline_get(
             grant_id=p.grant_id, token=p.token, project_id=p.project_id, timeline_id=p.timeline_id
         )
+
+    if method == "footage_list":
+        try:
+            p = FootageListParams.model_validate(raw_params)
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        return {"analyses": worker.client_footage_list(**p.model_dump())}
+
+    if method == "footage_read":
+        try:
+            p = FootageReadParams.model_validate(raw_params)
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        report = worker.client_footage_get(grant_id=p.grant_id, token=p.token, project_id=p.project_id,
+                                           analysis_id=p.analysis_id)
+        return analysis_page(report, p.section, p.offset, p.limit)
 
     raise WorkerError(WorkerFailure.INVALID_INPUT)
 

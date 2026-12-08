@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from .db import Database
 from .composition import Canvas, CompositionSpec, FrameRate
 from .decoder import BIN, PINS, setup_decoder_profile
+from .editing import CreativeBrief, TimelineReference
 from .errors import WorkerError, WorkerFailure, configure_worker_logging
 from .ipc import (
     WorkerPipeServer,
@@ -48,6 +49,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_list_m = sub.add_parser("list-media", help="List imported media assets and cached proxies for a project.")
     p_list_m.add_argument("--project-id", required=True)
 
+    analyze = sub.add_parser("analyze-footage", help="Queue analysis of up to 120 seconds of an imported source.")
+    analyze.add_argument("--project-id", required=True)
+    analyze.add_argument("--asset-id", required=True)
+    analyze.add_argument("--start-us", type=int, default=0)
+    analyze.add_argument("--end-us", type=int)
+    analyze.add_argument("--sampling", choices=("standard", "detailed"), default="standard")
+    analyze.add_argument("--idempotency-key")
+    analyze.add_argument("--wait", action="store_true")
+
+    analysis_list = sub.add_parser("footage-list", help="List analysis receipts for a project asset.")
+    analysis_list.add_argument("--project-id", required=True)
+    analysis_list.add_argument("--asset-id", required=True)
+    analysis_list.add_argument("--limit", type=int, default=20)
+    analysis_list.add_argument("--offset", type=int, default=0)
+
+    analysis_get = sub.add_parser("footage-get", help="Read a versioned analysis by project and receipt ID.")
+    analysis_get.add_argument("--project-id", required=True)
+    analysis_get.add_argument("--analysis-id", required=True)
+
+    planning = sub.add_parser("timeline-planning-context", help="Read the scoped timeline, creative brief and footage evidence.")
+    planning.add_argument("--reference", type=Path, required=True)
+    planning.add_argument("--brief", type=Path, required=True)
+    planning.add_argument("--analysis-id", action="append", default=[])
+    planning.add_argument("--grant-id", required=True)
+
     p_proxy = sub.add_parser("generate-proxy", help="Generate or reuse a cached 540p H.264/AAC proxy for a video asset.")
     p_proxy.add_argument("--project-id", required=True)
     p_proxy.add_argument("--asset-id", required=True)
@@ -80,6 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
         proposal = sub.add_parser(command)
         proposal.add_argument("--proposal", type=Path, required=True)
         proposal.add_argument("--evidence", type=Path)
+        proposal.add_argument("--analysis-id", action="append", default=[])
         proposal.add_argument("--grant-id", required=True)
 
     p_tl_add = sub.add_parser("timeline-add-clip", help="Append or place a clip onto a timeline track.")
@@ -243,6 +270,34 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "list-media":
         print(json.dumps({"assets": worker.media.list_assets(args.project_id)}, indent=2))
         return 0
+    if args.command == "analyze-footage":
+        job = worker.scheduler.submit_job(
+            project_id=args.project_id, task_type="footage_analysis", timeout_seconds=160, max_attempts=1,
+            payload={"asset_id": args.asset_id, "start_us": args.start_us, "end_us": args.end_us,
+                     "sampling": args.sampling}, idempotency_key=args.idempotency_key,
+        )
+        if args.wait:
+            _wait_worker(worker, timeout_seconds=170)
+            job = worker.scheduler.get_job(job["job_id"])
+        print(json.dumps(job, indent=2))
+        return int(args.wait and job["status"] != "succeeded")
+    if args.command == "footage-list":
+        print(json.dumps({"analyses": worker.footage.list(args.project_id, args.asset_id,
+                                                        limit=args.limit, offset=args.offset)}, indent=2))
+        return 0
+    if args.command == "footage-get":
+        print(worker.footage.get(args.project_id, args.analysis_id).model_dump_json(indent=2))
+        return 0
+    if args.command == "timeline-planning-context":
+        try:
+            reference = TimelineReference.model_validate(_read_edit_json(args.reference))
+            brief = CreativeBrief.model_validate(_read_edit_json(args.brief))
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        result = worker.editing.context(reference, brief, analysis_ids=args.analysis_id, grant_id=args.grant_id,
+                                        token=getpass.getpass("LeafRay grant token: "))
+        print(result.model_dump_json(indent=2))
+        return 0
     if args.command == "generate-proxy":
         res = asyncio.run(worker.media.ensure_proxy(args.project_id, args.asset_id))
         print(json.dumps(res, indent=2))
@@ -295,10 +350,10 @@ def main(argv: list[str] | None = None) -> int:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
         auth = {"grant_id": args.grant_id, "token": getpass.getpass("LeafRay grant token: ")}
         if args.command == "timeline-validate-proposal":
-            result = worker.editing.validate(proposal, evidence=evidence, **auth)
+            result = worker.editing.validate(proposal, evidence=evidence, analysis_ids=args.analysis_id, **auth)
             print(result.model_dump_json(indent=2))
             return int(result.candidate is None)
-        print(json.dumps(worker.editing.apply(proposal, evidence=evidence, **auth), indent=2))
+        print(json.dumps(worker.editing.apply(proposal, evidence=evidence, analysis_ids=args.analysis_id, **auth), indent=2))
         return 0
     if args.command == "timeline-add-clip":
         transform = ClipTransform(

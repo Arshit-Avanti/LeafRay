@@ -17,3 +17,7 @@ Use the installed FFmpeg locally. The build exposes libx264, so complete GPL/bui
 ## Estimated additional operating cost
 
 The proposed single-laptop workflow is **₹0 in additional software and API fees** using the existing machine and installed tools. SQLite and local rendering need no subscription or cloud compute. Eligible free API requests and included agent quota also cost ₹0 when their exact route is verified. Storage, electricity and network usage are outside the software/API estimate. If a quota expires, an endpoint is chargeable or entitlement cannot be verified, LeafRay keeps the work local or pauses the optional feature.
+
+## Assignment 03 footage analysis
+
+**VERIFIED** Footage analysis uses the installed pinned FFmpeg/FFprobe 9.1, Python standard library, Pydantic and pywin32. `pip check` passed with the existing environment. OpenCV, ONNX Runtime, OpenVINO, PyTorch and MediaPipe were absent from that environment. Candidate models, licenses and the limits of the local evaluation are recorded in the [Assignment 03 report](ASSIGNMENT_03_REPORT.md).

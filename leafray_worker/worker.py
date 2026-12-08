@@ -8,9 +8,11 @@ import secrets
 from typing import Any, BinaryIO
 
 from . import SCHEMA_VERSION, WORKER_VERSION
+from .analysis_store import AnalysisStore, PreparedAnalysis
 from .db import Database, utc_now_iso
 from .errors import WorkerError, WorkerFailure, audit_event
 from .editing import EditService
+from .footage import VisionProvider
 from .orchestration import OrchestrationRouter
 from .media_store import MediaStore
 from .repository import ProjectRepository
@@ -31,6 +33,7 @@ class LeafRayWorker:
         db_path: Path | None = None,
         policy: ResourcePolicy | None = None,
         lease_seconds: float = 10.0,
+        vision_provider: VisionProvider | None = None,
     ):
         self.data_root = data_root
         self.data_root.mkdir(parents=True, exist_ok=True)
@@ -43,6 +46,7 @@ class LeafRayWorker:
         self.timelines = TimelineRepository(self.db)
         self.editing = EditService(self.timelines, self.permissions)
         self.media = MediaStore(self.repo, self.data_root)
+        self.footage = AnalysisStore(self.media, vision_provider)
         self.registry = TaskRegistry()
         self.scheduler = JobScheduler(self.db, self.registry, self.worker_id, lease_seconds=lease_seconds)
         self.orchestration = OrchestrationRouter()
@@ -164,6 +168,20 @@ class LeafRayWorker:
         )
         return self._summarize_timeline(self.timelines.get_timeline(project_id, timeline_id))
 
+    def client_footage_get(self, *, grant_id: str, token: str, project_id: str, analysis_id: str):
+        with self.db.read_connection() as conn:
+            self.permissions.authorize_in_conn(
+                conn, grant_id=grant_id, token=token, project_id=project_id, required_scope="project:read"
+            )
+            return self.footage.get_in_conn(conn, project_id, analysis_id)
+
+    def client_footage_list(self, *, grant_id: str, token: str, project_id: str, asset_id: str, limit=20, offset=0):
+        with self.db.read_connection() as conn:
+            self.permissions.authorize_in_conn(
+                conn, grant_id=grant_id, token=token, project_id=project_id, required_scope="project:read"
+            )
+            return self.footage.list_in_conn(conn, project_id, asset_id, limit=limit, offset=offset)
+
     def client_advance_revision(
         self, *, grant_id: str, token: str, project_id: str, expected_revision: int, summary: str
     ) -> dict[str, Any]:
@@ -273,6 +291,7 @@ class LeafRayWorker:
                 temp_dir=temp_dir,
                 repo=self.repo,
                 media_store=self.media,
+                analysis_store=self.footage,
                 cancel_event=cancel_ev,
                 report_progress=report_progress,
                 register_process=register_process,
@@ -287,7 +306,10 @@ class LeafRayWorker:
                 return
             if cancel_ev.is_set():
                 raise WorkerError(WorkerFailure.CANCELLED)
-            self.scheduler.complete_success(job_id, job["attempt_number"], result)
+            if isinstance(result, PreparedAnalysis):
+                self.footage.complete(self.scheduler, job, result)
+            else:
+                self.scheduler.complete_success(job_id, job["attempt_number"], result)
         except TimeoutError:
             self._terminate_job_procs(job_id)
             self.scheduler.complete_failure(

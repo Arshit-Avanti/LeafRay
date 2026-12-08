@@ -103,7 +103,7 @@ async def _probe_container(source, demuxer: str, *, count_frames: bool = False, 
     args = ["-v", "error", "-threads", "2", "-max_streams", "4"]
     if count_frames:
         args.append("-count_frames")
-    args.extend([*_demux_input_flags(demuxer), "-show_entries", f"format=duration:stream={fields}", "-of", "json"])
+    args.extend([*_demux_input_flags(demuxer), "-show_entries", f"format=duration,start_time:stream={fields}", "-of", "json"])
     buf = io.BytesIO()
     await run_codec("ffprobe", args, source, buf, limit=32768, cancel=cancel, timeout=25)
     try:

@@ -235,6 +235,7 @@ async def run_codec_multi(
     on_progress=None,
     use_stdin_for_single=False,
     stats=None,
+    on_stderr_line=None,
 ):
     """Run pinned codec in AppContainer with inherited input handles (fd:0 or fd:3..N)."""
     if tool not in PINS:
@@ -244,7 +245,7 @@ async def run_codec_multi(
         await asyncio.to_thread(_verify_and_read_pinned, executable, tool)
         read_fd, write_fd = os.pipe()
         err_read_fd = err_write_fd = None
-        if on_progress is not None:
+        if on_progress is not None or on_stderr_line is not None:
             err_read_fd, err_write_fd = os.pipe()
         with ExitStack() as stack:
             reader = stack.enter_context(os.fdopen(read_fd, "rb", buffering=0))
@@ -283,6 +284,7 @@ async def run_codec_multi(
                 pipe = msvcrt.get_osfhandle(reader.fileno())
                 deadline = t0 + timeout
                 total = 0
+                err_total = 0
                 err_buf = b""
                 last_pct = -1.0
                 while True:
@@ -304,11 +306,17 @@ async def run_codec_multi(
                     if err_reader is not None and err_pipe is not None:
                         err_avail = win32pipe.PeekNamedPipe(err_pipe, 0)[1]
                         if err_avail:
-                            err_buf += err_reader.read(min(err_avail, 16 * 1024))
+                            err_chunk = err_reader.read(min(err_avail, 16 * 1024))
+                            err_total += len(err_chunk)
+                            if on_stderr_line is not None and err_total > 8 * 1024 ** 2:
+                                raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
+                            err_buf += err_chunk
                             while b"\n" in err_buf:
                                 line, err_buf = err_buf.split(b"\n", 1)
+                                if on_stderr_line is not None:
+                                    on_stderr_line(line.rstrip(b"\r"))
                                 text = line.decode("utf-8", "replace").strip()
-                                if text.startswith("out_time_us=") and total_duration_us > 0:
+                                if on_progress is not None and text.startswith("out_time_us=") and total_duration_us > 0:
                                     try:
                                         us = int(text.split("=", 1)[1])
                                         pct = max(0.0, min(0.95, us / total_duration_us))
@@ -317,6 +325,8 @@ async def run_codec_multi(
                                             await on_progress(pct, "rendering")
                                     except ValueError:
                                         pass
+                            if len(err_buf) > 64 * 1024:
+                                raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
 
                     if not available and not err_avail and ended:
                         if stats is not None:

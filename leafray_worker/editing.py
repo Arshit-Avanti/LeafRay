@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError
 
+from .analysis_store import AnalysisStore
 from .compiler import compile_render_plan
 from .composition import (
     AssetId, CompositionModel, CompositionSpec, Frame, Identifier, Layer, MAX_SECONDS,
@@ -13,6 +14,7 @@ from .composition import (
 )
 from .composition_render import MAX_ACTIVE_LAYERS, MAX_GRAPH_CHARS, MAX_INPUTS, MEMORY_BUDGET
 from .errors import WorkerError, WorkerFailure, audit_event
+from .footage import AnalysisId, TimeRange, shot_evidence_id
 
 ShortText = Annotated[str, Field(min_length=1, max_length=240)]
 
@@ -62,6 +64,15 @@ class EditingCapabilities(CompositionModel):
     max_output_pixels: int = 1920 * 1080
 
 
+class PlanningAnalysis(CompositionModel):
+    analysis_id: AnalysisId
+    asset_id: AssetId
+    source_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    coverage: TimeRange
+    engine_version: str
+    limitations: list[str]
+
+
 class PlanningContext(CompositionModel):
     schema_version: Literal["1.0"] = "1.0"
     timeline: TimelineReference
@@ -69,6 +80,7 @@ class PlanningContext(CompositionModel):
     brief: CreativeBrief
     assets: list[PlanningAsset]
     evidence: list[FootageEvidence] = Field(default_factory=list, max_length=128)
+    footage_analyses: list[PlanningAnalysis] = Field(default_factory=list, max_length=8)
     capabilities: EditingCapabilities
 
 
@@ -258,7 +270,8 @@ class EditService:
         self.timelines = timelines
         self.permissions = permissions
 
-    def context(self, reference: TimelineReference, brief: CreativeBrief, evidence, *, grant_id, token):
+    def context(self, reference: TimelineReference, brief: CreativeBrief, evidence=(), *, grant_id, token,
+                analysis_ids=()):
         ref = TimelineReference.model_validate(reference)
         with self.timelines.db.read_connection() as conn:
             self._authorize(conn, ref, grant_id, token, "project:read")
@@ -271,15 +284,15 @@ class EditService:
                               has_audio=bool(r["has_audio"]), duration_us=round(r["duration_seconds"] * 1_000_000))
                 for r in rows
             ]
+            checked, analyses = self._planning_evidence(conn, ref.project_id, evidence, analysis_ids)
         by_id = {asset.asset_id: asset for asset in assets}
-        checked = self._read_evidence(evidence)
         if any(item.asset_id not in by_id or item.end_us > by_id[item.asset_id].duration_us
                for item in checked):
             raise WorkerError(WorkerFailure.INVALID_INPUT)
         try:
             return PlanningContext(
                 timeline=ref, current=CompositionSpec.model_validate(tl["spec"]), brief=brief, assets=assets,
-                evidence=checked, capabilities=EditingCapabilities(
+                evidence=checked, footage_analyses=analyses, capabilities=EditingCapabilities(
                     operations=OPERATIONS, animated_properties=["position", "scale", "rotation", "opacity"],
                 ),
             )
@@ -309,6 +322,49 @@ class EditService:
                 or any(item.start_us >= item.end_us for item in items)):
             raise WorkerError(WorkerFailure.INVALID_INPUT)
         return items
+
+    def _planning_evidence(self, conn, project_id, evidence, analysis_ids):
+        items = self._read_evidence(evidence)
+        if not isinstance(analysis_ids, (tuple, list)) or len(analysis_ids) > 8 or any(
+            not isinstance(value, str) for value in analysis_ids
+        ) or len(set(analysis_ids)) != len(analysis_ids):
+            raise WorkerError(WorkerFailure.INVALID_INPUT)
+
+        references = []
+        candidates = []
+        for analysis_id in analysis_ids:
+            report = AnalysisStore.get_in_conn(conn, project_id, analysis_id)
+            row = conn.execute("SELECT duration_seconds FROM media_assets WHERE project_id=? AND asset_id=?",
+                               (project_id, report.asset_id)).fetchone()
+            edit_end = round(row["duration_seconds"] * 1_000_000) if row else 0
+            references.append(PlanningAnalysis(
+                analysis_id=analysis_id, asset_id=report.asset_id, source_sha256=report.source_sha256,
+                coverage=report.coverage, engine_version=report.engine_version, limitations=report.limitations,
+            ))
+            if report.visual and report.asset_duration_us > 1:
+                for shot in report.visual.shots:
+                    end = min(shot.end_us, edit_end)
+                    if shot.start_us >= end:
+                        continue
+                    q, m = shot.quality, shot.motion
+                    summary = (f"Shot {shot.index + 1}. Sampled pixel change {m.normalized_pixel_change:.3f}. "
+                               f"Dark pixels {q.dark_fraction:.0%}, bright pixels {q.bright_fraction:.0%}. "
+                               f"Laplacian spread {q.sharpness_laplacian:.1f}. "
+                               f"Representative PTS {shot.representative.pts_us} us.")
+                    candidates.append(FootageEvidence(
+                        evidence_id=shot_evidence_id(analysis_id, shot.index), asset_id=report.asset_id,
+                        start_us=shot.start_us, end_us=end, summary=summary,
+                    ))
+            elif report.audio.analyzed_samples_per_channel and report.coverage.start_us < edit_end:
+                candidates.append(FootageEvidence(
+                    evidence_id=shot_evidence_id(analysis_id, 0), asset_id=report.asset_id,
+                    start_us=report.coverage.start_us, end_us=min(report.coverage.end_us, edit_end),
+                    summary=f"Audio RMS {report.audio.rms_dbfs:.1f} dBFS, peak {report.audio.peak_dbfs:.1f} dBFS.",
+                ))
+        available = 128 - len(items)
+        if len(candidates) > available:
+            candidates = [candidates[i * len(candidates) // available] for i in range(available)]
+        return self._read_evidence([*items, *candidates]), references
 
     def _candidate(self, conn, proposal, evidence):
         try:
@@ -348,29 +404,33 @@ class EditService:
             return EditValidation(diagnostics=[EditDiagnostic(code=exc.failure.name)])
         return EditValidation(candidate=spec)
 
-    def validate(self, proposal, *, grant_id, token, evidence=()):
+    def validate(self, proposal, *, grant_id, token, evidence=(), analysis_ids=()):
         try:
             checked = EditProposal.model_validate(proposal)
         except ValidationError:
             return EditValidation(diagnostics=[EditDiagnostic(code="INVALID_INPUT")])
         with self.timelines.db.read_connection() as conn:
             self._authorize(conn, checked.base, grant_id, token, "project:read")
-            return self._candidate(conn, checked, evidence)
+            try:
+                items, _ = self._planning_evidence(conn, checked.base.project_id, evidence, analysis_ids)
+            except WorkerError as exc:
+                return EditValidation(diagnostics=[EditDiagnostic(code=exc.failure.name)])
+            return self._candidate(conn, checked, items)
 
-    def apply(self, proposal, *, grant_id, token, evidence=()):
+    def apply(self, proposal, *, grant_id, token, evidence=(), analysis_ids=()):
         try:
             checked = EditProposal.model_validate(proposal)
         except ValidationError:
             raise WorkerError(WorkerFailure.INVALID_INPUT) from None
         ref = checked.base
-        evidence = self._read_evidence(evidence)
-        payload = {
-            "proposal": checked.model_dump(mode="json"),
-            "evidence": [item.model_dump(mode="json") for item in sorted(evidence, key=lambda item: item.evidence_id)],
-        }
-        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         with self.timelines.db.write_transaction() as conn:
             actor = self._authorize(conn, ref, grant_id, token, "timeline:edit")
+            evidence, _ = self._planning_evidence(conn, ref.project_id, evidence, analysis_ids)
+            payload = {
+                "proposal": checked.model_dump(mode="json"),
+                "evidence": [item.model_dump(mode="json") for item in sorted(evidence, key=lambda item: item.evidence_id)],
+            }
+            digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             prior = conn.execute(
                 "SELECT p.* FROM timeline_proposals p JOIN timelines t USING(timeline_id) "
                 "WHERE t.project_id=? AND p.timeline_id=? AND p.proposal_id=?",

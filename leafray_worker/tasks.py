@@ -9,7 +9,9 @@ from typing import Any, Awaitable, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .analysis_store import AnalysisStore, PreparedAnalysis
 from .errors import WorkerError, WorkerFailure
+from .footage import AnalysisRequest
 from .repository import ProjectRepository
 from .media_store import MediaStore
 from .security import resolve_within_root, verify_opened_file
@@ -62,6 +64,7 @@ class TaskContext:
     report_progress: Callable[[float, str], Awaitable[None]]
     register_process: Callable[[asyncio.subprocess.Process], None]
     media_store: MediaStore
+    analysis_store: AnalysisStore
     ffprobe_path: str | None = shutil.which("ffprobe")
     ffmpeg_path: str | None = shutil.which("ffmpeg")
 
@@ -71,8 +74,8 @@ class TaskSpec:
     name: str
     resource_class: str
     retryable_by_default: bool
-    payload_model: type[StrictPayload]
-    handler: Callable[[TaskContext, StrictPayload], Awaitable[dict[str, Any]]]
+    payload_model: type[BaseModel]
+    handler: Callable[[TaskContext, BaseModel], Awaitable[dict[str, Any] | PreparedAnalysis]]
 
 
 async def _handle_noop_echo(ctx: TaskContext, payload: NoopEchoPayload) -> dict[str, Any]:
@@ -171,6 +174,10 @@ async def _handle_local_render(ctx: TaskContext, payload: LocalRenderPayload) ->
     return await ctx.media_store.render(ctx, payload.asset_id)
 
 
+async def _handle_footage_analysis(ctx: TaskContext, payload: AnalysisRequest) -> PreparedAnalysis:
+    return await ctx.analysis_store.prepare(ctx, payload)
+
+
 async def _handle_timeline_render(ctx: TaskContext, payload: TimelineRenderPayload) -> dict[str, Any]:
     if payload.timeline_revision is None or payload.spec_sha256 is None:
         # Legacy queued jobs did not record their intended revision.
@@ -186,6 +193,7 @@ class TaskRegistry:
 
     def __init__(self) -> None:
         self._specs: dict[str, TaskSpec] = {}
+        self.register(TaskSpec("footage_analysis", "heavy", True, AnalysisRequest, _handle_footage_analysis))
         self.register(TaskSpec("local_render", "heavy", True, LocalRenderPayload, _handle_local_render))
         self.register(TaskSpec("timeline_render", "heavy", True, TimelineRenderPayload, _handle_timeline_render))
         self.register(TaskSpec("noop_echo", "light", True, NoopEchoPayload, _handle_noop_echo))
@@ -202,7 +210,7 @@ class TaskRegistry:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
         return spec
 
-    def validate_payload(self, task_type: str, payload: dict[str, Any]) -> StrictPayload:
+    def validate_payload(self, task_type: str, payload: dict[str, Any]) -> BaseModel:
         spec = self.get(task_type)
         try:
             return spec.payload_model.model_validate(payload)

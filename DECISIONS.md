@@ -50,3 +50,7 @@ Open questions and owners are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Test order 
 - **VERIFIED** V2 preview and final sample original timestamps and use normalized coordinates. Current 540p proxies lack sufficient source-frame mapping to establish equivalence for v2.
 - **VERIFIED** Bounded edit proposals share the worker timeline repository with manual edits. Applying a proposal requires a project-scoped `timeline:edit` grant. Template selection and niche remain independent planning inputs.
 - **VERIFIED** The FFmpeg compiler evaluates position, uniform scale, rotation and opacity with a common frame clock. Keep the existing sandbox and Job Object limits, with preflight admission and bounded encoder threading. See [Assignment 02](ASSIGNMENT_02_REPORT.md).
+
+## Assignment 03 footage analysis
+
+**VERIFIED** Use the pinned AppContainer codecs and original container-relative presentation clock for footage evidence. Sample bounded RGB at periodic intervals and at scene-change candidates. Store validated report JSON and the successful job receipt together. Reuse by project, asset, source hash, request, schema, engine, decoder pins and model identity. Keep heuristic findings qualified and expose missing model capabilities. These choices preserve a ₹0 analysis route through the existing worker and let future planners cite immutable evidence. [Assignment 03 report](ASSIGNMENT_03_REPORT.md)

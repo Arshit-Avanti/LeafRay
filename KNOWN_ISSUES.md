@@ -19,3 +19,9 @@
 | UNVERIFIED | YouTube OAuth, account quotas, audit restrictions and recovery against actual upload endpoints. | First validate mocked resume and reconciliation. Any live upload requires separate explicit authorization. |
 | BLOCKED | Private media through the unpaid Gemini path and paid-only inference or generation. | Preserve a local workflow. |
 | BLOCKED | Redistribution of the installed FFmpeg build is pending license and codec review. | Review actual build options, distribution model and grants first. |
+
+## Assignment 03 footage analysis
+
+- **MISSING** Production person, face-region, object, framing scale and speech-like classification models. The default path reports unavailable capabilities. [Model evaluation](ASSIGNMENT_03_REPORT.md#model-availability-and-licensing)
+- **UNVERIFIED** Natural-footage precision for cuts, dissolves, scene grouping, duplicate detection, quality flags and rhythmic activity. Synthetic accuracy applies to the annotated fixtures only.
+- **VERIFIED scope limit** Scene and duplicate relationships are local to a window of up to 120 seconds. Analysis measures video and the first audio stream. Context-dependent classifications should remain review evidence. [Assignment 03 report](ASSIGNMENT_03_REPORT.md)

@@ -12,6 +12,12 @@
 - **VERIFIED** V2 edit validation requires `project:read`. Application checks the revocable `timeline:edit` grant inside the same database transaction as the optimistic revision check and idempotency receipt. The local CLI reads the grant token from an interactive prompt. IPC and MCP retain their existing timeline read surface.
 - **VERIFIED** Proposals use closed operation schemas and project-scoped asset IDs. Numeric transforms lower to internally generated filter expressions. Proposal text and provenance are data. Render admission checks inputs, layers, graph size, geometry, duration, and estimated memory before FFmpeg runs.
 
+## Assignment 03 footage controls
+
+- **VERIFIED** Footage jobs accept project asset IDs and bounded time ranges. The worker applies the current project manifest, fixed-drive boundary, locked ancestors, final handle path, single link, NTFS identity, size and SHA-256 checks before decode or cache reuse. AppContainer codecs operate on inherited descriptors with pinned binaries and allowlisted demuxers.
+- **VERIFIED** The named pipe requires a scoped `project:read` grant for `footage_list` and `footage_read`. Reads are paged and return path-free evidence. The local operator enqueues media analysis. Timeline proposals continue to require scoped grants and validated operations.
+- **VERIFIED** The worker bounds codec logs, output, CPU, RAM, and job duration. Parsed metadata and optional observations are data. Failed and cancelled attempts cannot publish a successful report or populate the reusable cache. The pipeline has no external media route. [Assignment 03 evidence](ASSIGNMENT_03_REPORT.md)
+
 ## Stage 00-C MCP controls
 
 - The read-only stdio adapter exposes no shell, arbitrary file, or network tools. The operator supplies the absolute FFprobe executable and approved project root. Callers supply only typed IDs and bounded test nonces. Tool errors and logs contain fixed code/message values and omit raw inputs, paths and subprocess stderr.

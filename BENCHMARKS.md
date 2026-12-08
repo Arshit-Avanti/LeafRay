@@ -40,3 +40,9 @@ ffmpeg -xerror -init_hw_device qsv=qs:hw,child_device_type=d3d11va -hwaccel qsv 
 ```
 
 **Decision:** Use H.264 QSV for the first delivery profile with software H.264 fallback. In this fixture, QSV H.264 saved 1.69 s in the encode pass and used about half the process working set of CPU H.264. Keep HEVC and AV1 as optional exports once target playback compatibility is tested.
+
+## Assignment 03 footage analysis, 2026-12-08
+
+**VERIFIED** On the Windows LeafRay laptop, a 24 s 1920×1080 H.264 source at 30 fps with 48 kHz stereo AAC took 7.324 s of worker processing and 8.893 s through a fresh CLI process. It yielded 108 image samples. Peak FFmpeg job memory was 39.0 MiB and the Python CLI peaked at 46.2 MiB working set. Repeating the same request reused the receipt in 2.388 s of CLI wall time. The benchmark generated H.264 using FFmpeg `testsrc2=s=1920x1080:r=30:d=24`, `sine=f=440:r=48000:d=24`, AAC stereo and the `libx264` ultrafast preset, then used the standard analysis profile.
+
+**VERIFIED** A 121 s 160×90 H.264 source at 4 fps was covered in a 120 s request and a separate 1 s request on the same source clock. Worker times were 6.932 s and 1.248 s, and FFmpeg peak job memory was 22.6 MiB and 21.9 MiB. The numbers are single-run synthetic observations. [Benchmark methods and results](ASSIGNMENT_03_REPORT.md#processing-benchmarks)
