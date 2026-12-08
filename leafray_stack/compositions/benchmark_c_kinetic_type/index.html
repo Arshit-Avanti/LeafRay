@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Form Follows Rhythm — Experimental Kinetic Typography (Ordinary Folk / BUCK)</title>
+  <style>
+    @font-face {
+      font-family: "InstrumentDisp";
+      src: url("vendor/fonts/InstrumentSerif-Regular.ttf") format("truetype");
+      font-weight: 400;
+    }
+    @font-face {
+      font-family: "InstrumentItal";
+      src: url("vendor/fonts/InstrumentSerif-Italic.ttf") format("truetype");
+      font-weight: 400; font-style: italic;
+    }
+    @font-face {
+      font-family: "SyneVar";
+      src: url("vendor/fonts/Syne-Variable.ttf") format("truetype");
+      font-weight: 400 800;
+    }
+    @font-face {
+      font-family: "MonoNote";
+      src: url("vendor/fonts/JetBrainsMono-Variable.ttf") format("truetype");
+      font-weight: 300 600;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px; height: 1080px; overflow: hidden;
+      background: #F2ECE1; color: #151514;
+    }
+    #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #F2ECE1; }
+    .paper-fibers {
+      position: absolute; inset: 0; z-index: 8; pointer-events: none; opacity: 0.22;
+      background-image:
+        radial-gradient(rgba(21,21,20,0.06) 1px, transparent 0),
+        radial-gradient(rgba(216,59,31,0.04) 1px, transparent 0);
+      background-size: 28px 28px, 43px 43px;
+      background-position: 0 0, 14px 17px;
+    }
+    /* Swiss Registration Crosshairs */
+    .reg { position: absolute; width: 28px; height: 28px; z-index: 7; opacity: 0.45; }
+    .reg-tl { left: 48px; top: 48px; border-top: 1.5px solid #151514; border-left: 1.5px solid #151514; }
+    .reg-br { right: 48px; bottom: 48px; border-bottom: 1.5px solid #151514; border-right: 1.5px solid #151514; }
+    .micro-foot {
+      position: absolute; left: 56px; bottom: 48px; z-index: 7;
+      font-family: "MonoNote", monospace; font-size: 13px; letter-spacing: 0.22em; color: #6B655D;
+    }
+
+    /* Scene 1: Drop -> Form Anticipation -> O Iris Portal */
+    .scene1 {
+      position: absolute; inset: 0; z-index: 2;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .ink-dot {
+      position: absolute; width: 44px; height: 44px; border-radius: 50%;
+      background: #D83B1F; transform-origin: center;
+    }
+    .word-form {
+      display: flex; align-items: baseline; gap: 6px;
+      font-family: "InstrumentDisp", serif; font-size: 280px; letter-spacing: -0.03em; color: #151514;
+      transform-origin: center bottom; opacity: 0;
+    }
+    .o-portal {
+      position: relative; display: inline-flex; align-items: center; justify-content: center;
+      width: 122px; height: 186px; border-radius: 50%;
+      border-style: solid; border-color: #151514;
+      border-width: 9px 22px 9px 22px;
+      margin: 0 8px; transform: translateY(10px);
+    }
+    .iris-expand {
+      position: absolute; left: 50%; top: 50%; width: 120px; height: 120px;
+      margin: -60px 0 0 -60px; border-radius: 50%; background: #141413; z-index: 3; transform: scale(0);
+    }
+
+    /* Scene 2: Charcoal Ink Radial Spoke Wheel */
+    .scene2 {
+      position: absolute; inset: 0; z-index: 4; opacity: 0;
+      display: flex; align-items: center; justify-content: center; pointer-events: none;
+    }
+    .wheel-wrap { position: relative; width: 920px; height: 920px; }
+    .spoke-item {
+      position: absolute; left: 50%; top: 50%; transform-origin: left center;
+      font-family: "SyneVar", sans-serif; font-size: 56px; font-weight: 700;
+      letter-spacing: 0.08em; color: #F2ECE1; white-space: nowrap;
+      padding-left: 110px;
+    }
+    .hub-circle {
+      position: absolute; left: 50%; top: 50%; width: 140px; height: 140px;
+      margin: -70px 0 0 -70px; border-radius: 50%; background: #D83B1F;
+    }
+
+    /* Scene 3: Asymmetric Split Polarity Column */
+    .scene3 { position: absolute; inset: 0; z-index: 5; pointer-events: none; opacity: 0; }
+    .split-left { position: absolute; left: 0; top: 0; bottom: 0; width: 960px; background: #F2ECE1; transform: translateY(-100%); }
+    .split-right { position: absolute; right: 0; top: 0; bottom: 0; width: 960px; background: #141413; transform: translateY(100%); }
+    .slash-bar {
+      position: absolute; left: 954px; top: 0; width: 12px; height: 0px; background: #D83B1F; z-index: 6;
+    }
+    .split-copy-left {
+      position: absolute; left: 120px; top: 270px; width: 760px; z-index: 6;
+      font-family: "SyneVar", sans-serif; font-size: 116px; line-height: 0.94; color: #141413;
+    }
+    .split-copy-right {
+      position: absolute; right: 120px; bottom: 260px; width: 760px; text-align: right; z-index: 6;
+      font-family: "InstrumentItal", serif; font-size: 132px; line-height: 0.95; color: #F2ECE1; font-style: italic;
+    }
+
+    /* Scene 4: Quiet Editorial Closing Paper Manifesto */
+    .scene4 {
+      position: absolute; inset: 0; z-index: 6; background: #F2ECE1; opacity: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+    }
+    .manifesto-line {
+      font-family: "InstrumentItal", serif; font-size: 118px; font-style: italic; color: #151514;
+      letter-spacing: -0.01em;
+    }
+    .manifesto-accent { color: #D83B1F; }
+    .manifesto-rule { margin-top: 34px; height: 2px; width: 0px; background: #151514; }
+    .manifesto-tag {
+      margin-top: 22px; font-family: "MonoNote", monospace; font-size: 16px;
+      letter-spacing: 0.3em; color: #57524A; opacity: 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1920" data-height="1080" data-duration="8" data-fps="30">
+    <div class="paper-fibers"></div>
+    <div class="reg reg-tl"></div>
+    <div class="reg reg-br"></div>
+    <div class="micro-foot">LEAFRAY · KINETIC MANIFESTO NO. 03</div>
+
+    <div class="scene1" id="scene1">
+      <div class="ink-dot" id="inkDot"></div>
+      <div class="word-form" id="wordForm">
+        <span>F</span><span class="o-portal" id="oPortal"></span><span>R</span><span>M</span>
+      </div>
+    </div>
+
+    <div class="iris-expand" id="irisExpand"></div>
+
+    <div class="scene2" id="scene2">
+      <div class="wheel-wrap" id="wheelWrap">
+        <div class="hub-circle" id="hubCircle"></div>
+        <div class="spoke-item" style="transform: translateY(-50%) rotate(0deg);">TIME</div>
+        <div class="spoke-item" style="transform: translateY(-50%) rotate(60deg); color:#D83B1F;">WEIGHT</div>
+        <div class="spoke-item" style="transform: translateY(-50%) rotate(120deg);">BREATH</div>
+        <div class="spoke-item" style="transform: translateY(-50%) rotate(180deg);">TENSION</div>
+        <div class="spoke-item" style="transform: translateY(-50%) rotate(240deg); color:#D83B1F;">CUT</div>
+        <div class="spoke-item" style="transform: translateY(-50%) rotate(300deg);">EASE</div>
+      </div>
+    </div>
+
+    <div class="scene3" id="scene3">
+      <div class="split-left" id="splitLeft"></div>
+      <div class="split-right" id="splitRight"></div>
+      <div class="slash-bar" id="slashBar"></div>
+      <div class="split-copy-left" id="splitCopyL">RHYTHM<br/>DRIVES</div>
+      <div class="split-copy-right" id="splitCopyR">every single<br/>cut.</div>
+    </div>
+
+    <div class="scene4" id="scene4">
+      <div class="manifesto-line" id="manLine">Every frame <span class="manifesto-accent">earns</span> its place.</div>
+      <div class="manifesto-rule" id="manRule"></div>
+      <div class="manifesto-tag" id="manTag">DESIGNED FOR HUMAN ATTENTION</div>
+    </div>
+  </div>
+
+  <script src="vendor/gsap.min.js"></script>
+  <script>
+    (function () {
+      const syneEl = document.getElementById("splitCopyL");
+      const syneWeight = { w: 400 };
+      const tl = gsap.timeline({ paused: true });
+
+      // 0.0 - 2.2s: Vermilion ink drop falls with stretch, squashes, rebounds into FORM with squash anticipation
+      tl.fromTo("#inkDot", { y: -620, scaleX: 0.65, scaleY: 1.55 }, { y: 0, scaleX: 1.45, scaleY: 0.62, duration: 0.42, ease: "power3.in" }, 0.05)
+        .to("#inkDot", { scaleX: 1.0, scaleY: 1.0, duration: 0.25, ease: "elastic.out(1.2, 0.5)" }, 0.47)
+        .to("#inkDot", { opacity: 0, duration: 0.12 }, 0.68)
+        .set("#wordForm", { opacity: 1 }, 0.62)
+        // Anticipation squash downward -> snap open upright
+        .fromTo("#wordForm", { scaleX: 1.24, scaleY: 0.68, y: 40 }, { scaleX: 0.96, scaleY: 1.06, y: -10, duration: 0.38, ease: "back.out(2.0)" }, 0.64)
+        .to("#wordForm", { scaleX: 1.0, scaleY: 1.0, y: 0, duration: 0.28, ease: "power2.out" }, 1.02)
+
+        // 2.0 - 4.6s: Seamless Iris Match-Cut out of the O ring counter into midnight ink space
+        .to("#irisExpand", { scale: 26, duration: 0.72, ease: "expo.inOut" }, 1.95)
+        .to("#scene2", { opacity: 1, duration: 0.28 }, 2.38)
+        .fromTo("#hubCircle", { scale: 0 }, { scale: 1, duration: 0.45, ease: "back.out(1.8)" }, 2.40)
+        .fromTo("#wheelWrap", { rotation: -45, scale: 0.8 }, { rotation: 165, scale: 1.06, duration: 2.15, ease: "power2.inOut" }, 2.38)
+
+        // 4.45 - 6.3s: Wheel collapses inward -> vertical crimson pendulum split asymmetric canvas
+        .to("#wheelWrap", { scale: 0.04, rotation: 360, duration: 0.35, ease: "power3.in" }, 4.35)
+        .set("#scene3", { opacity: 1 }, 4.55)
+        .to("#splitLeft", { y: "0%", duration: 0.48, ease: "expo.out" }, 4.58)
+        .to("#splitRight", { y: "0%", duration: 0.48, ease: "expo.out" }, 4.58)
+        .to("#slashBar", { height: 1080, duration: 0.55, ease: "expo.inOut" }, 4.62)
+        .fromTo("#splitCopyL", { x: -120, opacity: 0 }, { x: 0, opacity: 1, duration: 0.55, ease: "power3.out" }, 4.82)
+        .fromTo("#splitCopyR", { x: 120, opacity: 0 }, { x: 0, opacity: 1, duration: 0.55, ease: "power3.out" }, 4.92)
+        .to(syneWeight, {
+          w: 800, duration: 0.9, ease: "power2.inOut",
+          onUpdate: function () { syneEl.style.fontVariationSettings = '"wght" ' + Math.round(syneWeight.w); }
+        }, 5.05)
+
+        // 6.25 - 8.0s: Editorial wipe resolve to calm bone cardstock close
+        .to("#scene4", { opacity: 1, duration: 0.48, ease: "power2.inOut" }, 6.25)
+        .fromTo("#manLine", { y: 46, opacity: 0 }, { y: 0, opacity: 1, duration: 0.72, ease: "power3.out" }, 6.42)
+        .to("#manRule", { width: 320, duration: 0.65, ease: "power3.inOut" }, 6.85)
+        .to("#manTag", { opacity: 1, duration: 0.6, ease: "power2.out" }, 7.05);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["root"] = tl;
+    })();
+  </script>
+</body>
+</html>

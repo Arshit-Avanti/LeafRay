@@ -1,49 +1,58 @@
 {
-  "schema_version": "1.0",
-  "renderer": "hyperframes 0.10.23 (Apache-2.0) + isolated host Chromium",
-  "offline_vendor_guarantee": "All compositions bundle vendor/gsap.min.js, vendor/d3.min.js, and vendor/three.module.js locally with zero external network requests.",
-  "compositions": [
+  "schema_version": "2.0",
+  "renderer": "hyperframes 0.10.23 (Apache-2.0) + isolated host Chromium + local SIL OFL fonts",
+  "offline_vendor_guarantee": "All compositions bundle vendor/gsap.min.js, vendor/d3.min.js, vendor/three.module.js, and local SIL OFL TTF fonts with zero external network requests.",
+  "creative_benchmarks": [
     {
-      "composition_id": "comp.hf_kinetic_typography_v1",
-      "title": "Vertical Kinetic Typography Opener (9:16)",
-      "entry_html": "compositions/hf_kinetic_typography/index.html",
-      "dimensions": {"width": 1080, "height": 1920, "fps": 30, "duration_s": 4},
-      "engines": ["hyperframes", "gsap", "svg"],
-      "transparent_alpha": false,
-      "variables_schema": ["eyebrow", "line1", "line2", "subline", "accent"],
-      "render_command": "npx hyperframes render leafray_stack/compositions/hf_kinetic_typography -o out.mp4",
-      "compatible_templates": ["ai-auto-director", "viral-shorts", "restaurant-food", "personal-branding", "high-energy-motion"]
+      "composition_id": "comp.benchmark_a_luxury_16x9",
+      "title": "NOCTURNE IV — Luxury Parfum Commercial",
+      "entry_html": "compositions/benchmark_a_luxury/index.html",
+      "dimensions": {"width": 1920, "height": 1080, "fps": 30, "duration_s": 8.0},
+      "engines": ["hyperframes", "three.js", "glsl", "gsap"],
+      "references": ["Tendril", "ManvsMachine"],
+      "compatible_templates": ["commercial-ads", "cinematic", "custom-video-generation"]
     },
     {
-      "composition_id": "comp.hf_product_reveal_v1",
-      "title": "Commercial 3D Studio Product Reveal (16:9)",
-      "entry_html": "compositions/hf_product_reveal/index.html",
-      "dimensions": {"width": 1920, "height": 1080, "fps": 30, "duration_s": 5},
+      "composition_id": "comp.benchmark_b_sports_9x16",
+      "title": "APEX STRIDE 01 — High-Energy Sports Commercial",
+      "entry_html": "compositions/benchmark_b_sports/index.html",
+      "dimensions": {"width": 1080, "height": 1920, "fps": 30, "duration_s": 7.5},
       "engines": ["hyperframes", "three.js", "gsap"],
-      "transparent_alpha": false,
-      "variables_schema": ["badge", "title", "spec1", "spec2", "spec3", "cta"],
-      "render_command": "npx hyperframes render leafray_stack/compositions/hf_product_reveal -o out.mp4",
-      "compatible_templates": ["commercial-ads", "custom-video-generation", "high-energy-motion"]
+      "references": ["ManvsMachine", "Athletic Commercials"],
+      "compatible_templates": ["high-energy-motion", "viral-shorts", "commercial-ads"]
     },
     {
-      "composition_id": "comp.hf_hindi_hinglish_captions_v1",
-      "title": "Hindi Devanagari & Hinglish Animated Captions Overlay (9:16 Alpha)",
-      "entry_html": "compositions/hf_hindi_hinglish_captions/index.html",
-      "dimensions": {"width": 1080, "height": 1920, "fps": 30, "duration_s": 4},
-      "engines": ["hyperframes", "gsap", "harfbuzz/chromium"],
-      "transparent_alpha": true,
-      "render_command": "npx hyperframes render leafray_stack/compositions/hf_hindi_hinglish_captions --format webm -o captions_alpha.webm",
-      "compatible_templates": ["viral-shorts", "podcast", "personal-branding", "educational"]
+      "composition_id": "comp.benchmark_c_kinetic_type_16x9",
+      "title": "Form Follows Rhythm — Experimental Kinetic Typography",
+      "entry_html": "compositions/benchmark_c_kinetic_type/index.html",
+      "dimensions": {"width": 1920, "height": 1080, "fps": 30, "duration_s": 8.0},
+      "engines": ["hyperframes", "gsap", "svg"],
+      "references": ["Ordinary Folk", "BUCK"],
+      "compatible_templates": ["personal-branding", "educational", "ai-auto-director"]
     },
     {
-      "composition_id": "comp.hf_documentary_lowerthird_v1",
-      "title": "Documentary Lower-Third + D3 Animated Metric Card (16:9 Alpha)",
-      "entry_html": "compositions/hf_documentary_lowerthird/index.html",
-      "dimensions": {"width": 1920, "height": 1080, "fps": 30, "duration_s": 4},
-      "engines": ["hyperframes", "d3", "gsap"],
-      "transparent_alpha": true,
-      "render_command": "npx hyperframes render leafray_stack/compositions/hf_documentary_lowerthird --format webm -o overlay_alpha.webm",
-      "compatible_templates": ["documentary", "educational", "podcast", "corporate"]
+      "composition_id": "comp.benchmark_d_restaurant_9x16",
+      "title": "KAVIR ROASTERY — Culinary Espresso & Carafe Commercial",
+      "entry_html": "compositions/benchmark_d_restaurant/index.html",
+      "dimensions": {"width": 1080, "height": 1920, "fps": 30, "duration_s": 8.0},
+      "engines": ["hyperframes", "webgl-glsl", "three.js", "gsap"],
+      "references": ["Boutique Hospitality Commercials"],
+      "compatible_templates": ["restaurant-food", "viral-shorts", "commercial-ads"]
+    },
+    {
+      "composition_id": "comp.benchmark_e_documentary_16x9",
+      "title": "ABOVE THE MONSOON — Documentary Topographic Atlas",
+      "entry_html": "compositions/benchmark_e_documentary/index.html",
+      "dimensions": {"width": 1920, "height": 1080, "fps": 30, "duration_s": 8.5},
+      "engines": ["hyperframes", "three.js", "glsl", "d3", "gsap"],
+      "references": ["Territory Studio", "Archival Documentaries"],
+      "compatible_templates": ["documentary", "educational", "podcast"]
     }
+  ],
+  "engineering_fixtures_only": [
+    "compositions/hf_kinetic_typography/index.html",
+    "compositions/hf_product_reveal/index.html",
+    "compositions/hf_hindi_hinglish_captions/index.html",
+    "compositions/hf_documentary_lowerthird/index.html"
   ]
 }

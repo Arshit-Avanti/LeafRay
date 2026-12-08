@@ -1,19 +1,20 @@
-# LeafRay AG-02 Final Execution Report — Master Production Technology Stack & Creative Handoff
+# LeafRay AG-02 Final Execution Report — Production Technology Stack & Cinema Creative Benchmarks
 
-**Status**: Complete across Milestones A–E on isolated branch **`ag/ag02-production-stack`** (`D:\LeafRayData\worktrees\leafray-ag02`), maintaining strictly **₹0 additional spend**, **zero Blender**, and **zero downloaded local AI model weights**. Codex's active worktree (`codex/cx01-production`) and shared test `.venv` (`D:\LeafRayData\temp\stage00c\.venv`) were preserved untouched.
+**Status**: Complete across Milestones A–E plus the **Professional Creative Quality Correction** pass on isolated branch **`ag/ag02-production-stack`** (`D:\LeafRayData\worktrees\leafray-ag02`), maintaining strictly **₹0 additional spend**, **zero Blender**, and **zero downloaded local AI model weights**. Codex's active worktree (`codex/cx01-production`) and shared runtime `.venv` (`D:\LeafRayData\temp\stage00c\.venv`) were preserved untouched.
 
-## 01 — Verification & Measured Runtime Results
+## 01 — Creative Direction & Studio Benchmarks (Round 1 → Round 2 Iteration)
 
-- **Registry & Asset Suite (`pytest tests/test_ag02_stack.py -v` via `D:\LeafRayData\ag02\py_env`)**: **5 passed in `3.63 s`** (130 technology & license checks, 1,100 unpadded capability assertions across 15 categories, 11 template + 20 niche checks, 13 `.cube` LUTs, 6 stereo `48 kHz` WAV assets, 6 MIT GLSL shaders, and Devanagari Unicode glyph checks).
-- **Mandatory Rendered Outputs (`D:\LeafRayData\ag02\renders\`)**:
-  1. `hf_kinetic_typography_9x16.mp4` (`1080×1920`, `30 fps`, `4.0 s`, `1,249,312` bytes, GSAP + HyperFrames).
-  2. `hf_hindi_hinglish_captions_alpha.webm` (`1080×1920`, `4.0 s`, `254,709` bytes, transparent VP9 alpha Devanagari + Hinglish animated word highlights).
-  3. `hf_product_reveal_16x9.mp4` (`1920×1080`, `5.0 s`, `1,709,957` bytes, procedural Three.js PBR acrylic/metallic stage + GSAP Bento callouts).
-  4. `hf_documentary_lowerthird_alpha.webm` (`1920×1080`, `4.0 s`, `389,443` bytes, transparent VP9 alpha Broadcast Lower Third + D3 animated chart).
-  5. `demo_vertical_motion_captions_9x16_qsv.mp4` (`h264_qsv`, `1080×1920`, `7.6 s`, `2,968,915` bytes, synthetic vertical fixture + `restaurant_appetizing_v1.cube` LUT + alpha Hindi captions + `whoosh_clean_045s.wav` + `warm_ambient_600s.wav` loudnorm `-14 LUFS`, `48000 Hz` AAC, `6.577 s` encode, `715.55 MiB` peak RSS, `strict_decode_passed = true`).
-  6. `demo_landscape_3d_d3_16x9_cpu.mp4` (`libx264` CPU fallback, `1920×1080`, `5.0 s`, `1,372,185` bytes, Three.js 3D reveal + D3 alpha chart + `sub_impact_090s.wav` & `callout_chime_065s.wav`, `48000 Hz` AAC, `3.815 s` encode, `1190.1 MiB` peak RSS, `strict_decode_passed = true`).
-  7. `demo_lut_comparison_sheet.png`: 2×2 labeled color-grading comparison sheet (`Un-graded`, `Culinary Warmth`, `Natural Cinematic`, `Automotive Crisp Steel`).
-- **Visual Inspection Fix Caught**: Initial composite runs allowed FFmpeg `loudnorm` to upsample AAC to `96000 Hz`; fixed `-ar 48000` in [render_ag02_demos.py](leafray_stack/scripts/render_ag02_demos.py) and re-verified `48000 Hz` across both composite renders. Also aligned Three.js `PCFShadowMap` (`PCFSoftShadowMap` deprecated in Three.js `0.187.0`).
+Initial AG-02 test renders (`hf_kinetic_typography`, `hf_product_reveal`, SMPTE overlays) were rejected as UI dashboard widgets and synthetic patterns and reclassified strictly as engineering compositing fixtures ([creative_quality_evaluation.json](leafray_stack/manifests/creative_quality_evaluation.json)).
+
+Grounded in reference study across **BUCK, Ordinary Folk, ManvsMachine, Tendril, and Territory Studio** ([creative_direction_playbooks.json](leafray_stack/manifests/creative_direction_playbooks.json)), five original benchmark films were storyboarded, paired with bespoke 48 kHz scores (`scores/*.wav`), rendered via HyperFrames (`-w 2` memory cap `2.4–3.2 GiB` peak RSS), inspected across 20 multi-timestamp keyframes (`sheet_*.png`), critique-corrected, and re-rendered:
+
+| Benchmark | Studio Craft Direction | Output Specs & Round 2 Refinements |
+|---|---|---|
+| **A · Luxury Parfum** (`benchmark_a_luxury`) | Smoked obsidian crystal fluted flacon, glowing molten amber core, brushed brass collar, floor caustic GLSL shader (`Cormorant Garamond` + `Instrument Italic`). | `8.0 s · 1920×1080 · 30 fps · 40.62 s render · 3058.4 MiB`. Fixed `NOCTURNE` edge clip, pulled cap framing outward, deepened glass contrast. |
+| **B · Sports Commercial** (`benchmark_b_sports`) | Brutalist asphalt + acid-volt kinetic slams (`132 BPM` kick/snare/silence break), Three.js carbon aero-wing & brushed steel spine (`Barlow Condensed ExtraBold Italic`). | `7.5 s · 1080×1920 · 30 fps · 31.52 s render · 2549.3 MiB`. Rescaled blade 0.68× and added steel rim spine for sculptural clarity. |
+| **C · Experimental Kinetic Type** (`benchmark_c_kinetic_type`) | Ordinary Folk/BUCK ink drop → calligraphic `FORM` → iris polarity flip → radial wheel → asymmetric variable-weight Syne split (`Instrument Serif` + `Syne`). | `8.0 s · 1920×1080 · 30 fps · 33.0 s render · 2413.9 MiB`. Reshaped calligraphic thick/thin `O` portal counter to match hairline serifs. |
+| **D · Restaurant & Coffee** (`benchmark_d_restaurant`) | Zero SMPTE bars: WebGL domain-warped espresso crema fluid shader → Three.js glass carafe & amber pour meniscus → culinary linen card + Hindi `Noto Sans Devanagari`. | `8.0 s · 1080×1920 · 30 fps · 44.75 s render · 3230.8 MiB`. Cleared steam curves prior to carafe cut & added liquid meniscus ripple ring. |
+| **E · Documentary Atlas** (`benchmark_e_documentary`) | Territory Studio slate 3D FBM topographic ridges + etched brass iso-elevation contours + D3 monsoon inflow pins & vector map (`Cormorant Garamond` + `JetBrains Mono`). | `8.5 s · 1920×1080 · 30 fps · 46.36 s render · 2693.1 MiB`. Added altitude station markers and subtle title scrim gradient. |
 
 ## 02 — Complete 20-Item Deliverables Matrix (Section 31)
 

@@ -105,6 +105,24 @@ class AG02StackTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(fpath.read_bytes()).hexdigest(), sh["sha256"])
             self.assertIn("SPDX-License-Identifier: MIT", fpath.read_text(encoding="utf-8"))
 
+    def test_five_creative_benchmarks_and_quality_acceptance(self) -> None:
+        comp_reg = json.loads((MANIFESTS / "creative_compositions_registry.json").read_text(encoding="utf-8"))
+        eval_doc = json.loads((MANIFESTS / "creative_quality_evaluation.json").read_text(encoding="utf-8"))
+        playbooks = json.loads((MANIFESTS / "creative_direction_playbooks.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(comp_reg["creative_benchmarks"]), 5)
+        self.assertEqual(len(eval_doc["benchmarks"]), 5)
+        self.assertEqual(len(playbooks["benchmarks"]), 5)
+        for entry in comp_reg["creative_benchmarks"]:
+            html = STACK_ROOT / entry["entry_html"]
+            self.assertTrue(html.exists(), entry["entry_html"])
+            self.assertTrue((html.parent / "vendor" / "fonts" / "CormorantGaramond-Variable.ttf").exists())
+
+        # Ensure technical fixtures remain separate from creative acceptance claims
+        self.assertIn("engineering_fixtures_only", comp_reg)
+        for ev in eval_doc["benchmarks"]:
+            self.assertGreaterEqual(len(ev["round1_weaknesses_caught"]), 1)
+            self.assertGreaterEqual(len(ev["round2_corrections"]), 1)
+
     def test_multilingual_typography_and_subtitle_sanitizer(self) -> None:
         meta = json.loads((STACK_ROOT / "creative_assets" / "typography" / "typography_verification.json").read_text(encoding="utf-8"))
         self.assertTrue(meta["font_coverage"]["ok"])

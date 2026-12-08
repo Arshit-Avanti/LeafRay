@@ -30,6 +30,7 @@ All under `leafray_stack/manifests/`:
 - [niche_creative_knowledge.json](manifests/niche_creative_knowledge.json): 20 niche playbooks + dynamic unfamiliar-niche derivation protocol.
 - [creative_effects_registry.json](manifests/creative_effects_registry.json) & [creative_assets_manifest.json](manifests/creative_assets_manifest.json): Typed parameter schemas + SHA-256 digests.
 - [creative_compositions_registry.json](manifests/creative_compositions_registry.json) & [production_benchmarks.json](manifests/production_benchmarks.json): Tested HTML/3D/D3/caption compositions + measured render benchmarks.
+- [creative_direction_playbooks.json](manifests/creative_direction_playbooks.json) & [creative_quality_evaluation.json](manifests/creative_quality_evaluation.json): BUCK / Ordinary Folk / ManvsMachine / Tendril / Territory Studio direction principles, storyboards, 13-axis quality rubric, and Round 1 → Round 2 visual critiques across the 5 cinema benchmark films (`benchmark_a_luxury` through `benchmark_e_documentary`). Use `-w 2` for HyperFrames parallel workers on 16 GiB RAM laptops (`2.4–3.2 GiB` peak RSS).
 
 ## 03 — Reusable Creative Library & Integration Contracts
 

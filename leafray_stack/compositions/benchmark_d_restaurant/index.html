@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>KAVIR ROASTERY — Fire, Steam & Crema (Culinary Commercial 9:16)</title>
+  <style>
+    @font-face {
+      font-family: "CormorantItal";
+      src: url("vendor/fonts/CormorantGaramond-Italic-Variable.ttf") format("truetype");
+      font-weight: 400 700; font-style: italic;
+    }
+    @font-face {
+      font-family: "CormorantReg";
+      src: url("vendor/fonts/CormorantGaramond-Variable.ttf") format("truetype");
+      font-weight: 400 700;
+    }
+    @font-face {
+      font-family: "NotoDeva";
+      src: url("vendor/fonts/NotoSansDevanagari-Variable.ttf") format("truetype");
+      font-weight: 400 700;
+    }
+    @font-face {
+      font-family: "MonoNote";
+      src: url("vendor/fonts/JetBrainsMono-Variable.ttf") format("truetype");
+      font-weight: 300 500;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1080px; height: 1920px; overflow: hidden;
+      background: #140D08; color: #F7EFE2;
+    }
+    #root { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: #140D08; }
+    #cremaShader { position: absolute; inset: 0; width: 1080px; height: 1920px; z-index: 1; display: block; }
+    #threeCarafe { position: absolute; inset: 0; width: 1080px; height: 1920px; z-index: 2; display: block; opacity: 0; }
+    /* Rising Warm Steam Curves (SVG soft alpha paths) */
+    .steam-layer {
+      position: absolute; inset: 0; z-index: 3; pointer-events: none; mix-blend-mode: screen; opacity: 0.42;
+    }
+    .warm-vignette {
+      position: absolute; inset: 0; z-index: 4; pointer-events: none;
+      background: radial-gradient(circle at 50% 44%, transparent 32%, rgba(15, 9, 5, 0.78) 100%);
+    }
+    .opening-kicker {
+      position: absolute; top: 240px; left: 88px; right: 88px; z-index: 5; text-align: center;
+      font-family: "MonoNote", monospace; font-size: 20px; letter-spacing: 0.34em; color: #E2A25E;
+      opacity: 0;
+    }
+    /* Culinary Menu Slate Bottom Band */
+    .linen-menu-band {
+      position: absolute; left: 68px; right: 68px; bottom: 210px; z-index: 6;
+      padding: 46px 52px; border-radius: 18px;
+      background: rgba(247, 239, 226, 0.96);
+      color: #1B100A;
+      box-shadow: 0 32px 68px rgba(8, 4, 2, 0.55);
+      opacity: 0;
+    }
+    .menu-eyebrow {
+      font-family: "MonoNote", monospace; font-size: 16px; letter-spacing: 0.28em; color: #8C4716;
+    }
+    .menu-headline {
+      margin-top: 12px; font-family: "CormorantItal", serif; font-style: italic;
+      font-size: 74px; line-height: 0.96; color: #190F09;
+    }
+    .menu-rule { margin: 22px 0; height: 1px; width: 100%; background: rgba(140, 71, 22, 0.28); }
+    .menu-hindi {
+      font-family: "NotoDeva", sans-serif; font-size: 38px; line-height: 1.44; font-weight: 600;
+      color: #5C2F12;
+    }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1080" data-height="1920" data-duration="8" data-fps="30">
+    <canvas id="cremaShader" width="1080" height="1920"></canvas>
+    <canvas id="threeCarafe" width="1080" height="1920"></canvas>
+    <svg class="steam-layer" id="steamLayer" viewBox="0 0 1080 1920">
+      <defs>
+        <filter id="steamBlur"><feGaussianBlur stdDeviation="24" /></filter>
+      </defs>
+      <path id="st1" d="M 420 1200 C 340 960, 560 760, 440 440" fill="none" stroke="rgba(255,235,205,0.45)" stroke-width="52" stroke-linecap="round" filter="url(#steamBlur)"/>
+      <path id="st2" d="M 620 1240 C 700 980, 500 720, 640 420" fill="none" stroke="rgba(246,196,130,0.38)" stroke-width="44" stroke-linecap="round" filter="url(#steamBlur)"/>
+    </svg>
+    <div class="warm-vignette"></div>
+
+    <div class="opening-kicker" id="openKicker">KAVIR ROASTERY · CHIKMAGALUR</div>
+
+    <div class="linen-menu-band" id="menuBand">
+      <div class="menu-eyebrow">SMALL-BATCH ESTATE ROAST · EST. 1998</div>
+      <div class="menu-headline">Fire, Steam &amp;<br/>Velvet Crema.</div>
+      <div class="menu-rule"></div>
+      <div class="menu-hindi">ताज़ा अरोमा · हर घूँट में गहरा स्वाद</div>
+    </div>
+  </div>
+
+  <script src="vendor/gsap.min.js"></script>
+  <script type="module">
+    import * as THREE from "./vendor/three.module.js";
+
+    // Scene 1: Custom GLSL Macro Espresso Crema Fluid Shader (zero synthetic test patterns!)
+    const sCanvas = document.getElementById("cremaShader");
+    const gl = sCanvas.getContext("webgl", { preserveDrawingBuffer: true });
+    const vsSrc = `attribute vec2 aPos; varying vec2 vUv; void main(){ vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+    const fsSrc = `
+      precision highp float;
+      varying vec2 vUv;
+      uniform float uTime;
+      uniform vec2 uRes;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){
+        vec2 i = floor(p); vec2 f = fract(p);
+        vec2 u = f*f*(3.0 - 2.0*f);
+        return mix(mix(hash(i), hash(i+vec2(1,0)), u.x),
+                   mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), u.x), u.y);
+      }
+      float fbm(vec2 p){
+        float v = 0.0, a = 0.5;
+        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+        for(int i=0; i<5; i++){ v += a * noise(p); p = rot * p * 2.04; a *= 0.5; }
+        return v;
+      }
+      void main(){
+        vec2 uv = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
+        float dist = length(uv * 1.48);
+        float angle = atan(uv.y, uv.x);
+        // Domain-warped organic swirling crema pattern
+        vec2 swirlUv = uv * 3.1 + vec2(cos(angle + uTime * 0.45), sin(angle + uTime * 0.45)) * 0.35;
+        float q = fbm(swirlUv + uTime * 0.14);
+        float f = fbm(swirlUv + q * 2.2 - uTime * 0.18);
+        vec3 darkRoast = vec3(0.08, 0.04, 0.02);
+        vec3 caramelCrema = vec3(0.79, 0.46, 0.16);
+        vec3 milkSilk = vec3(0.96, 0.90, 0.81);
+        vec3 coffeeCol = mix(darkRoast, caramelCrema, smoothstep(0.28, 0.64, f));
+        coffeeCol = mix(coffeeCol, milkSilk, smoothstep(0.72, 0.92, f) * 0.65);
+
+        // Ceramic stoneware cup rim & dark oiled oak surround
+        float cupMask = smoothstep(0.60, 0.585, dist);
+        float rimMask = smoothstep(0.645, 0.635, dist) - smoothstep(0.59, 0.585, dist);
+        vec3 ceramicCol = vec3(0.91, 0.87, 0.80) * (0.75 + 0.25 * (uv.y - uv.x));
+        vec3 woodBg = vec3(0.09, 0.055, 0.03) * (0.7 + 0.3 * fbm(uv * 8.0));
+
+        vec3 col = mix(woodBg, ceramicCol, smoothstep(0.645, 0.638, dist));
+        col = mix(col, coffeeCol, cupMask);
+        // Soft candlelight rim sheen
+        float rimGlow = exp(-pow((dist - 0.61) * 32.0, 2.0)) * 0.35;
+        col += vec3(1.0, 0.78, 0.50) * rimGlow;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `;
+    function compile(type, src){ const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); return sh; }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(prog); gl.useProgram(prog);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, "aPos");
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const uTime = gl.getUniformLocation(prog, "uTime");
+    const uRes = gl.getUniformLocation(prog, "uRes");
+
+    // Scene 2: Three.js Sculpted Glass Carafe + Amber Pour Ribbon
+    const c3 = document.getElementById("threeCarafe");
+    const renderer = new THREE.WebGLRenderer({ canvas: c3, antialias: true, preserveDrawingBuffer: true });
+    renderer.setSize(1080, 1920, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x130b07);
+    const camera = new THREE.PerspectiveCamera(32, 1080 / 1920, 0.1, 50);
+
+    // Hourglass Chemex-inspired Glass Carafe via LatheGeometry
+    const pts = [
+      new THREE.Vector2(0.0, -1.6),
+      new THREE.Vector2(1.05, -1.55),
+      new THREE.Vector2(1.15, -0.8),
+      new THREE.Vector2(0.42, 0.25),
+      new THREE.Vector2(0.85, 1.15),
+      new THREE.Vector2(0.92, 1.22),
+    ];
+    const carafe = new THREE.Mesh(
+      new THREE.LatheGeometry(pts, 72),
+      new THREE.MeshPhysicalMaterial({ color: 0xfff5e8, roughness: 0.08, transmission: 0.72, thickness: 0.9, clearcoat: 1.0, transparent: true, opacity: 0.9 })
+    );
+    scene.add(carafe);
+
+    // Rich Amber Coffee Pool inside lower bulb
+    const coffeeFill = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.75, 1.02, 0.85, 64),
+      new THREE.MeshPhysicalMaterial({ color: 0x5c2408, emissive: 0x260c02, roughness: 0.12, clearcoat: 1.0 })
+    );
+    coffeeFill.position.y = -1.12;
+    scene.add(coffeeFill);
+
+    // Wooden Collar Band
+    const woodCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.49, 0.49, 0.34, 48, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x6b3a19, roughness: 0.52, side: THREE.DoubleSide })
+    );
+    woodCollar.position.y = 0.24;
+    scene.add(woodCollar);
+
+    // Curved Golden Pouring Espresso Ribbon extending cleanly into coffee surface
+    const pourCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(1.15, 2.55, 0.12),
+      new THREE.Vector3(0.45, 1.55, 0.06),
+      new THREE.Vector3(0.09, 0.55, 0.0),
+      new THREE.Vector3(0.0, -0.78, 0.0)
+    ]);
+    const pourStream = new THREE.Mesh(
+      new THREE.TubeGeometry(pourCurve, 80, 0.052, 16, false),
+      new THREE.MeshPhysicalMaterial({ color: 0xd97d26, emissive: 0x5c2404, roughness: 0.06, clearcoat: 1.0 })
+    );
+    scene.add(pourStream);
+    // Concentric surface ripple ring where pour impacts espresso pool
+    const impactRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.24, 0.014, 12, 48),
+      new THREE.MeshBasicMaterial({ color: 0xf6c37a, transparent: true, opacity: 0.72 })
+    );
+    impactRing.rotation.x = Math.PI / 2;
+    impactRing.position.y = -0.68;
+    scene.add(impactRing);
+
+    const warmBack = new THREE.SpotLight(0xffb45a, 75, 18, 0.6, 0.85);
+    warmBack.position.set(-2.4, 3.2, -2.5);
+    scene.add(warmBack);
+    const topWarm = new THREE.DirectionalLight(0xffe7c7, 2.4);
+    topWarm.position.set(2.0, 4.5, 3.2);
+    scene.add(topWarm);
+
+    const anim = { t: 0, camZ: 6.4, rotY: -0.4, steamY: 0 };
+    function renderAll(t) {
+      gl.viewport(0, 0, 1080, 1920);
+      gl.uniform1f(uTime, t * 1.4);
+      gl.uniform2f(uRes, 1080, 1920);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      carafe.rotation.y = anim.rotY + t * 0.12;
+      pourStream.scale.y = 0.98 + Math.sin(t * 8.0) * 0.02;
+      const rPulse = ((t * 1.1) % 1.0);
+      impactRing.scale.setScalar(0.5 + rPulse * 1.6);
+      impactRing.material.opacity = (1.0 - rPulse) * 0.7;
+      camera.position.set(0.0, 0.25, anim.camZ);
+      camera.lookAt(0, -0.1, 0);
+      renderer.render(scene, camera);
+    }
+    renderAll(0);
+
+    const tl = gsap.timeline({ paused: true });
+    tl.to(anim, { t: 8.0, duration: 8.0, ease: "none", onUpdate: () => renderAll(anim.t) }, 0)
+      .to("#openKicker", { opacity: 1, y: -12, duration: 0.8, ease: "power2.out" }, 0.35)
+      .to("#steamLayer", { y: -110, duration: 2.5, ease: "none" }, 0)
+      .to("#steamLayer", { opacity: 0, duration: 0.45 }, 2.30)
+      // Scene 2 crossfade into 3D Glass Carafe Pour
+      .to("#threeCarafe", { opacity: 1, duration: 0.65, ease: "power2.inOut" }, 2.45)
+      .to(anim, { camZ: 5.5, duration: 3.0, ease: "power2.out" }, 2.6)
+      // Scene 3: Warm Linen Culinary Band + Hindi/English Editorial Typography
+      .to("#threeCarafe", { filter: "brightness(0.82)", duration: 0.7 }, 5.1)
+      .fromTo("#menuBand", { y: 120, opacity: 0 }, { y: 0, opacity: 1, duration: 0.85, ease: "power3.out" }, 5.25);
+
+    window.__timelines = window.__timelines || {};
+    window.__timelines["root"] = tl;
+  </script>
+</body>
+</html>
