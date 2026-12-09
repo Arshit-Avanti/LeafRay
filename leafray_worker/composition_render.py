@@ -5,7 +5,7 @@ from math import ceil, hypot
 from pathlib import Path
 import subprocess
 
-from .compiler import CompiledRenderPlan, RenderInput
+from .compiler import CompiledRenderPlan, RenderInput, _vp9_clip_with_possible_alpha
 from .composition import CompositionSpec, SAMPLE_RATE, VisualClip
 from .errors import WorkerError, WorkerFailure
 
@@ -149,6 +149,7 @@ def compile_composition(spec: CompositionSpec, records: dict, *, mode: str, enco
     timebase = f"{fr.denominator}/{fr.numerator}"
     duration = number(float(frames / fr.value))
     inputs: dict[str, RenderInput] = {}
+    vp9_visual_inputs: set[str] = set()
 
     def input_label(asset_id, stream):
         if asset_id not in inputs:
@@ -172,6 +173,8 @@ def compile_composition(spec: CompositionSpec, records: dict, *, mode: str, enco
             continue
         for clip in layer.clips:
             source = input_label(clip.asset_id, "v")
+            if _vp9_clip_with_possible_alpha(records[clip.asset_id]):
+                vp9_visual_inputs.add(clip.asset_id)
             clip_filters, overlay, pixels = _visual_filters(
                 clip, records[clip.asset_id], rate, timebase, width, height, source, video_index,
             )
@@ -240,6 +243,8 @@ def compile_composition(spec: CompositionSpec, records: dict, *, mode: str, enco
         args.extend(["-threads", "2", "-protocol_whitelist", "fd", "-f", ri.demuxer])
         if ri.demuxer == "mov":
             args.extend(["-enable_drefs", "0", "-use_absolute_path", "0"])
+        if ri.asset_id in vp9_visual_inputs:
+            args.extend(["-c:v", "libvpx-vp9"])
         args.extend(["-fd", str(ri.fd_index), "-i", "fd:"])
     args.extend([
         "-filter_complex_threads", "1", "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]",

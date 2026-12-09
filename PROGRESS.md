@@ -24,3 +24,7 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## CX-01 continuation · 2026-12-09
 
 **VERIFIED** Recovery and export after reopening are checkpointed in 3438632. The worker now uses evidence-driven Director policy 2, preview-measured mastering, a staged AG-02 Rec.709 look and transparent VP9 overlay import. Both portrait QSV and landscape CPU technical fixtures passed. **BLOCKED** Professional real-footage acceptance needs explicitly approved raw footage. The operator authorized a billing-disabled Gemini probe. Windows reports the designated credential is missing. Antigravity returned quota metadata and an ACP handshake, while the headless inference attempt returned no valid nonce. [Continuation evidence](CX01_CONTINUATION.md)
+
+## CX-01 Assignment 03 · 2026-12-09
+
+**VERIFIED** Antigravity synthetic headless inference, strict Gemini 3.8 Flash endpoint metadata and V2 VP9 alpha rendering. Gemini generation remains **UNVERIFIED** after one failed request. [Assignment 03 integration](CX01_ASSIGNMENT_03.md)

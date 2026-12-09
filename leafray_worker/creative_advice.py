@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .errors import WorkerError, WorkerFailure
 from .templates import AspectChoice
 
-FREE_MODEL = "gemini-2.5-flash-lite"
+FREE_MODEL = "gemini-3.8-flash"
 MAX_RESPONSE_BYTES = 32 * 1024
 SUPPORTED = ("creative_advice",)
 
@@ -74,7 +74,7 @@ def read_windows_key() -> str:
         key = blob.decode("utf-16-le").rstrip("\0") if isinstance(blob, bytes) else blob
         if (
             not isinstance(key, str) or not 8 <= len(key) <= 128 or not key.isascii()
-            or not all(c.isalnum() or c in "-_" for c in key)
+            or not all(c.isalnum() or c in "-_." for c in key)
         ):
             raise ValueError
         return key
@@ -130,8 +130,8 @@ class GeminiFreeAdvice:
                 "generationConfig": {
                     "responseMimeType": "application/json",
                     "responseJsonSchema": advice_schema(),
-                    "maxOutputTokens": 96,
-                    "thinkingConfig": {"thinkingBudget": 0},
+                    "maxOutputTokens": 1024,
+                    "thinkingConfig": {"thinkingLevel": "low"},
                 },
             }
             try:
@@ -163,7 +163,9 @@ class GeminiFreeAdvice:
                 candidate = message["candidates"][0]
                 if candidate.get("finishReason") != "STOP":
                     raise ValueError
-                advice = validate_manual_advice(candidate["content"]["parts"][0]["text"])
+                parts = candidate["content"]["parts"]
+                text = "".join(part["text"] for part in parts if not part.get("thought") and "text" in part)
+                advice = validate_manual_advice(text)
                 usage = message.get("usageMetadata", {})
                 tokens = (usage.get("promptTokenCount"), usage.get("candidatesTokenCount"))
                 if any(n is not None and (type(n) is not int or n < 0) for n in tokens):

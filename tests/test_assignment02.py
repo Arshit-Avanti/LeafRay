@@ -56,6 +56,45 @@ class CompositionTests(unittest.TestCase):
 
 
 class RenderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_vp9_alpha_survives_v2_worker_render(self):
+        with tempfile.TemporaryDirectory(dir=DATA_ROOT / "temp", prefix="v2-vp9-alpha-") as directory:
+            root = Path(directory)
+            overlay = root / "overlay.webm"
+            _run_ffmpeg(
+                "-f", "lavfi", "-i", "nullsrc=s=160x96:r=30,format=yuva420p,"
+                "geq=lum=235:cb=128:cr=128:a='if(lt(X,80),255,0)'", "-t", "1",
+                "-c:v", "libvpx-vp9", "-threads", "1", "-pix_fmt", "yuva420p", str(overlay),
+            )
+            worker = LeafRayWorker(data_root=root)
+            project = root / "projects" / "demo"
+            worker.repo.create_project(project_id="demo", name="Alpha fixture", workspace_root=project)
+            project.mkdir(exist_ok=True)
+            asset = await worker.media.import_file("demo", overlay)
+            spec = CompositionSpec.model_validate({
+                "output": {"width": 160, "height": 96, "background": "1040ee", "prefer_qsv": False},
+                "video_tracks": [{"track_id": "graphics", "clips": [{
+                    "clip_id": "overlay", "asset_id": asset["asset_id"], "start_frame": 0, "frame_count": 30,
+                }]}],
+            })
+            timeline = worker.timelines.create_timeline(project_id="demo", name="Alpha", composition=spec)
+            job = worker.scheduler.submit_job(
+                project_id="demo", task_type="timeline_render", timeout_seconds=60,
+                payload={"timeline_id": timeline["timeline_id"], "mode": "final"},
+            )
+            worker.startup()
+            try:
+                await worker.drain_until_idle(timeout_seconds=60)
+                done = worker.scheduler.get_job(job["job_id"])
+                self.assertEqual(done["status"], "succeeded", done)
+                movie = project / "outputs" / (job["job_id"] + ".mp4")
+                visible = _sample_rgb_pixel(movie, 0.5, 160, 96, 32, 48)
+                transparent = _sample_rgb_pixel(movie, 0.5, 160, 96, 128, 48)
+                self.assertGreater(min(visible), 215)
+                self.assertLess(transparent[0], 40)
+                self.assertGreater(transparent[2], 200)
+            finally:
+                worker.shutdown_sync()
+
     async def test_dense_composition(self):
         parent = DATA_ROOT / "temp" / "assignment02"
         parent.mkdir(parents=True, exist_ok=True)

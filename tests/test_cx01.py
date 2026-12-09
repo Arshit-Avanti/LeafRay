@@ -211,7 +211,11 @@ class ProviderBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(429)
             return httpx.Response(200, json={
                 "candidates": [{"finishReason": "STOP", "content": {
-                    "parts": [{"text": '{"pacing":"brisk","transitions":"cuts_only"}'}]
+                    "parts": [
+                        {"thought": True, "text": "internal reasoning"},
+                        {"text": '{"pacing":"brisk",'},
+                        {"text": '"transitions":"cuts_only"}'},
+                    ]
                 }}],
                 "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 12},
             })
@@ -232,7 +236,10 @@ class ProviderBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sent), 2)
         self.assertEqual(sent[0].url.host, "generativelanguage.googleapis.com")
         self.assertNotIn(b"synthetic-key", sent[0].content)
-        self.assertNotIn("tools", json.loads(sent[0].content))
+        self.assertEqual(sent[0].url.path, "/v1beta/models/gemini-3.8-flash:generateContent")
+        body = json.loads(sent[0].content)
+        self.assertNotIn("tools", body)
+        self.assertEqual(body["generationConfig"]["thinkingConfig"], {"thinkingLevel": "low"})
         with self.assertRaises(WorkerError):
             validate_manual_advice('{"pacing":"brisk","command":"do anything"}')
 

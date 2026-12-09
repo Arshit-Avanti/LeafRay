@@ -88,7 +88,7 @@ def _has_included_quota(payload: dict) -> bool:
                 continue
             windows = {b["window"]: b["remaining_fraction"] for b in group["buckets"]
                        if b["window"] in ("weekly", "5h")}
-            if "weekly" in windows and all(type(n) in (float, int) and 0 < n <= 1 for n in windows.values()):
+            if set(windows) == {"weekly", "5h"} and all(type(n) in (float, int) and 0 < n <= 1 for n in windows.values()):
                 return True
         return False
     except (KeyError, TypeError, ValueError):
@@ -119,11 +119,11 @@ async def probe_included_antigravity(scratch_root: Path) -> dict:
                              "required": ["nonce"], "additionalProperties": False})
         answer = await _invoke(binary, work, [
             "--settings", str(settings), "--disable-slash-commands", "--model", MODEL,
-            "--print-timeout", "35s", "--output-format", "json", "--json-schema", schema,
+            "--effort", "low", "--print-timeout", "110s", "--output-format", "json", "--json-schema", schema,
             "--log-file", str(work / "runtime.log"), "--print",
             f"Return exactly the required JSON object with nonce {nonce}. Use zero tools.",
-        ], 48)
-        raw = answer.get("response")
+        ], 125)
+        raw = answer.get("structured_output", answer.get("response"))
         try:
             response = json.loads(raw) if isinstance(raw, str) else raw
         except (ValueError, RecursionError):
