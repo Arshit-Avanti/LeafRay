@@ -32,3 +32,7 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 **VERIFIED** Director policy 3 integrates time-coded montage excerpts, J/L-cut source-audio windows, bounded onset alignment and a preview comparison on the authoritative worker. The full capability specification is preserved in AG-02's registry. [Verification and blockers](CX01_ASSIGNMENT_03.md)
 
 **VERIFIED** V03 rendered through LeafRay Studio from the five locked originals and passed the established technical export checks. The application receipt and preserved output are under D:\LeafRayData\production_evolution\benchmark_001. V02 was removed after validation. **UNVERIFIED** Professional creative quality. [Benchmark evidence and continuation](CX01_ASSIGNMENT_03.md)
+
+## CX-01 Assignment 04 · 2026-12-09
+
+**VERIFIED** The authoritative worker accepts V2 composition programs with bounded procedural graphics and exact project asset scope. Local policy 4 enforces the output frame grid and retains a valid baseline when creative comparison is incomplete. [Assignment 04 implementation](CX01_ASSIGNMENT_04.md)

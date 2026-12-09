@@ -18,6 +18,7 @@ from .effects import Exposure
 from .errors import WorkerError, WorkerFailure
 from .footage import AnalysisId, FootageAnalysis
 from .templates import CreativeIntent, TEMPLATE_BY_ID
+from .production_program import CompositionProgram
 from .timeline import (
     AudioClip, AudioTrack, ClipTransform, OutputProfile, TimelineRepository, TimelineSpec,
     TransitionSpec, VideoClip, VideoTrack, _stream_duration,
@@ -27,8 +28,10 @@ PRODUCTION_TASK = "production_render"
 LEGACY_POLICY = "local-director-1"
 FINISHING_POLICY = "local-director-2"
 COMPARISON_POLICY = "local-director-3"
-POLICY_VERSION = COMPARISON_POLICY
-DirectorPolicy = Literal["local-director-1", "local-director-2", "local-director-3"]
+FRAME_GRID_POLICY = "local-director-4"
+POLICY_VERSION = FRAME_GRID_POLICY
+EVIDENCE_POLICIES = (COMPARISON_POLICY, FRAME_GRID_POLICY)
+DirectorPolicy = Literal["local-director-1", "local-director-2", "local-director-3", "local-director-4"]
 MAX_ASSETS = 8
 
 # Chronology-sensitive formats preserve the supplied asset order and continuous source excerpts.
@@ -42,15 +45,26 @@ class ProductionModel(BaseModel):
 
 
 class ProductionRequest(ProductionModel):
-    asset_ids: list[AssetId] = Field(min_length=1, max_length=MAX_ASSETS)
+    asset_ids: list[AssetId] = Field(max_length=MAX_ASSETS)
     intent: CreativeIntent
     prefer_qsv: bool = True
     creative_advice: CreativeAdvice | None = None
+    program: CompositionProgram | None = None
 
     @model_validator(mode="after")
     def validate_selection(self):
         if len(set(self.asset_ids)) != len(self.asset_ids) or self.intent.template_id not in TEMPLATE_BY_ID:
             raise ValueError("invalid production selection")
+        if self.program is None and not self.asset_ids:
+            raise ValueError("Local direction requires at least one source")
+        if self.program is not None:
+            canvas = self.program.composition.output
+            aspect = {"16:9": Fraction(16, 9), "9:16": Fraction(9, 16), "1:1": Fraction(1)}[self.intent.aspect_ratio]
+            if (self.creative_advice is not None or self.program.asset_ids() != set(self.asset_ids)
+                    or Fraction(canvas.width, canvas.height) != aspect or canvas.prefer_qsv != self.prefer_qsv):
+                raise ValueError("Program sources, output configuration, and advice must match the request")
+            if self.intent.render_quality_preset == "high":
+                raise ValueError("High export preset is not available for provided composition programs")
         return self
 
 
@@ -110,7 +124,9 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
 
         visuals = [aid for aid, row in selected.items() if row["has_video"]]
         audio_only = [aid for aid, row in selected.items() if row["has_audio"] and not row["has_video"]]
-        if not visuals or len(audio_only) > 1:
+        if request.program is not None:
+            TimelineRepository._validate_assets_in_conn(conn, project_id, request.program.composition)
+        elif not visuals or len(audio_only) > 1:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
 
         prior = conn.execute(
@@ -119,7 +135,7 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
             (project_id, key, PRODUCTION_TASK),
         ).fetchone()
         version = json.loads(prior["payload_json"]).get("policy_version", LEGACY_POLICY) if prior else POLICY_VERSION
-        analysis_assets = visuals + (audio_only if version == COMPARISON_POLICY else [])
+        analysis_assets = visuals + (audio_only if version in EVIDENCE_POLICIES else [])
         analysis_ids = [
             scheduler.submit_job(
                 _connection=conn, project_id=project_id, task_type="footage_analysis",
@@ -134,7 +150,8 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
         )
         return scheduler.submit_job(
             _connection=conn, project_id=project_id, task_type=PRODUCTION_TASK,
-            payload=payload.model_dump(mode="json"), idempotency_key=key, depends_on=analysis_ids,
+            payload=payload.model_dump(mode="json", exclude={"program"} if payload.program is None else None),
+            idempotency_key=key, depends_on=analysis_ids,
             timeout_seconds=300.0, max_attempts=2,
         )
 
@@ -162,7 +179,7 @@ def production_status(worker, project_id: str, job_id: str | None = None) -> dic
             "SELECT message FROM job_events WHERE job_id=? AND event_type='progress' "
             "ORDER BY event_id DESC LIMIT 1", (job_id,),
         ).fetchone()
-    analysis_progress = sum(j["progress"] for j in prerequisites) / len(prerequisites)
+    analysis_progress = sum(j["progress"] for j in prerequisites) / len(prerequisites) if prerequisites else 1.0
     stage = event["message"].split(":", 1)[0] if event and job["status"] == "running" else None
     if job["status"] == "succeeded":
         stage = "delivery"
@@ -355,7 +372,7 @@ def direct_v2(
         framing, exposure = _treatment(intent, report, shot, preserve)
         duration = _frames_to_ms(frames)
         first_ms = excerpt.first_ms
-        if policy == COMPARISON_POLICY and not preserve and excerpt.reason != "still":
+        if policy in EVIDENCE_POLICIES and not preserve and excerpt.reason != "still":
             # Keep the measured representative image within the selected excerpt.
             first_ms = min(excerpt.last_ms - duration,
                            max(first_ms, shot.representative.pts_us // 1000 - duration // 2))
@@ -379,7 +396,7 @@ def direct_v2(
         ))
         previous_shot = shot
     bed = None
-    if policy == COMPARISON_POLICY:
+    if policy in EVIDENCE_POLICIES:
         decisions = add_audio_bridges(decisions, assets, evidence)
         bed = next((evidence.get(a["asset_id"]) for a in assets if not a["has_video"]), None)
         if bed is not None and not preserve and not any(a["has_audio"] for a in visuals):
@@ -536,8 +553,8 @@ def build_sequence(payload: ProductionPayload, plan: EditorialPlan, assets: list
             and intent.template_id in ("viral-shorts", "high-energy-motion", "commercial-ads") else None
         ),
         metadata={"production_plan": plan.model_dump(
-            mode="json", exclude_none=plan.policy_version == COMPARISON_POLICY,
-            exclude=None if plan.policy_version == COMPARISON_POLICY else {
+            mode="json", exclude_none=plan.policy_version in EVIDENCE_POLICIES,
+            exclude=None if plan.policy_version in EVIDENCE_POLICIES else {
                 "audio_bed_analysis_id": True, "storyboard": {"__all__": {"audio_bridge_in", "beat_out_us"}},
             },
         ), "template_id": intent.template_id},
@@ -625,10 +642,17 @@ async def compare_preview_finishing(ctx, timelines, baseline: dict, baseline_pre
         return baseline, baseline_preview, evidence
 
     measured = alternative["content_inspection"]
-    evidence.update(alternative_black_intervals_seconds=measured["black_intervals_seconds"],
-                    alternative_preview_sha256=alternative["sha256"])
-    if (not measured["intervals_capped"] and not measured["possible_clipping"]
-            and baseline_black - _black_seconds(alternative) >= 0.25):
+    evidence.update(
+        alternative_black_intervals_seconds=measured["black_intervals_seconds"],
+        alternative_preview_sha256=alternative["sha256"],
+        original_visual_changes=baseline_preview["content_inspection"].get("visual_changes", []),
+        alternative_visual_changes=measured.get("visual_changes", []),
+    )
+    improved = (not measured["intervals_capped"] and not measured["possible_clipping"]
+                and baseline_black - _black_seconds(alternative) >= 0.25)
+    if improved and actor == FRAME_GRID_POLICY:
+        evidence["decision"] = "preserve_valid_original_creative_evidence_incomplete"
+    elif improved:  # Preserve policy 3 behavior for jobs already submitted.
         evidence["selected_timeline_id"] = candidate_id
         return candidate, alternative, evidence
     return baseline, baseline_preview, evidence
@@ -675,17 +699,23 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
             if report.source_sha256 != payload.source_hashes.get(report.asset_id):
                 raise WorkerError(WorkerFailure.REVISION_CONFLICT)
             evidence[report.asset_id] = report
-        if set(evidence) != {a["asset_id"] for a in assets if a["has_video"] or payload.policy_version == COMPARISON_POLICY}:
+        if set(evidence) != {a["asset_id"] for a in assets if a["has_video"] or payload.policy_version in EVIDENCE_POLICIES}:
             raise WorkerError(WorkerFailure.DEPENDENCY_FAILED)
 
-        if payload.policy_version == LEGACY_POLICY:
-            plan = direct(payload.intent, assets, evidence, payload.creative_advice)
+        if payload.program is not None:
+            timeline = timelines.create_timeline(
+                project_id=ctx.project_id, name="Composition program",
+                composition=payload.program.composition, timeline_id=timeline_id, actor="provided-program",
+            )
         else:
-            plan = direct_v2(payload.intent, assets, evidence, payload.creative_advice, policy=payload.policy_version)
-        timeline = timelines.create_timeline(
-            project_id=ctx.project_id, name=TEMPLATE_BY_ID[plan.template_id].name,
-            sequence=build_sequence(payload, plan, assets), timeline_id=timeline_id, actor=payload.policy_version,
-        )
+            if payload.policy_version == LEGACY_POLICY:
+                plan = direct(payload.intent, assets, evidence, payload.creative_advice)
+            else:
+                plan = direct_v2(payload.intent, assets, evidence, payload.creative_advice, policy=payload.policy_version)
+            timeline = timelines.create_timeline(
+                project_id=ctx.project_id, name=TEMPLATE_BY_ID[plan.template_id].name,
+                sequence=build_sequence(payload, plan, assets), timeline_id=timeline_id, actor=payload.policy_version,
+            )
 
     async def preview_progress(value: float, stage: str) -> None:
         await ctx.report_progress(0.10 + 0.25 * value, "rendering_preview:" + stage)
@@ -703,6 +733,18 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
     mode = "preview" if payload.intent.render_quality_preset == "preview" else "final"
     preview = None
     refinement = None
+    if payload.program is not None:
+        execution = payload.program.execution_record()
+        if mode == "final":
+            preview = await ctx.media_store.render_timeline(
+                replace(ctx, report_progress=preview_progress), timeline_id, revision=1,
+                spec_sha256=timeline["spec_sha256"], mode="preview", publish=False, production_execution=execution,
+            )
+        await ctx.report_progress(0.35, "rendering")
+        return await ctx.media_store.render_timeline(
+            replace(ctx, report_progress=progress), timeline_id, revision=1, spec_sha256=timeline["spec_sha256"],
+            mode=mode, preview_evidence=preview, production_execution=execution,
+        )
     if mode == "final":
         simplified_id = production_timeline_id(ctx.job_id, simplified=True)
         try:
@@ -739,7 +781,7 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
                 mode="preview", publish=False,
             )
         else:
-            if payload.policy_version == COMPARISON_POLICY and prior_refinement is None:
+            if payload.policy_version in EVIDENCE_POLICIES and prior_refinement is None:
                 timeline, preview, refinement = await compare_preview_finishing(
                     replace(ctx, report_progress=refinement_progress),
                     timelines, timeline, preview, payload.policy_version,

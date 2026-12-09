@@ -120,15 +120,30 @@ class Transform(CompositionModel):
     crop: SourceCrop | None = None
 
 
+class Graphic(CompositionModel):
+    """A generated, local 2D source with no path or executable expression."""
+    shape: Literal["rectangle", "ellipse"]
+    fill: str = Field(pattern=r"^[0-9a-fA-F]{6}$")
+
+
 class VisualClip(CompositionModel):
     clip_id: Identifier
-    asset_id: AssetId
+    asset_id: AssetId | None = Field(default=None, exclude_if=lambda value: value is None)
+    graphic: Graphic | None = Field(default=None, exclude_if=lambda value: value is None)
     start_frame: Frame
     source_frame: SourceFrame = 0
     frame_count: Frame = Field(gt=0)
     animation_offset: int = Field(default=0, ge=-MAX_SOURCE_SECONDS * 60, le=MAX_SOURCE_SECONDS * 60)
     transform: Transform = Field(default_factory=Transform)
     animation: Animation = Field(default_factory=Animation)
+
+    @model_validator(mode="after")
+    def check_source(self):
+        if (self.asset_id is None) == (self.graphic is None):
+            raise ValueError("Each visual clip requires exactly one asset or graphic")
+        if self.graphic is not None and (self.source_frame or self.transform.crop is not None):
+            raise ValueError("Procedural graphics have no source range or crop")
+        return self
 
 
 class SoundClip(CompositionModel):

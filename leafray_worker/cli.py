@@ -29,6 +29,7 @@ from .ipc import (
 )
 from .local_files import check_data_root, fingerprint, locked_directory, locked_reader
 from .production import ProductionRequest, production_status, submit_production
+from .production_program import CompositionProgram
 from .templates import CreativeIntent
 from .timeline import ASPECT_PRESETS, ClipTransform, OutputProfile, TRANSITION_KINDS, TransitionSpec
 from .worker import LeafRayWorker
@@ -48,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("antigravity-probe", help="Check one included-quota Antigravity nonce with no project data.")
     sub.add_parser("production-components", help="List runtime component contracts and availability.")
+    sub.add_parser("production-program-schema", help="Print the validated V2 production program schema.")
     overlay = sub.add_parser("import-reviewed-overlay", help="Import a hash-pinned AG-02 alpha fixture into a disposable project.")
     overlay.add_argument("--project-id", required=True)
     overlay.add_argument("--component-id", required=True)
@@ -60,9 +62,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Attest that the designated key belongs to a currently eligible Free tier project.")
     production = sub.add_parser("produce", help="Queue analysis, an editable timeline, and a validated video.")
     production.add_argument("--project-id", required=True)
-    production.add_argument("--asset-id", action="append", required=True)
+    production.add_argument("--asset-id", action="append", default=[])
     production.add_argument("--brief", type=Path, help="Local CreativeIntent JSON.")
     production.add_argument("--advice", type=Path, help="Optional structured creative advice JSON.")
+    production.add_argument("--program", type=Path, help="Optional local V2 composition program JSON.")
     production.add_argument("--request-id", default=None)
     production.add_argument("--cpu", action="store_true")
     production.add_argument("--wait", action="store_true")
@@ -286,6 +289,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, indent=2))
         return 0
 
+    if args.command == "production-program-schema":
+        print(json.dumps(CompositionProgram.model_json_schema(), indent=2))
+        return 0
+
     if args.command == "production-components":
         print(json.dumps(component_catalog(), indent=2))
         return 0
@@ -300,7 +307,14 @@ def main(argv: list[str] | None = None) -> int:
         except ValidationError:
             raise WorkerError(WorkerFailure.INVALID_INPUT) from None
         grant = FreeTierGrant(datetime.now(timezone.utc) + timedelta(minutes=5), 1, args.approved_fixture)
-        receipt = asyncio.run(GeminiFreeAdvice(grant).advise(signals))
+        provider = GeminiFreeAdvice(grant)
+        try:
+            receipt = asyncio.run(provider.advise(signals))
+        except WorkerError:
+            if provider.diagnostic:
+                print(json.dumps({"provider": "gemini-developer-api", "diagnostic": provider.diagnostic}),
+                      file=sys.stderr)
+            raise
         print(json.dumps({
             "provider": receipt.provider, "model": receipt.model,
             "input_tokens": receipt.input_tokens, "output_tokens": receipt.output_tokens,
@@ -321,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
             req = ProductionRequest.model_validate({
                 "asset_ids": args.asset_id, "intent": intent, "prefer_qsv": not args.cpu,
                 "creative_advice": _read_edit_json(args.advice) if args.advice else None,
+                "program": _read_edit_json(args.program) if args.program else None,
             })
             request_id = args.request_id or secrets.token_hex(16)
             if not 8 <= len(request_id) <= 80 or not request_id.isascii() or not all(

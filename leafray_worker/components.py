@@ -76,6 +76,13 @@ def component_catalog() -> dict:
             "input": "Tagged limited-range Rec.709 video", "output": "Tagged limited-range Rec.709 video",
             "execution": "Validated RGB table passed as an inherited file handle",
         }],
+        "composition_program": {
+            "engine": "leafray-v2-ffmpeg", "schema_command": "production-program-schema",
+            "entry_point": "produce --program", "scope": "operator_supplied_typed_program",
+            "operations": ["visual_excerpt", "mix_audio", "rectangle", "ellipse"],
+            "animation": ["position", "scale", "rotation", "opacity"],
+            "runtime": "AppContainer", "raw_code": False,
+        },
         "external_renderers": [{
             "engine": "hyperframes", "runtime_version": "0.10.23", "state": "installed_external",
             "execution": "blocked_until_host_isolation_verified",

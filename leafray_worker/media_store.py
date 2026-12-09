@@ -28,11 +28,12 @@ from .local_files import (
     locked_directory,
     locked_reader,
 )
-from .production import COMPARISON_POLICY, PRODUCTION_TASK, finishing_timeline_id, production_timeline_id
+from .production import EVIDENCE_POLICIES, FRAME_GRID_POLICY, PRODUCTION_TASK, finishing_timeline_id, production_timeline_id
 from .publication import discard_owned, owned_file, rename_new
 from .security import resolve_within_root
 from .timeline import TimelineRepository, TimelineSpec, parse_timeline
 from .composition import CompositionSpec
+from .production_program import ProductionAcceptance
 
 INPUT = [
     "-protocol_whitelist", "fd", "-f", "mov", "-enable_drefs", "0",
@@ -254,6 +255,7 @@ async def inspect_timeline_output(
     expected_fps: float,
     expected_duration_ms: int,
     expected_frames: int | None = None,
+    frame_grid: bool = False,
     cancel=None,
 ) -> list[dict[str, Any]]:
     """Validate geometry, FPS, duration, and A/V sync of a rendered timeline MP4."""
@@ -268,7 +270,8 @@ async def inspect_timeline_output(
         a_start = float(audio.get("start_time") or 0.0)
         avg_fps = _parse_rate(video.get("avg_frame_rate"))
         v_tol = max(0.08, 2.5 / max(1, expected_fps))
-        sync_tol = max(0.05, 1.5 / max(1, expected_fps))
+        end_tol = max(1 / expected_fps, 1024 / 48000) + 0.0001
+        sync_tol = end_tol if frame_grid else max(0.05, 1.5 / max(1, expected_fps))
         if not (
             video["codec_name"] == "h264"
             and video["pix_fmt"] == "yuv420p"
@@ -282,6 +285,7 @@ async def inspect_timeline_output(
             and int(audio.get("nb_read_frames") or 0) > 0
             and str(audio.get("sample_rate")) == "48000"
             and int(audio.get("channels") or 0) in (1, 2)
+            and (not frame_grid or abs((a_start + a_dur) - (v_start + v_dur)) <= end_tol)
             and abs(a_dur - v_dur) <= 0.1
             and abs(v_start - a_start) <= sync_tol
         ):
@@ -293,6 +297,7 @@ async def inspect_timeline_output(
 
 _QC_NUMBER = rb"(-?[0-9]+(?:\.[0-9]+)?)"
 _BLACK_SPAN = re.compile(rb"black_start:" + _QC_NUMBER + rb" black_end:" + _QC_NUMBER)
+_VISUAL_CHANGE = re.compile(rb"lavfi\.scd\.score:\s*" + _QC_NUMBER + rb".*lavfi\.scd\.time:\s*" + _QC_NUMBER)
 _SILENCE_END = re.compile(rb"silence_end:\s*" + _QC_NUMBER + rb"\s*\| silence_duration:\s*" + _QC_NUMBER)
 _PEAK = re.compile(rb"Peak level dB:\s*(-inf|[-+]?\d+(?:\.\d+)?)\s*$")
 _INTEGRATED = re.compile(rb"^\s+I:\s*(-inf|[-+]?\d+(?:\.\d+)?)\s+LUFS\s*$")
@@ -303,6 +308,7 @@ async def inspect_export_content(source, *, cancel=None) -> dict[str, Any]:
     """Decode both streams, retaining only bounded metrics from known filter log lines."""
     black = []
     silence = []
+    visual_changes = []
     peak = None
     overall = False
     found_peak = False
@@ -314,6 +320,10 @@ async def inspect_export_content(source, *, cancel=None) -> dict[str, Any]:
         if match := _BLACK_SPAN.search(line):
             if len(black) < 64:
                 black.append([round(float(value), 3) for value in match.groups()])
+        elif match := _VISUAL_CHANGE.search(line):
+            if len(visual_changes) < 64:
+                score, time_seconds = map(float, match.groups())
+                visual_changes.append({"time_seconds": round(time_seconds, 3), "score": round(score, 3)})
         elif match := _SILENCE_END.search(line):
             if len(silence) < 64:
                 end, duration = map(float, match.groups())
@@ -336,7 +346,7 @@ async def inspect_export_content(source, *, cancel=None) -> dict[str, Any]:
         "ffmpeg",
         ["-hide_banner", "-nostdin", "-nostats", "-v", "info", "-xerror", "-err_detect", "explode",
          "-threads", "2", *_demux_input_flags("mov"), "-filter_threads", "1",
-         "-map", "0:v:0", "-vf", "blackdetect=d=0.25:pix_th=0.10:pic_th=0.98",
+         "-map", "0:v:0", "-vf", "blackdetect=d=0.25:pix_th=0.10:pic_th=0.98,scale=160:90,scdet=threshold=10",
          "-map", "0:a:0", "-af", "silencedetect=n=-55dB:d=0.6,astats=reset=0,ebur128=peak=true",
          "-f", "null", "pipe:1"],
         [source], io.BytesIO(), limit=8192, cancel=cancel, timeout=65,
@@ -349,6 +359,7 @@ async def inspect_export_content(source, *, cancel=None) -> dict[str, Any]:
         "sample_peak_dbfs": peak, "integrated_loudness_lufs": loudness, "true_peak_dbtp": true_peak,
         "possible_clipping": (true_peak is not None and true_peak >= 0) or (peak is not None and peak >= -0.05),
         "intervals_capped": len(black) == 64 or len(silence) == 64,
+        "visual_changes": visual_changes, "visual_changes_capped": len(visual_changes) == 64,
     }
 
 
@@ -862,6 +873,7 @@ class MediaStore:
         preview_evidence: dict | None = None,
         audio_mastering: dict | None = None,
         refinement_evidence: dict | None = None,
+        production_execution: dict | None = None,
     ) -> dict[str, Any]:
         project = self.project(ctx.project_id)
         tl = TimelineRepository(self.db).get_timeline(ctx.project_id, timeline_id, revision)
@@ -873,7 +885,8 @@ class MediaStore:
         asset_ids: set[str] = set()
         for vt in spec.video_tracks:
             for vc in vt.clips:
-                asset_ids.add(vc.asset_id)
+                if vc.asset_id is not None:
+                    asset_ids.add(vc.asset_id)
         for at in spec.audio_tracks:
             for ac in at.clips:
                 asset_ids.add(ac.asset_id)
@@ -925,8 +938,12 @@ class MediaStore:
                 raise WorkerError(WorkerFailure.INVALID_INPUT)
             lut_path, lut_receipt = await asyncio.to_thread(stage_hald, color_look, ctx.temp_dir)
             expected_ids[lut_path] = lut_receipt
+        exact_frame_grid = isinstance(spec, TimelineSpec) and (
+            spec.metadata.get("production_plan", {}).get("policy_version") == FRAME_GRID_POLICY
+        )
         plan = compile_render_plan(
-            spec, asset_records, mode=mode, encoder=encoder, master_gain_db=master_gain_db, lut_path=lut_path,
+            spec, asset_records, mode=mode, encoder=encoder, master_gain_db=master_gain_db,
+            lut_path=lut_path, exact_frame_grid=exact_frame_grid,
         )
 
         with ExitStack() as stack:
@@ -972,7 +989,8 @@ class MediaStore:
                 dest.truncate()
                 encoder = "libx264"
                 plan = compile_render_plan(
-                    spec, asset_records, mode=mode, encoder=encoder, master_gain_db=master_gain_db, lut_path=lut_path,
+                    spec, asset_records, mode=mode, encoder=encoder, master_gain_db=master_gain_db,
+                    lut_path=lut_path, exact_frame_grid=exact_frame_grid,
                 )
                 run_stats = {}
                 await self.encode_timeline(
@@ -993,7 +1011,8 @@ class MediaStore:
                 expected_height=plan.height,
                 expected_fps=plan.fps,
                 expected_duration_ms=plan.total_duration_ms,
-                expected_frames=spec.frame_count if advanced else None,
+                expected_frames=spec.frame_count if advanced else plan.expected_frames,
+                frame_grid=exact_frame_grid,
                 cancel=ctx.cancel_event,
             )
             if color_look and (
@@ -1023,6 +1042,8 @@ class MediaStore:
                 "hardware_fallback": hardware_fallback,
                 "validation": ["h264_aac", "geometry", "frame_rate", "duration", "decoded_frames", "av_sync"],
             }
+            if exact_frame_grid:
+                result["validation"].append("exact_video_frame_grid")
             if color_look:
                 result["color_look"] = color_look
                 result["validation"].append("rec709_metadata")
@@ -1034,8 +1055,20 @@ class MediaStore:
                     "intro_accent": spec.intro_accent,
                     "audio_finish": spec.output.audio_finish,
                 }
+            if "production_plan" in result or production_execution is not None:
                 result["content_inspection"] = await inspect_export_content(dest, cancel=ctx.cancel_event)
                 result["validation"].append("strict_decode")
+                result["acceptance"] = ProductionAcceptance(
+                    technical="valid_production" if mode == "final" else "valid_preview",
+                    intelligence="provided_program" if production_execution is not None else "degraded_local",
+                ).model_dump(mode="json")
+                result["creative_evaluation"] = {
+                    "state": "incomplete",
+                    "evidence": ["technical_render_inspection", "rendered_visual_change_times"],
+                    "missing": ["semantic_reference_analysis", "temporal_creative_review", "audience_and_narrative_review"],
+                }
+            if production_execution is not None:
+                result["executed_program"] = production_execution
             if preview_evidence is not None:
                 result["preview_validation"] = preview_evidence
             if audio_mastering is not None:
@@ -1091,7 +1124,7 @@ class MediaStore:
                         original_id = production_timeline_id(job_id)
                         alternative_id = finishing_timeline_id(job_id)
                         timeline_id = refinement.get("selected_timeline_id")
-                        if (payload.get("policy_version") != COMPARISON_POLICY
+                        if (payload.get("policy_version") not in EVIDENCE_POLICIES
                                 or refinement.get("original_timeline_id") != original_id
                                 or refinement.get("alternative_timeline_id") != alternative_id
                                 or timeline_id not in (original_id, alternative_id)):

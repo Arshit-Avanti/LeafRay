@@ -247,12 +247,14 @@ def _edit(spec: CompositionSpec, op: EditOperation) -> None:
         }
         if isinstance(clip, VisualClip):
             changes["animation_offset"] = clip.animation_offset + op.offset
+            if clip.graphic is not None:
+                changes["source_frame"] = 0
         track.clips[index:index + 1] = [
             clip.model_copy(update={count_field: op.offset}), clip.model_copy(update=changes),
         ]
     elif isinstance(op, TrimVisual) and isinstance(clip, VisualClip):
         track.clips[index] = clip.model_copy(update={
-            "source_frame": op.source_frame, "frame_count": op.frame_count,
+            "source_frame": op.source_frame if clip.graphic is None else 0, "frame_count": op.frame_count,
             "animation_offset": clip.animation_offset + op.source_frame - clip.source_frame,
         })
     elif isinstance(op, MoveVisual) and isinstance(clip, VisualClip):

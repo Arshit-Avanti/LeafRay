@@ -371,6 +371,8 @@ class TimelineRepository:
         if isinstance(spec, CompositionSpec):
             for track in spec.video_tracks:
                 for clip in track.clips:
+                    if clip.graphic is not None:
+                        continue
                     asset = asset_rows.get(clip.asset_id)
                     if asset is None or not asset["has_video"]:
                         raise WorkerError(WorkerFailure.INVALID_INPUT)

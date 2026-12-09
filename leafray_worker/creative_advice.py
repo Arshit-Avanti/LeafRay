@@ -106,6 +106,7 @@ class GeminiFreeAdvice:
         self._closed = False
         self._lock = asyncio.Lock()
         self._transport = transport
+        self.diagnostic: str | None = None
 
     @property
     def available(self) -> bool:
@@ -116,6 +117,7 @@ class GeminiFreeAdvice:
 
     async def advise(self, signals: CreativeSignals) -> AdviceReceipt:
         async with self._lock:
+            self.diagnostic = None
             if not self.available:
                 raise WorkerError(WorkerFailure.DENIED)
             # Revalidate data to rule out subclasses carrying additional fields.
@@ -143,12 +145,17 @@ class GeminiFreeAdvice:
                         "POST", f"https://generativelanguage.googleapis.com/v1beta/models/{FREE_MODEL}:generateContent",
                         json=request, headers={"x-goog-api-key": key},
                     ) as response:
+                        if response.status_code != 200:
+                            self.diagnostic = f"http_{response.status_code}"
                         if response.status_code == 429:
                             self.revoke()
                             raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
                         if response.status_code in (401, 403):
                             self.revoke()
                             raise WorkerError(WorkerFailure.UNAUTHORIZED)
+                        if response.status_code in (400, 404):
+                            failure = WorkerFailure.INVALID_INPUT if response.status_code == 400 else WorkerFailure.NOT_FOUND
+                            raise WorkerError(failure)
                         if response.status_code != 200:
                             raise WorkerError(WorkerFailure.TASK_FAILED)
                         raw = bytearray()
@@ -161,18 +168,32 @@ class GeminiFreeAdvice:
                     raise WorkerError(WorkerFailure.DENIED)
                 message = json.loads(raw)
                 candidate = message["candidates"][0]
-                if candidate.get("finishReason") != "STOP":
+                finish = candidate.get("finishReason")
+                if finish != "STOP":
+                    self.diagnostic = {
+                        "MAX_TOKENS": "finish_max_tokens", "SAFETY": "finish_safety",
+                        "RECITATION": "finish_recitation",
+                    }.get(finish, "finish_unknown") if isinstance(finish, str) else "finish_unknown"
                     raise ValueError
                 parts = candidate["content"]["parts"]
                 text = "".join(part["text"] for part in parts if not part.get("thought") and "text" in part)
-                advice = validate_manual_advice(text)
+                try:
+                    advice = validate_manual_advice(text)
+                except WorkerError:
+                    self.diagnostic = "invalid_structured_output"
+                    raise
                 usage = message.get("usageMetadata", {})
                 tokens = (usage.get("promptTokenCount"), usage.get("candidatesTokenCount"))
                 if any(n is not None and (type(n) is not int or n < 0) for n in tokens):
                     raise ValueError
                 return AdviceReceipt(advice, "gemini-developer-api", FREE_MODEL, *tokens)
             except (TimeoutError, httpx.TimeoutException):
+                self.diagnostic = "deadline_exceeded"
                 raise WorkerError(WorkerFailure.TASK_TIMEOUT) from None
-            except (httpx.HTTPError, KeyError, TypeError, ValueError, IndexError, RecursionError, AttributeError):
+            except httpx.HTTPError:
+                self.diagnostic = "transport_error"
+                raise WorkerError(WorkerFailure.TASK_FAILED) from None
+            except (KeyError, TypeError, ValueError, IndexError, RecursionError, AttributeError):
+                self.diagnostic = self.diagnostic or "invalid_response"
                 raise WorkerError(WorkerFailure.TASK_FAILED) from None
 

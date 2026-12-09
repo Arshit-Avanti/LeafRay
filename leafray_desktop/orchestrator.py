@@ -233,8 +233,18 @@ class AutonomousRunCoordinator(QObject):
                 return
             self._checking = False
             self._poll_timer.stop()
+            acceptance = result.get("acceptance", {})
+            mode = {
+                "degraded_local": "Local editing mode",
+                "provided_program": "Supplied composition program",
+                "ai_driven": "AI-driven production",
+            }.get(acceptance.get("intelligence"))
+            decisions = [mode] if mode else []
+            if acceptance.get("creative") == "pending":
+                decisions.append("Creative review pending")
             self._run.update(
                 status="succeeded", headline="Your finished video is ready", progress=100,
+                decisions=decisions,
                 current_stage_key="delivery",
                 stages=self._stages("delivery", "succeeded", preview_only=self._run["preview_only"]),
                 timeline_id=result["timeline_id"], timeline_revision=result["timeline_revision"],

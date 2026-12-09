@@ -95,8 +95,8 @@ def _has_included_quota(payload: dict) -> bool:
         return False
 
 
-async def probe_included_antigravity(scratch_root: Path) -> dict:
-    """Make one operator-authorized nonce request. No project metadata is sent."""
+async def _request_included_text(scratch_root: Path, prompt: str, schema: dict) -> tuple[dict, int]:
+    """Run one included call for the operator's static synthetic probes."""
     check_data_root(scratch_root)
     binary = Path(os.environ["LOCALAPPDATA"]) / "agy" / "bin" / "agy.exe"
     with TemporaryDirectory(dir=scratch_root, prefix="cx01-agy-") as temporary:
@@ -114,24 +114,32 @@ async def probe_included_antigravity(scratch_root: Path) -> dict:
                 "read_file", "write_file", "read_url", "execute_url", "command", "unsandboxed", "mcp",
             )]},
         }), encoding="utf-8")
-        nonce = "leafray-" + secrets.token_hex(8)
-        schema = json.dumps({"type": "object", "properties": {"nonce": {"type": "string", "enum": [nonce]}},
-                             "required": ["nonce"], "additionalProperties": False})
         answer = await _invoke(binary, work, [
             "--settings", str(settings), "--disable-slash-commands", "--model", MODEL,
-            "--effort", "low", "--print-timeout", "110s", "--output-format", "json", "--json-schema", schema,
-            "--log-file", str(work / "runtime.log"), "--print",
-            f"Return exactly the required JSON object with nonce {nonce}. Use zero tools.",
+            "--effort", "low", "--print-timeout", "110s", "--output-format", "json",
+            "--json-schema", json.dumps(schema), "--log-file", str(work / "runtime.log"),
+            "--print", prompt,
         ], 125)
         raw = answer.get("structured_output", answer.get("response"))
         try:
             response = json.loads(raw) if isinstance(raw, str) else raw
         except (ValueError, RecursionError):
             raise WorkerError(WorkerFailure.INVALID_INPUT) from None
-        if response != {"nonce": nonce}:
-            raise WorkerError(WorkerFailure.INVALID_INPUT)
         usage = answer.get("usage")
-        if not isinstance(usage, dict) or type(usage.get("output_tokens")) is not int or usage["output_tokens"] <= 0:
+        if (not isinstance(response, dict) or not isinstance(usage, dict)
+                or type(usage.get("output_tokens")) is not int or usage["output_tokens"] <= 0):
             raise WorkerError(WorkerFailure.INVALID_INPUT)
-        return {"model": MODEL, "nonce_verified": True, "included_quota": True,
-                "output_tokens": usage["output_tokens"]}
+        return response, usage["output_tokens"]
+
+
+async def probe_included_antigravity(scratch_root: Path) -> dict:
+    """Make one operator-authorized nonce request. No project metadata is sent."""
+    nonce = "leafray-" + secrets.token_hex(8)
+    schema = {"type": "object", "properties": {"nonce": {"type": "string", "enum": [nonce]}},
+              "required": ["nonce"], "additionalProperties": False}
+    response, tokens = await _request_included_text(
+        scratch_root, f"Return exactly the required JSON object with nonce {nonce}. Use zero tools.", schema,
+    )
+    if response != {"nonce": nonce}:
+        raise WorkerError(WorkerFailure.INVALID_INPUT)
+    return {"model": MODEL, "nonce_verified": True, "included_quota": True, "output_tokens": tokens}

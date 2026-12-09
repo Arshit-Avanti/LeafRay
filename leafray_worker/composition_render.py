@@ -48,11 +48,15 @@ def _even(value: float) -> int:
     return max(2, 2 * round(value / 2))
 
 
-def _visual_filters(clip: VisualClip, record: dict, rate: str, timebase: str, width: int, height: int,
+def _visual_filters(clip: VisualClip, record: dict | None, rate: str, timebase: str, width: int, height: int,
                     source: str, index: int):
     t, a = clip.transform, clip.animation
     chain = []
-    if record["asset_kind"] == "image":
+    w, h = _even(width * t.box_width), _even(height * t.box_height)
+    if clip.graphic is not None:
+        source = f"color=c=0x{clip.graphic.fill}:s={w}x{h}:r={rate},"
+        source_frame = 0
+    elif record["asset_kind"] == "image":
         chain.extend(["loop=loop=-1:size=1:start=0", f"settb={timebase}", "setpts=N"])
         source_frame = 0
     else:
@@ -68,8 +72,12 @@ def _visual_filters(clip: VisualClip, record: dict, rate: str, timebase: str, wi
             f"crop=w=max(1\\,floor(iw*{number(c.width)})):h=max(1\\,floor(ih*{number(c.height)}))"
             f":x=floor(iw*{number(c.x)}):y=floor(ih*{number(c.y)}):exact=1"
         )
-    w, h = _even(width * t.box_width), _even(height * t.box_height)
-    if t.fit == "fit":
+    if clip.graphic is not None:
+        if clip.graphic.shape == "ellipse":
+            # Supersampling is deliberately omitted. Use fractional edge alpha on the pixel grid.
+            chain.append("geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
+                         "a='255*clip((1-sqrt(pow((2*X+1)/W-1,2)+pow((2*Y+1)/H-1,2)))*min(W,H)/2,0,1)'")
+    elif t.fit == "fit":
         chain.extend([
             f"scale=w={w}:h={h}:force_original_aspect_ratio=decrease:reset_sar=1",
             f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black@0",
@@ -172,11 +180,15 @@ def compile_composition(spec: CompositionSpec, records: dict, *, mode: str, enco
         if not layer.visible:
             continue
         for clip in layer.clips:
-            source = input_label(clip.asset_id, "v")
-            if _vp9_clip_with_possible_alpha(records[clip.asset_id]):
-                vp9_visual_inputs.add(clip.asset_id)
+            source = ""
+            record = None
+            if clip.asset_id is not None:
+                source = input_label(clip.asset_id, "v")
+                record = records[clip.asset_id]
+                if _vp9_clip_with_possible_alpha(record):
+                    vp9_visual_inputs.add(clip.asset_id)
             clip_filters, overlay, pixels = _visual_filters(
-                clip, records[clip.asset_id], rate, timebase, width, height, source, video_index,
+                clip, record, rate, timebase, width, height, source, video_index,
             )
             filters.extend(clip_filters)
             filters.append(f"[v{video_index}][clip{video_index}]{overlay}[v{video_index+1}]")

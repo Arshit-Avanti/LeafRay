@@ -207,6 +207,14 @@ class PreviewRefinementTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(renderer.call_args.kwargs["publish"])
                 self.assertEqual(renderer.call_args.kwargs["revision"], 1)
 
+        renderer.side_effect = [preview("better-metric", [])]
+        timeline, selected, receipt = await compare_preview_finishing(
+            ctx, timelines, plan, baseline, "local-director-4",
+        )
+        self.assertIs(timeline, plan)
+        self.assertIs(selected, baseline)
+        self.assertEqual(receipt["decision"], "preserve_valid_original_creative_evidence_incomplete")
+
     async def test_preferred_preview_revision_survives_worker_publication(self):
         with TemporaryDirectory(dir=TEMP_BASE, prefix="cx01-selected-preview-") as folder:
             root = Path(folder)
@@ -219,7 +227,8 @@ class PreviewRefinementTests(unittest.IsolatedAsyncioTestCase):
                 "asset_ids": [asset["asset_id"]], "prefer_qsv": False,
                 "intent": {"template_id": "commercial-ads", "target_duration_seconds": 3, "brand_name": "Fixture Brand"},
             })
-            job = submit_production(worker, "demo", request, "compare-finishing")
+            with patch("leafray_worker.production.POLICY_VERSION", "local-director-3"):
+                job = submit_production(worker, "demo", request, "compare-finishing")
             count = 0
 
             async def inject_baseline_observation(source, *, cancel=None):
@@ -337,12 +346,15 @@ class DesktopProductionTests(unittest.TestCase):
                     result = latest["job"]["result"]
                     self.assertEqual((result["width"], result["height"]), geometry)
                     self.assertEqual(result["timeline_revision"], 1)
+                    self.assertEqual(run["decisions"], ["Local editing mode", "Creative review pending"])
+                    self.assertEqual(result["acceptance"]["creative"], "pending")
                     self.assertTrue(result["content_inspection"]["strict_decode"])
                     self.assertTrue(result["preview_validation"]["content_inspection"]["strict_decode"])
                     self.assertIsNotNone(result["content_inspection"]["integrated_loudness_lufs"])
                     self.assertEqual(result["audio_mastering"]["strategy"], "preview_measured_bounded_gain")
                     self.assertEqual(result["production_plan"]["instruction_source"], "brief")
-                    self.assertEqual(result["production_plan"]["policy_version"], "local-director-3")
+                    self.assertEqual(result["production_plan"]["policy_version"], "local-director-4")
+                    self.assertIn("exact_video_frame_grid", result["validation"])
                     self.assertEqual(len(result["production_plan"]["storyboard"]), 2)
                     self.assertTrue(all(s["transition_ms"] == 0 for s in result["production_plan"]["storyboard"]))
                     if aspect == "9:16":
@@ -399,6 +411,16 @@ class ProviderBoundaryTests(unittest.IsolatedAsyncioTestCase):
         body = json.loads(sent[0].content)
         self.assertNotIn("tools", body)
         self.assertEqual(body["generationConfig"]["thinkingConfig"], {"thinkingLevel": "low"})
+
+        async def rejected_request(request):
+            return httpx.Response(400, json={"error": {"message": "untrusted provider payload"}})
+
+        rejected = GeminiFreeAdvice(grant, transport=httpx.MockTransport(rejected_request))
+        with patch("leafray_worker.creative_advice.read_windows_key", return_value="synthetic-key"):
+            with self.assertRaises(WorkerError) as context:
+                await rejected.advise(signals)
+        self.assertEqual(context.exception.failure, WorkerFailure.INVALID_INPUT)
+        self.assertEqual(rejected.diagnostic, "http_400")
         with self.assertRaises(WorkerError):
             validate_manual_advice('{"pacing":"brisk","command":"do anything"}')
 
