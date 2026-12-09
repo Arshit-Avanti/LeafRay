@@ -114,11 +114,21 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
         )
 
 
-def production_status(worker, project_id: str, job_id: str) -> dict:
+def production_status(worker, project_id: str, job_id: str | None = None) -> dict:
     with worker.db.read_connection() as conn:
+        if job_id is None:
+            latest = conn.execute(
+                "SELECT job_id FROM jobs WHERE project_id=? AND task_type=? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1", (project_id, PRODUCTION_TASK),
+            ).fetchone()
+            if latest is None:
+                return {"job": None}
+            job_id = latest["job_id"]
         job = worker.scheduler._get_job_in_conn(conn, job_id, include_events=False)
         if job["project_id"] != project_id or job["task_type"] != PRODUCTION_TASK:
             raise WorkerError(WorkerFailure.NOT_FOUND)
+        payload = conn.execute("SELECT payload_json FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+        intent = json.loads(payload["payload_json"])["intent"]
         prerequisites = [
             worker.scheduler._get_job_in_conn(conn, dep_id, include_events=False)
             for dep_id in job["depends_on"]
@@ -137,6 +147,8 @@ def production_status(worker, project_id: str, job_id: str) -> dict:
         stage = "footage_analysis" if analysis_progress < 1 else "waiting_for_render"
     return {
         "job": job, "stage": stage, "progress": 0.45 * analysis_progress + 0.55 * job["progress"],
+        "aspect_ratio": intent["aspect_ratio"],
+        "mode": "preview" if intent["render_quality_preset"] == "preview" else "final",
         "analysis": [{"job_id": j["job_id"], "status": j["status"], "error_code": j["error_code"]}
                      for j in prerequisites],
     }
@@ -370,6 +382,16 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
     mode = "preview" if payload.intent.render_quality_preset == "preview" else "final"
     preview = None
     if mode == "final":
+        simplified_id = production_timeline_id(ctx.job_id, simplified=True)
+        try:
+            prior_refinement = timelines.get_timeline(ctx.project_id, simplified_id, 1)
+        except WorkerError as exc:
+            if exc.failure != WorkerFailure.NOT_FOUND:
+                raise
+            prior_refinement = None
+        if prior_refinement is not None:
+            timeline_id, timeline = simplified_id, prior_refinement
+
         await ctx.report_progress(0.10, "rendering_preview")
         preview_ctx = replace(ctx, report_progress=preview_progress)
         try:
@@ -382,11 +404,11 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
             has_optional_edit = spec.intro_accent is not None or any(
                 clip.transition_in.duration_ms for clip in spec.video_tracks[0].clips
             )
-            if not has_optional_edit or exc.failure not in (
+            if prior_refinement is not None or not has_optional_edit or exc.failure not in (
                 WorkerFailure.INVALID_INPUT, WorkerFailure.TASK_FAILED, WorkerFailure.RESOURCE_BLOCKED
             ):
                 raise
-            timeline_id = production_timeline_id(ctx.job_id, simplified=True)
+            timeline_id = simplified_id
             timeline = timelines.create_timeline(
                 project_id=ctx.project_id, name=timeline["name"] + " (simplified)",
                 sequence=simplified_sequence(spec, exc.failure), timeline_id=timeline_id, actor=POLICY_VERSION,

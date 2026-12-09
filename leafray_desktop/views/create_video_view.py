@@ -39,7 +39,7 @@ class StudioCreationView(QWidget):
 
     import_files_requested = Signal(list)
     save_intent_requested = Signal(dict)
-    create_video_requested = Signal(dict)
+    prepare_timeline_requested = Signal(dict)
     analyze_asset_requested = Signal(str)
     open_library_requested = Signal()
 
@@ -48,7 +48,6 @@ class StudioCreationView(QWidget):
         self._thumb_cache = thumb_cache
         self._fixed_aspect = fixed_aspect
         self._mode = "edit"
-        self._production_busy = False
         self._templates: list[dict[str, Any]] = []
         self._niches: dict[str, list[str]] = {}
         self._selected_template_id = "viral-shorts" if fixed_aspect == "9:16" else "ai-auto-director"
@@ -154,7 +153,8 @@ class StudioCreationView(QWidget):
         s2_lay.addWidget(self._prompt_edit)
 
         self._capability_note = QLabel(
-            "Local editing uses the selected template and footage analysis. Try “fast pacing,” “slow pacing,” or “no transitions.”"
+            "Honest Studio Scope: Your instructions, automatic-niche preference, and template choice are saved cleanly. "
+            "Autonomous AI cut assembly and generative video synthesis are in active development — preparing a sequence opens manual timeline & local QSV/CPU rendering today."
         )
         self._capability_note.setObjectName("CaptionText")
         self._capability_note.setWordWrap(True)
@@ -267,16 +267,13 @@ class StudioCreationView(QWidget):
         self._save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._save_btn.clicked.connect(lambda: self.save_intent_requested.emit(self.collect_intent()))
 
-        self._prep_btn = QPushButton("Create Video")
+        self._prep_btn = QPushButton("Create && Open Sequence")
         self._prep_btn.setObjectName("PrimaryPill")
         self._prep_btn.setIcon(svg_icon("arrow_right", "#FFFFFF", 15))
         self._prep_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._prep_btn.clicked.connect(lambda: self.create_video_requested.emit(self.collect_intent()))
+        self._prep_btn.clicked.connect(lambda: self.prepare_timeline_requested.emit(self.collect_intent()))
 
-        self._production_status = QLabel()
-        self._production_status.setObjectName("CaptionText")
-        self._production_status.setWordWrap(True)
-        actions.addWidget(self._production_status, 1)
+        actions.addStretch(1)
         actions.addWidget(self._save_btn)
         actions.addWidget(self._prep_btn)
         self._lay.addLayout(actions)
@@ -287,19 +284,8 @@ class StudioCreationView(QWidget):
     def set_mode(self, mode: str) -> None:
         self._mode_switch.set_current(mode, emit=True)
 
-    def show_production_status(self, message: str, *, busy: bool = False) -> None:
-        self._production_busy = busy
-        self._production_status.setText(message)
-        self._prep_btn.setEnabled(not busy and self._mode == "edit")
-
     def _on_mode_changed(self, mode: str) -> None:
         self._mode = mode
-        self._prep_btn.setEnabled(mode == "edit" and not self._production_busy)
-        self._capability_note.setText(
-            "Generative video requires an authorized provider."
-            if mode == "generate"
-            else "Local editing uses the selected template and footage analysis. Try “fast pacing,” “slow pacing,” or “no transitions.”"
-        )
         if mode == "generate":
             self._s1_title.setText("1 · Reference Assets (Optional for Generation)")
             self._s2_title.setText("2 · Video Generation Concept")

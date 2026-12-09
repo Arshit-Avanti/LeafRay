@@ -1043,7 +1043,12 @@ class MediaStore:
                 if row["task_type"] == PRODUCTION_TASK:
                     simplified = "preview_refinement" in result
                     timeline_id = production_timeline_id(job_id, simplified=simplified)
-                    timeline = TimelineRepository(self.db).get_timeline(row["project_id"], timeline_id, 1)
+                    try:
+                        timeline = TimelineRepository(self.db).get_timeline(row["project_id"], timeline_id, 1)
+                    except WorkerError as exc:
+                        if exc.failure == WorkerFailure.NOT_FOUND:
+                            raise WorkerError(WorkerFailure.DENIED) from None
+                        raise
                     quality = json.loads(row["payload_json"])["intent"]["render_quality_preset"]
                     if (
                         result.get("timeline_id") != timeline_id

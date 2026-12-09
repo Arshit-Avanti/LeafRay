@@ -527,6 +527,10 @@ def _dispatch_desktop_request(
         request = ProductionRequest.model_validate(p.model_dump(exclude={"project_id", "request_id"}))
         return {"job": submit_production(worker, p.project_id, request, p.request_id)}, True
 
+    if method == "production_latest":
+        p = _validate(ProjectIdParams, raw)
+        return production_status(worker, p.project_id), True
+
     if method == "production_get":
         p = _validate(JobIdParams, raw)
         return production_status(worker, p.project_id, p.job_id), True

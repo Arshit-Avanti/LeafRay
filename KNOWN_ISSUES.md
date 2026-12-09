@@ -30,5 +30,5 @@
 
 ## Assignment 04 desktop shell
 
-- **VERIFIED boundary** Windows Qt desktop app requires explicit media-handle release (`QMediaPlayer.setSource(QUrl())`) on shutdown to prevent `WinError 32` cleanup locks; wired cleanly into `MainWindow.closeEvent`.
-- **UNVERIFIED** Long-duration >1080p consumer footage drag-and-drop stress testing and standalone signed `.exe` installer packaging (currently launched via `leafray_desktop_app.py` with the isolated Python 3.12 PySide6 environment). [Assignment 04 report](ASSIGNMENT_04_REPORT.md)
+- **VERIFIED boundary** Windows Qt desktop app requires explicit media-handle release (`VideoPreviewPlayer.release_handles()` detaching `QVideoSink`/`QAudioOutput` + `QUrl()`) on shutdown to prevent `WinError 32` cleanup locks; wired cleanly into `MainWindow.closeEvent`.
+- **UNVERIFIED** Long-duration >1080p consumer footage drag-and-drop stress testing, standalone signed `.exe` installer packaging, and AG-02 autonomous creative AI / generative / YouTube OAuth execution (honestly marked `Planned (Codex)` / `Unavailable` until AG-02). [Assignment 04 report](ASSIGNMENT_04_REPORT.md)

@@ -15,7 +15,7 @@ from leafray_desktop.main_window import MainWindow
 from leafray_worker.creative_advice import CreativeSignals, FreeTierGrant, GeminiFreeAdvice, validate_manual_advice
 from leafray_worker.errors import WorkerError, WorkerFailure
 from leafray_worker.production import (
-    PRODUCTION_TASK, ProductionRequest, production_status, submit_production,
+    PRODUCTION_TASK, ProductionRequest, production_status, production_timeline_id, submit_production,
 )
 from leafray_worker.worker import LeafRayWorker
 from test_assignment04 import TEMP_BASE, _get_qapp, _make_clip
@@ -85,6 +85,48 @@ class ProductionGraphTests(unittest.TestCase):
                 reopened.shutdown_sync()
 
 
+class PreviewRefinementTests(unittest.IsolatedAsyncioTestCase):
+    async def test_one_technical_preview_retry_retains_original_edit(self):
+        with TemporaryDirectory(dir=TEMP_BASE, prefix="cx01-refine-") as temp:
+            root = Path(temp)
+            worker = LeafRayWorker(data_root=root / "data")
+            worker.repo.create_project(
+                project_id="demo", name="Refinement", workspace_root=worker.data_root / "projects" / "demo",
+            )
+            asset = await worker.media.import_file("demo", _make_clip(root / "fixture.mp4"))
+            req = ProductionRequest.model_validate({
+                "asset_ids": [asset["asset_id"]], "prefer_qsv": False,
+                "intent": {"template_id": "commercial-ads", "target_duration_seconds": 3},
+            })
+            job = submit_production(worker, "demo", req, "test-preview-refinement")
+            encode = worker.media.encode_timeline
+            fault_injected = False
+
+            async def fail_first_preview(input_files, plan, dest, cancel, **options):
+                nonlocal fault_injected
+                if plan.mode == "preview" and not fault_injected:
+                    fault_injected = True
+                    raise WorkerError(WorkerFailure.TASK_FAILED)
+                await encode(input_files, plan, dest, cancel, **options)
+
+            worker.startup()
+            try:
+                with patch.object(worker.media, "encode_timeline", side_effect=fail_first_preview):
+                    await worker.drain_until_idle(timeout_seconds=75)
+                state = production_status(worker, "demo", job["job_id"])["job"]
+                self.assertTrue(fault_injected)
+                self.assertEqual(state["status"], "succeeded", state)
+                result = state["result"]
+                self.assertEqual(result["preview_refinement"]["strategy"], "hard_cuts_without_intro_accent")
+                self.assertIsNone(result["applied_finishing"]["intro_accent"])
+                self.assertEqual(result["timeline_id"], production_timeline_id(job["job_id"], simplified=True))
+                original = worker.timelines.get_timeline("demo", production_timeline_id(job["job_id"]), 1)
+                self.assertEqual(original["spec"]["intro_accent"], "2DD4BF")
+                self.assertTrue(result["content_inspection"]["strict_decode"])
+            finally:
+                worker.shutdown_sync()
+
+
 class DesktopProductionTests(unittest.TestCase):
     def test_create_video_in_both_studios_with_live_worker_and_local_export(self):
         app = _get_qapp()
@@ -100,26 +142,32 @@ class DesktopProductionTests(unittest.TestCase):
             win = MainWindow(data_root=root / "data")
             try:
                 self.assertTrue(win._bridge.is_connected)
-                for aspect, template, geometry, studio in (
-                    ("9:16", "commercial-ads", (1080, 1920), win._vertical_view),
-                    ("16:9", "podcast", (1920, 1080), win._landscape_view),
+                studio = win._studio_view
+                for aspect, template, geometry in (
+                    ("9:16", "commercial-ads", (1080, 1920)),
+                    ("16:9", "podcast", (1920, 1080)),
                 ):
+                    win._coordinator.reset_to_idle()
                     win._enter_studio(aspect, "edit")
                     if not win._assets:
                         studio.import_files_requested.emit([str(path) for path in fixtures])
                         wait_for(lambda: len(win._assets) == 2, app)
                     pid = win._active_project_id
-                    existing = {job["job_id"] for job in win._jobs}
                     studio.select_template(template)
                     studio._prompt_edit.setPlainText("Fast pacing, no transitions.")
-                    studio._prep_btn.click()
-                    job = wait_for(lambda: next((
-                        j for j in win._jobs
-                        if j["project_id"] == pid and j["task_type"] == PRODUCTION_TASK
-                        and j["job_id"] not in existing and j["status"] in ("succeeded", "failed", "interrupted")
-                    ), None), app)
-                    self.assertEqual(job["status"], "succeeded", job)
-                    result = job["result"]
+                    expected_accent = studio.collect_intent()["brand_accent_hex"][1:]
+                    studio._create_btn.click()
+
+                    def terminal_state():
+                        run = win._coordinator.snapshot()
+                        return run if run["status"] in ("succeeded", "failed", "cancelled") else None
+
+                    run = wait_for(terminal_state, app)
+                    self.assertEqual(run["status"], "succeeded", run)
+                    latest = win._bridge.call_sync("production_latest", {"project_id": pid})
+                    self.assertEqual(latest["job"]["task_type"], PRODUCTION_TASK)
+                    self.assertEqual(latest["job"]["job_id"], run["active_job_id"])
+                    result = latest["job"]["result"]
                     self.assertEqual((result["width"], result["height"]), geometry)
                     self.assertEqual(result["timeline_revision"], 1)
                     self.assertTrue(result["content_inspection"]["strict_decode"])
@@ -128,7 +176,7 @@ class DesktopProductionTests(unittest.TestCase):
                     self.assertEqual(len(result["production_plan"]["storyboard"]), 2)
                     self.assertTrue(all(s["transition_ms"] == 0 for s in result["production_plan"]["storyboard"]))
                     if aspect == "9:16":
-                        self.assertEqual(result["applied_finishing"]["intro_accent"], "2DD4BF")
+                        self.assertEqual(result["applied_finishing"]["intro_accent"], expected_accent)
                     copied = root / f"export-{aspect.replace(':', '-')}.mp4"
                     params = {"project_id": pid, "artifact_id": result["artifact_id"], "dest_path": str(copied)}
                     receipt = win._bridge.call_sync("artifact_export_copy", params)
