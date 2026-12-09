@@ -77,6 +77,12 @@ def _visual_filters(clip: VisualClip, record: dict | None, rate: str, timebase: 
             # Supersampling is deliberately omitted. Use fractional edge alpha on the pixel grid.
             chain.append("geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
                          "a='255*clip((1-sqrt(pow((2*X+1)/W-1,2)+pow((2*Y+1)/H-1,2)))*min(W,H)/2,0,1)'")
+        elif clip.graphic.shape == "vignette":
+            chain.append("geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
+                         "a='255*clip(pow(sqrt(pow((2*X+1)/W-1,2)+pow((2*Y+1)/H-1,2))/1.25,2.2),0,1)'")
+        elif clip.graphic.shape == "letterbox":
+            chain.append("geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
+                         "a='255*if(lt(Y,H*0.11)+gt(Y,H*0.89),1,0)'")
     elif t.fit == "fit":
         chain.extend([
             f"scale=w={w}:h={h}:force_original_aspect_ratio=decrease:reset_sar=1",
@@ -89,6 +95,13 @@ def _visual_filters(clip: VisualClip, record: dict | None, rate: str, timebase: 
         ])
     else:
         chain.extend([f"scale={w}:{h}", "setsar=1"])
+    if clip.graphic is None:
+        if t.brightness != 0.0 or t.contrast != 1.0 or t.saturation != 1.0:
+            chain.append(
+                f"eq=brightness={number(t.brightness)}:contrast={number(t.contrast)}:saturation={number(t.saturation)}"
+            )
+        if t.sharpen > 0.0:
+            chain.append(f"unsharp=5:5:{number(t.sharpen)}:5:5:0.0")
 
     scale = curve(a.scale, "value", t.scale, f"(n+({clip.animation_offset}))")
     if scale != "1":

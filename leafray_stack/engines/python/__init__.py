@@ -4,6 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 import shutil
+import subprocess
+import sys
+
+SAFE_SUBPROCESS_KWARGS: dict = {
+    "stdin": subprocess.DEVNULL,
+    **({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}),
+}
 
 AG02_DATA_ROOT = Path(r"D:\LeafRayData\ag02")
 STACK_ROOT = Path(__file__).resolve().parents[2]

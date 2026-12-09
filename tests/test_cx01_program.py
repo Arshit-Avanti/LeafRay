@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from pydantic import ValidationError
 
@@ -108,10 +109,11 @@ class ProgramRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 project_id="demo", name="VFR grid", workspace_root=worker.data_root / "projects" / "demo",
             )
             assets = [(await worker.media.import_file("demo", x))["asset_id"] for x in (first, second)]
-            job = submit_production(worker, "demo", ProductionRequest.model_validate({
-                "asset_ids": assets, "prefer_qsv": False,
-                "intent": {"render_quality_preset": "preview", "target_duration_seconds": 9},
-            }), "vfr")
+            with patch("leafray_worker.production.POLICY_VERSION", "local-director-4"):
+                job = submit_production(worker, "demo", ProductionRequest.model_validate({
+                    "asset_ids": assets, "prefer_qsv": False,
+                    "intent": {"render_quality_preset": "preview", "target_duration_seconds": 9},
+                }), "vfr")
             worker.startup()
             try:
                 await worker.drain_until_idle(timeout_seconds=90)

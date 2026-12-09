@@ -136,33 +136,52 @@ class GeminiFreeAdvice:
                     "thinkingConfig": {"thinkingLevel": "low"},
                 },
             }
-            try:
-                async with asyncio.timeout(15), httpx.AsyncClient(
-                    timeout=httpx.Timeout(10.0, connect=4.0),
-                    follow_redirects=False, trust_env=False, transport=self._transport,
-                ) as client:
-                    async with client.stream(
-                        "POST", f"https://generativelanguage.googleapis.com/v1beta/models/{FREE_MODEL}:generateContent",
-                        json=request, headers={"x-goog-api-key": key},
-                    ) as response:
-                        if response.status_code != 200:
-                            self.diagnostic = f"http_{response.status_code}"
-                        if response.status_code == 429:
-                            self.revoke()
-                            raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
-                        if response.status_code in (401, 403):
-                            self.revoke()
-                            raise WorkerError(WorkerFailure.UNAUTHORIZED)
-                        if response.status_code in (400, 404):
-                            failure = WorkerFailure.INVALID_INPUT if response.status_code == 400 else WorkerFailure.NOT_FOUND
-                            raise WorkerError(failure)
-                        if response.status_code != 200:
-                            raise WorkerError(WorkerFailure.TASK_FAILED)
-                        raw = bytearray()
-                        async for data in response.aiter_bytes(chunk_size=8192):
-                            if len(raw) + len(data) > MAX_RESPONSE_BYTES:
+            max_tries = 3 if self._transport is None else 1
+            for retry_idx in range(max_tries):
+                try:
+                    async with asyncio.timeout(15), httpx.AsyncClient(
+                        timeout=httpx.Timeout(10.0, connect=4.0),
+                        follow_redirects=False, trust_env=False, transport=self._transport,
+                    ) as client:
+                        async with client.stream(
+                            "POST", f"https://generativelanguage.googleapis.com/v1beta/models/{FREE_MODEL}:generateContent",
+                            json=request, headers={"x-goog-api-key": key},
+                        ) as response:
+                            if response.status_code != 200:
+                                self.diagnostic = f"http_{response.status_code}"
+                            if response.status_code == 503 and retry_idx + 1 < max_tries:
+                                await asyncio.sleep(0.8 * (retry_idx + 1))
+                                continue
+                            if response.status_code == 429:
+                                self.revoke()
                                 raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
-                            raw.extend(data)
+                            if response.status_code in (401, 403):
+                                self.revoke()
+                                raise WorkerError(WorkerFailure.UNAUTHORIZED)
+                            if response.status_code in (400, 404):
+                                failure = WorkerFailure.INVALID_INPUT if response.status_code == 400 else WorkerFailure.NOT_FOUND
+                                raise WorkerError(failure)
+                            if response.status_code != 200:
+                                raise WorkerError(WorkerFailure.TASK_FAILED)
+                            raw = bytearray()
+                            async for data in response.aiter_bytes(chunk_size=8192):
+                                if len(raw) + len(data) > MAX_RESPONSE_BYTES:
+                                    raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
+                                raw.extend(data)
+                            break
+                except (TimeoutError, httpx.TimeoutException):
+                    if retry_idx + 1 < max_tries:
+                        await asyncio.sleep(0.8 * (retry_idx + 1))
+                        continue
+                    self.diagnostic = "deadline_exceeded"
+                    raise WorkerError(WorkerFailure.TASK_TIMEOUT) from None
+                except httpx.HTTPError:
+                    if retry_idx + 1 < max_tries:
+                        await asyncio.sleep(0.8 * (retry_idx + 1))
+                        continue
+                    self.diagnostic = "transport_error"
+                    raise WorkerError(WorkerFailure.TASK_FAILED) from None
+            try:
 
                 if self._closed or not self.grant.valid():
                     raise WorkerError(WorkerFailure.DENIED)
@@ -187,12 +206,6 @@ class GeminiFreeAdvice:
                 if any(n is not None and (type(n) is not int or n < 0) for n in tokens):
                     raise ValueError
                 return AdviceReceipt(advice, "gemini-developer-api", FREE_MODEL, *tokens)
-            except (TimeoutError, httpx.TimeoutException):
-                self.diagnostic = "deadline_exceeded"
-                raise WorkerError(WorkerFailure.TASK_TIMEOUT) from None
-            except httpx.HTTPError:
-                self.diagnostic = "transport_error"
-                raise WorkerError(WorkerFailure.TASK_FAILED) from None
             except (KeyError, TypeError, ValueError, IndexError, RecursionError, AttributeError):
                 self.diagnostic = self.diagnostic or "invalid_response"
                 raise WorkerError(WorkerFailure.TASK_FAILED) from None

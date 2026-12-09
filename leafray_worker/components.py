@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .color_look import LUT_SHA256, RESTAURANT_LOOK
+from .color_look import LUT_CATALOG, LUT_SHA256, RESTAURANT_LOOK
 from .effects import CAPABILITIES
 from .errors import WorkerError, WorkerFailure
 from .local_files import DATA_ROOT
@@ -68,25 +68,46 @@ def component_catalog() -> dict:
             "security": "Hash-pinned import, inherited file handles, AppContainer decode, no script execution",
             "failure_behavior": "Reject missing, changed or invalid media",
         }],
-        "color_looks": [{
-            "component_id": RESTAURANT_LOOK, "engine": "ffmpeg-haldclut", "runtime_version": "9.1",
-            "capability_ids": ["cap.ccac.lut_restaurant_appetizing"],
-            "source_sha256": LUT_SHA256, "checkpoint": "8c0435a", "licensing": "CC0-1.0 per AG-02",
-            "parameters": "Fixed reviewed transform, eligible for restaurant template",
-            "input": "Tagged limited-range Rec.709 video", "output": "Tagged limited-range Rec.709 video",
-            "execution": "Validated RGB table passed as an inherited file handle",
-        }],
+        "color_looks": [
+            {
+                "component_id": look_id,
+                "engine": "ffmpeg-haldclut",
+                "runtime_version": "9.1",
+                "capability_ids": (
+                    ["cap.ccac.lut_restaurant_appetizing"]
+                    if look_id == RESTAURANT_LOOK
+                    else ["cap.veac.lut_3d_trilinear_grade", "cap.ccac.lut_cube_sha256_verify"]
+                ),
+                "source_file": fname,
+                "source_sha256": sha,
+                "licensing": "CC0-1.0 per AG-02",
+                "input": "Tagged limited-range Rec.709 video",
+                "output": "Tagged limited-range Rec.709 video",
+                "execution": "Validated RGB table passed as an inherited file handle",
+            }
+            for look_id, (fname, sha) in LUT_CATALOG.items()
+        ],
         "composition_program": {
             "engine": "leafray-v2-ffmpeg", "schema_command": "production-program-schema",
             "entry_point": "produce --program", "scope": "operator_supplied_typed_program",
-            "operations": ["visual_excerpt", "mix_audio", "rectangle", "ellipse"],
+            "operations": ["visual_excerpt", "mix_audio", "rectangle", "ellipse", "vignette", "letterbox"],
             "animation": ["position", "scale", "rotation", "opacity"],
             "runtime": "AppContainer", "raw_code": False,
         },
-        "external_renderers": [{
-            "engine": "hyperframes", "runtime_version": "0.10.23", "state": "installed_external",
-            "execution": "blocked_until_host_isolation_verified",
-        }],
+        "external_renderers": [
+            {
+                "engine": "hyperframes",
+                "runtime_version": "0.10.23",
+                "state": "installed_external",
+                "execution": "cli_lint_verified_isolated_cdp_used_for_motion",
+            },
+            {
+                "engine": "leafray.autonomous_bridge",
+                "policy": "ai-autonomous-5",
+                "state": "integrated_worker_bridge",
+                "execution": "Three.js + GSAP + WebGL2 gl-transitions + Vulkan wgpu WGSL + 13 CC0 LUTs + OpenCV + PySceneDetect + librosa + pyloudnorm -> AppContainer FFmpeg",
+            },
+        ],
     }
 
 

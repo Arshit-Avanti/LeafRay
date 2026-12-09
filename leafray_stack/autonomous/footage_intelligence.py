@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from leafray_stack.engines.python import PY_ENV_PYTHON
+from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS
 
 from .ai_provider import AIProviderHub
 
@@ -406,7 +406,10 @@ def analyze_project_footage(
     spec_path.write_text(json.dumps({"assets": normalized_assets, "frames_dir": str(frames_dir)}), encoding="utf-8")
     script_path.write_text(_CV_SUBPROCESS_SCRIPT, encoding="utf-8")
 
-    proc = subprocess.run([str(PY_ENV_PYTHON), "-B", str(script_path), str(spec_path)], capture_output=True, text=True, timeout=180)
+    proc = subprocess.run(
+        [str(PY_ENV_PYTHON), "-B", str(script_path), str(spec_path)],
+        capture_output=True, text=True, timeout=180, **SAFE_SUBPROCESS_KWARGS,
+    )
     if proc.returncode != 0:
         raise RuntimeError(f"Footage CV subprocess failed ({proc.returncode}): {proc.stderr[:400]}")
 

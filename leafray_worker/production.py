@@ -29,9 +29,12 @@ LEGACY_POLICY = "local-director-1"
 FINISHING_POLICY = "local-director-2"
 COMPARISON_POLICY = "local-director-3"
 FRAME_GRID_POLICY = "local-director-4"
-POLICY_VERSION = FRAME_GRID_POLICY
-EVIDENCE_POLICIES = (COMPARISON_POLICY, FRAME_GRID_POLICY)
-DirectorPolicy = Literal["local-director-1", "local-director-2", "local-director-3", "local-director-4"]
+AI_AUTONOMOUS_POLICY = "ai-autonomous-5"
+POLICY_VERSION = AI_AUTONOMOUS_POLICY
+EVIDENCE_POLICIES = (COMPARISON_POLICY, FRAME_GRID_POLICY, AI_AUTONOMOUS_POLICY)
+DirectorPolicy = Literal[
+    "local-director-1", "local-director-2", "local-director-3", "local-director-4", "ai-autonomous-5"
+]
 MAX_ASSETS = 8
 
 # Chronology-sensitive formats preserve the supplied asset order and continuous source excerpts.
@@ -152,7 +155,8 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
             _connection=conn, project_id=project_id, task_type=PRODUCTION_TASK,
             payload=payload.model_dump(mode="json", exclude={"program"} if payload.program is None else None),
             idempotency_key=key, depends_on=analysis_ids,
-            timeout_seconds=300.0, max_attempts=2,
+            timeout_seconds=540.0 if (version == AI_AUTONOMOUS_POLICY and request.program is None) else 300.0,
+            max_attempts=2,
         )
 
 
@@ -703,9 +707,22 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
             raise WorkerError(WorkerFailure.DEPENDENCY_FAILED)
 
         if payload.program is not None:
-            timeline = timelines.create_timeline(
+            timelines.create_timeline(
                 project_id=ctx.project_id, name="Composition program",
                 composition=payload.program.composition, timeline_id=timeline_id, actor="provided-program",
+            )
+            timeline = timelines.get_timeline(ctx.project_id, timeline_id, 1)
+        elif payload.policy_version == AI_AUTONOMOUS_POLICY:
+            from .autonomous_bridge import run_autonomous_production
+
+            return await run_autonomous_production(
+                ctx,
+                timelines,
+                payload,
+                assets,
+                evidence,
+                original_timeline_id=timeline_id,
+                alternative_timeline_id=finishing_timeline_id(ctx.job_id),
             )
         else:
             if payload.policy_version == LEGACY_POLICY:

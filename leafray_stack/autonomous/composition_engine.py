@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from leafray_stack.engines.python import NODE_STACK_DIR, PY_ENV_PYTHON, STACK_ROOT, resolve_ffmpeg, resolve_ffprobe
+from leafray_stack.engines.python import NODE_STACK_DIR, PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS, STACK_ROOT, resolve_ffmpeg, resolve_ffprobe
 from leafray_stack.engines.python.capability_families import evaluate_easing
 
 VENDOR_SRC_DIR = STACK_ROOT / "engines" / "web" / "motion" / "editorial_callout" / "vendor"
@@ -239,13 +239,14 @@ def render_programmable_element(
         cmd = [_resolve_node_exe(), str(RENDER_SCRIPT), "--cli", str(comp_dir), str(out_webm), str(frames_dir)]
         if enable_webgl:
             cmd.append("webgl")
-        proc = subprocess.run(cmd, cwd=str(NODE_STACK_DIR), capture_output=True, text=True, timeout=135)
+        proc = subprocess.run(cmd, cwd=str(NODE_STACK_DIR), capture_output=True, text=True, timeout=135, **SAFE_SUBPROCESS_KWARGS)
         if proc.returncode != 0 or not out_webm.is_file():
             return CompositionRenderResult(False, "chromium_cdp", None, error=f"CDP render failed: {proc.stderr[:240]}")
 
         probe = json.loads(
             subprocess.check_output(
-                [resolve_ffprobe(), "-v", "error", "-show_entries", "stream=width,height,codec_name:stream_tags=alpha_mode", "-of", "json", str(out_webm)]
+                [resolve_ffprobe(), "-v", "error", "-show_entries", "stream=width,height,codec_name:stream_tags=alpha_mode", "-of", "json", str(out_webm)],
+                **SAFE_SUBPROCESS_KWARGS,
             ).decode()
         )
         return CompositionRenderResult(
@@ -290,7 +291,7 @@ def run_gl_transition_clip(
     """
     mjs_tmp = out_mp4.with_suffix(".gl_run.mjs")
     mjs_tmp.write_text(node_code, encoding="utf-8")
-    proc = subprocess.run([_resolve_node_exe(), str(mjs_tmp)], cwd=str(NODE_STACK_DIR), capture_output=True, text=True, timeout=60)
+    proc = subprocess.run([_resolve_node_exe(), str(mjs_tmp)], cwd=str(NODE_STACK_DIR), capture_output=True, text=True, timeout=60, **SAFE_SUBPROCESS_KWARGS)
     if proc.returncode != 0:
         return False
     subprocess.run(
@@ -301,5 +302,6 @@ def run_gl_transition_clip(
         ],
         check=True,
         timeout=45,
+        **SAFE_SUBPROCESS_KWARGS,
     )
     return out_mp4.is_file()

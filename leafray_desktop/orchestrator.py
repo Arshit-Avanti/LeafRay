@@ -240,8 +240,18 @@ class AutonomousRunCoordinator(QObject):
                 "ai_driven": "AI-driven production",
             }.get(acceptance.get("intelligence"))
             decisions = [mode] if mode else []
+            creative_eval = result.get("creative_evaluation", {})
             if acceptance.get("creative") == "pending":
                 decisions.append("Creative review pending")
+            elif acceptance.get("creative") == "passed":
+                score = creative_eval.get("overall_score")
+                decisions.append(
+                    f"Creative evaluation passed ({score}/100)" if isinstance(score, int) else "Creative evaluation passed"
+                )
+            if acceptance.get("intelligence") == "ai_driven" and isinstance(result.get("production_plan"), dict):
+                niche = result["production_plan"].get("niche")
+                if niche:
+                    decisions.append(f"Niche: {niche}")
             self._run.update(
                 status="succeeded", headline="Your finished video is ready", progress=100,
                 decisions=decisions,

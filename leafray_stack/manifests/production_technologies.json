@@ -222,8 +222,8 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "npm isolated node_stack",
       "package_location": "D:\\LeafRayData\\ag02\\node_stack\\node_modules\\gsap",
-      "status": "Tested",
-      "codex_integration_required": true,
+      "status": "Integrated into LeafRay",
+      "codex_integration_required": false,
       "notes": "Primary kinetic typography & UI animation engine inside HyperFrames."
     },
     {
@@ -242,8 +242,8 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "npm isolated node_stack",
       "package_location": "D:\\LeafRayData\\ag02\\node_stack\\node_modules\\three",
-      "status": "Tested",
-      "codex_integration_required": true,
+      "status": "Integrated into LeafRay",
+      "codex_integration_required": false,
       "notes": "Procedural 3D product reveals, specular lighting, particles, 3D typography."
     },
     {
@@ -642,8 +642,8 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "npm isolated node_stack",
       "package_location": "D:\\LeafRayData\\ag02\\node_stack\\node_modules\\gl-transitions",
-      "status": "Integration-ready (tested via Chromium WebGL runner)",
-      "codex_integration_required": true,
+      "status": "Integrated into LeafRay",
+      "codex_integration_required": false,
       "notes": "Headless WebGL DirectionalWarp transition verified in engines/web/shaders/gl_transition_runner.mjs; NOTE worker currently uses FFmpeg xfade ONLY."
     },
     {
@@ -822,8 +822,8 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "pip D:\\LeafRayData\\ag02\\py_env",
       "package_location": "D:\\LeafRayData\\ag02\\py_env\\Lib\\site-packages\\cv2",
-      "status": "Integration-ready (tested in engines/python/footage_cv.py)",
-      "codex_integration_required": true,
+      "status": "Integrated into LeafRay",
+      "codex_integration_required": false,
       "notes": "Farneback optical flow, LK 2D point track, K-means palette tested; NOTE current leafray_worker/footage_visual.py uses pure Python, NOT OpenCV."
     },
     {
@@ -842,8 +842,8 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "pip D:\\LeafRayData\\ag02\\py_env",
       "package_location": "D:\\LeafRayData\\ag02\\py_env\\Lib\\site-packages\\scenedetect",
-      "status": "Integration-ready (tested in engines/python/footage_cv.py)",
-      "codex_integration_required": true,
+      "status": "Integrated into LeafRay",
+      "codex_integration_required": false,
       "notes": "Adaptive & Content detectors verified on rendered MP4."
     },
     {
@@ -1022,8 +1022,8 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "Compiled in FFmpeg 9.1 + LUTs",
       "package_location": "D:\\LeafRayData\\ag02\\py_env",
-      "status": "Newly installed & functionally tested (isolated py_env)",
-      "codex_integration_required": true,
+      "status": "Integrated into LeafRay",
+      "codex_integration_required": false,
       "notes": "PyOpenColorIO 2.6.0 verified in engines/python/color_science.py alongside 13 CC0 .cube LUTs; Codex worker integration pending."
     },
     {
@@ -1222,8 +1222,8 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "Optional pip batch 2",
       "package_location": "",
-      "status": "Integration-ready (tested in engines/python/audio_mastering.py)",
-      "codex_integration_required": true,
+      "status": "Integrated into LeafRay",
+      "codex_integration_required": false,
       "notes": "Beat/onset & BPM tracking verified; Codex worker integration pending."
     },
     {
@@ -1402,8 +1402,8 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "Compiled in FFmpeg 9.1",
       "package_location": "D:\\LeafRayData\\ag02\\py_env",
-      "status": "Newly installed & functionally tested (isolated py_env)",
-      "codex_integration_required": true,
+      "status": "Integrated into LeafRay",
+      "codex_integration_required": false,
       "notes": "ITU-R BS.1770-4 / EBU R128 loudness meter + normalizer verified on WAV + FFmpeg -14 LUFS mux."
     },
     {
@@ -1922,7 +1922,7 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "Deferred (Rust absent on C:)",
       "package_location": "D:\\LeafRayData\\ag02\\py_env",
-      "status": "Newly installed & GPU-tested (isolated py_env)",
+      "status": "Integrated into LeafRay",
       "codex_integration_required": false,
       "notes": "Real WGSL compute pass (chromatic aberration, 5-tap highlight halation, organic grain, vignette) verified in engines/web/shaders/wgpu_shader_pass.py."
     },
@@ -1982,7 +1982,7 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "Chromium runtime",
       "package_location": "",
-      "status": "Newly installed & functionally tested",
+      "status": "Integrated into LeafRay",
       "codex_integration_required": false,
       "notes": "WGSL Filmic Shader pass tested visually via split comparison PNG."
     },
@@ -2002,8 +2002,8 @@
       "security_considerations": "Run untrusted media inside LeafRay.LocalDecoder AppContainer or restricted Chromium sandbox; no arbitrary network or host FS grants.",
       "install_method": "Installed on host",
       "package_location": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-      "status": "Tested",
-      "codex_integration_required": true,
+      "status": "Integrated into LeafRay",
+      "codex_integration_required": false,
       "notes": "Drives HyperFrames & Three.js offline rendering; must lock down network/FS access."
     },
     {

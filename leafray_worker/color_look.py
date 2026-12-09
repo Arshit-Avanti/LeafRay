@@ -13,15 +13,91 @@ from .errors import WorkerError, WorkerFailure
 from .local_files import fingerprint, identity, locked_reader
 from .publication import owned_file
 
-ColorLook = Literal["ag02.restaurant-rec709.v1"]
+ColorLook = Literal[
+    "ag02.restaurant-rec709.v1",
+    "ag02.automotive-steel-crisp.v1",
+    "ag02.corporate-clean-studio.v1",
+    "ag02.documentary-neutral-archive.v1",
+    "ag02.educational-legible.v1",
+    "ag02.fashion-soft-film.v1",
+    "ag02.fitness-kinetic-punch.v1",
+    "ag02.high-energy-vivid.v1",
+    "ag02.luxury-warm-editorial.v1",
+    "ag02.natural-cinematic.v1",
+    "ag02.personal-brand-warmth.v1",
+    "ag02.product-true-color.v1",
+    "ag02.travel-golden-hour.v1",
+]
 RESTAURANT_LOOK: ColorLook = "ag02.restaurant-rec709.v1"
-LUT_PATH = Path(
-    r"D:\LeafRayData\worktrees\leafray-ag02\leafray_stack\creative_assets\luts\restaurant_appetizing_v1.cube"
-)
-LUT_SHA256 = "06086bc3370cc391465fe3b1ecba90b11f5b71943aec414aa5284faba5b9801b"
+LUTS_DIR = Path(__file__).resolve().parents[1] / "leafray_stack" / "creative_assets" / "luts"
+LUT_CATALOG: dict[str, tuple[str, str]] = {
+    "ag02.restaurant-rec709.v1": (
+        "restaurant_appetizing_v1.cube",
+        "06086bc3370cc391465fe3b1ecba90b11f5b71943aec414aa5284faba5b9801b",
+    ),
+    "ag02.automotive-steel-crisp.v1": (
+        "automotive_steel_crisp_v1.cube",
+        "9e3ada6906668dce7799a6012999d0cac896dc1c36e3370f0504a2262919231e",
+    ),
+    "ag02.corporate-clean-studio.v1": (
+        "corporate_clean_studio_v1.cube",
+        "15659c55b8ca10c8f16f7429897f3f817f501872027c8cf2a9e83b69b5c2f233",
+    ),
+    "ag02.documentary-neutral-archive.v1": (
+        "documentary_neutral_archive_v1.cube",
+        "7ef58f0f486d896a4b5290a120d6808bad5a1694cd9fa0eaa2ff875729b84b0e",
+    ),
+    "ag02.educational-legible.v1": (
+        "educational_legible_v1.cube",
+        "68ecda8a7b1992799d6af9bc3804460f03931f727172c1d8eaf5b88cf23c9778",
+    ),
+    "ag02.fashion-soft-film.v1": (
+        "fashion_soft_film_v1.cube",
+        "bf9dc8728fbcc284f010f78a69a943b7f12d003fdeb3b434411f0cb097b53a35",
+    ),
+    "ag02.fitness-kinetic-punch.v1": (
+        "fitness_kinetic_punch_v1.cube",
+        "0518175e9483be9d523ab9975bb45bb05fe820ec96dab25ce594ee97f1298be6",
+    ),
+    "ag02.high-energy-vivid.v1": (
+        "high_energy_vivid_v1.cube",
+        "70e1f17886264b8e3021971fcd832fbdb8718934b3e2cc0c94a58ee6b91e5224",
+    ),
+    "ag02.luxury-warm-editorial.v1": (
+        "luxury_warm_editorial_v1.cube",
+        "54d5e90b36f4ab5bf2be2aeae1cdbfa66fa2c3dca90f06f2b4e4aa501cc3f195",
+    ),
+    "ag02.natural-cinematic.v1": (
+        "natural_cinematic_v1.cube",
+        "c5810d837ebcb1f2bd79b0d95e3c412b891f614a5a55b1ac0ad6c149e95f2517",
+    ),
+    "ag02.personal-brand-warmth.v1": (
+        "personal_brand_warmth_v1.cube",
+        "2538d7a5bbb5213df010c01b1eeaf31d83da53e65d3147ba276067eefe8bdca8",
+    ),
+    "ag02.product-true-color.v1": (
+        "product_true_color_v1.cube",
+        "3e5572837d4d8f3aa5276902f145202190e73172e27da212174b571e273f360f",
+    ),
+    "ag02.travel-golden-hour.v1": (
+        "travel_golden_hour_v1.cube",
+        "9229ace323c091c87631967c4e5bdf8c75d0ecd73689ad9cb45ac3a20e85288a",
+    ),
+}
+LUT_PATH = LUTS_DIR / "restaurant_appetizing_v1.cube"
+LUT_SHA256 = LUT_CATALOG[RESTAURANT_LOOK][1]
 CUBE_SIZE = 17
 HALD_LEVEL = 5
 MAX_LUT_BYTES = 220_000
+
+
+def look_id_for_cube(lut_filename: str) -> ColorLook:
+    """Resolve an AG-02 cube filename to its typed ColorLook identifier."""
+    target = Path(lut_filename).name
+    for look_id, (fname, _) in LUT_CATALOG.items():
+        if fname == target:
+            return look_id  # type: ignore[return-value]
+    return "ag02.natural-cinematic.v1"
 
 
 def compatible_rec709(records) -> bool:
@@ -36,8 +112,8 @@ def compatible_rec709(records) -> bool:
     return bool(matches) and all(matches)
 
 
-def _cube_table(raw: bytes) -> list[tuple[float, float, float]]:
-    if hashlib.sha256(raw).hexdigest() != LUT_SHA256:
+def _cube_table(raw: bytes, expected_sha256: str = LUT_SHA256) -> list[tuple[float, float, float]]:
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
         raise WorkerError(WorkerFailure.DENIED)
     rows = []
     size = None
@@ -91,14 +167,17 @@ def _to_hald(table: list[tuple[float, float, float]]) -> bytes:
 
 
 def stage_hald(look: ColorLook, directory: Path) -> tuple[Path, tuple[str, str]]:
-    if look != RESTAURANT_LOOK:
+    entry = LUT_CATALOG.get(look)
+    if entry is None:
         raise WorkerError(WorkerFailure.INVALID_INPUT)
+    fname, expected_sha = entry
+    lut_path = LUTS_DIR / fname
     try:
-        with locked_reader(LUT_PATH) as source:
+        with locked_reader(lut_path) as source:
             raw = source.read(MAX_LUT_BYTES + 1)
             if len(raw) > MAX_LUT_BYTES:
                 raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
-        data = _to_hald(_cube_table(raw))
+        data = _to_hald(_cube_table(raw, expected_sha256=expected_sha))
         rendered = directory / ("color-" + secrets.token_hex(8) + ".ppm")
         with owned_file(rendered, new=True) as output:
             output.write(data)

@@ -28,7 +28,7 @@ from .local_files import (
     locked_directory,
     locked_reader,
 )
-from .production import EVIDENCE_POLICIES, FRAME_GRID_POLICY, PRODUCTION_TASK, finishing_timeline_id, production_timeline_id
+from .production import AI_AUTONOMOUS_POLICY, EVIDENCE_POLICIES, FRAME_GRID_POLICY, PRODUCTION_TASK, finishing_timeline_id, production_timeline_id
 from .publication import discard_owned, owned_file, rename_new
 from .security import resolve_within_root
 from .timeline import TimelineRepository, TimelineSpec, parse_timeline
@@ -386,11 +386,11 @@ class MediaStore:
         rel = asset_row["relative_path"] if "relative_path" in asset_row.keys() else ""
         return rel or f"imports/{asset_row['asset_id']}.mp4"
 
-    def _stage_import_copy(self, project: Path, source, stage: Path, size: int):
+    def _stage_import_copy(self, project: Path, source, stage: Path, size: int, *, lock_dir: str = "imports"):
         """Copy and verify an already-locked source handle outside SQLite's write lock."""
         src_id = identity(source)
         src_digest = fingerprint(source)
-        with locked_directory(project / "imports", create=True), owned_file(stage, new=True) as dest:
+        with locked_directory(project / lock_dir, create=True), owned_file(stage, new=True) as dest:
             source.seek(0)
             shutil.copyfileobj(source, dest, 1024 * 1024)
             dest.flush()
@@ -400,7 +400,14 @@ class MediaStore:
                 raise WorkerError(WorkerFailure.DENIED)
             return src_id, identity(dest), digest
 
-    async def import_file(self, project_id: str, source_path: Path, *, expected_sha256: str | None = None):
+    async def import_file(
+        self,
+        project_id: str,
+        source_path: Path,
+        *,
+        expected_sha256: str | None = None,
+        internal_stem: bool = False,
+    ):
         project = self.project(project_id)
         source_path = Path(source_path)
         ext = source_path.suffix.lower()
@@ -408,6 +415,7 @@ class MediaStore:
             if source_path.is_relative_to(project):
                 raise WorkerError(WorkerFailure.DENIED)
             raise WorkerError(WorkerFailure.INVALID_INPUT)
+        sub_dir = "cache" if internal_stem else "imports"
         try:
             with locked_reader(source_path) as source:
                 size = os.fstat(source.fileno()).st_size
@@ -418,14 +426,14 @@ class MediaStore:
                     raise WorkerError(WorkerFailure.DENIED)
                 meta = await inspect_imported_asset(source, ext, policy=self.policy)
                 asset = "asset-" + secrets.token_hex(16)
-                stage = project / "imports" / (asset + ".part")
-                rel_path = f"imports/{asset}{ext}"
+                stage = project / sub_dir / (asset + ".part")
+                rel_path = f"{sub_dir}/{asset}{ext}"
                 src_id, dest_id, digest = await asyncio.to_thread(
-                    self._stage_import_copy, project, source, stage, size
+                    self._stage_import_copy, project, source, stage, size, lock_dir=sub_dir
                 )
             try:
                 with (
-                    locked_directory(project / "imports"),
+                    locked_directory(project / sub_dir),
                     owned_file(stage) as dest,
                     self.db.write_transaction() as conn,
                 ):
@@ -526,7 +534,7 @@ class MediaStore:
         self.project(project_id)
         with self.db.read_connection() as conn:
             rows = conn.execute(
-                "SELECT asset_id FROM media_assets WHERE project_id=? ORDER BY created_at DESC",
+                "SELECT asset_id FROM media_assets WHERE project_id=? AND relative_path NOT LIKE 'cache/%' ORDER BY created_at DESC",
                 (project_id,),
             ).fetchall()
         return [self.get_asset(project_id, r["asset_id"]) for r in rows]
@@ -874,6 +882,9 @@ class MediaStore:
         audio_mastering: dict | None = None,
         refinement_evidence: dict | None = None,
         production_execution: dict | None = None,
+        ai_acceptance: dict[str, Any] | None = None,
+        ai_creative_evaluation: dict[str, Any] | None = None,
+        return_staged_path: bool = False,
     ) -> dict[str, Any]:
         project = self.project(ctx.project_id)
         tl = TimelineRepository(self.db).get_timeline(ctx.project_id, timeline_id, revision)
@@ -939,7 +950,7 @@ class MediaStore:
             lut_path, lut_receipt = await asyncio.to_thread(stage_hald, color_look, ctx.temp_dir)
             expected_ids[lut_path] = lut_receipt
         exact_frame_grid = isinstance(spec, TimelineSpec) and (
-            spec.metadata.get("production_plan", {}).get("policy_version") == FRAME_GRID_POLICY
+            spec.metadata.get("production_plan", {}).get("policy_version") in (FRAME_GRID_POLICY, AI_AUTONOMOUS_POLICY)
         )
         plan = compile_render_plan(
             spec, asset_records, mode=mode, encoder=encoder, master_gain_db=master_gain_db,
@@ -1058,15 +1069,21 @@ class MediaStore:
             if "production_plan" in result or production_execution is not None:
                 result["content_inspection"] = await inspect_export_content(dest, cancel=ctx.cancel_event)
                 result["validation"].append("strict_decode")
-                result["acceptance"] = ProductionAcceptance(
-                    technical="valid_production" if mode == "final" else "valid_preview",
-                    intelligence="provided_program" if production_execution is not None else "degraded_local",
-                ).model_dump(mode="json")
-                result["creative_evaluation"] = {
-                    "state": "incomplete",
-                    "evidence": ["technical_render_inspection", "rendered_visual_change_times"],
-                    "missing": ["semantic_reference_analysis", "temporal_creative_review", "audience_and_narrative_review"],
-                }
+                if ai_acceptance is not None:
+                    result["acceptance"] = ProductionAcceptance.model_validate(ai_acceptance).model_dump(mode="json")
+                else:
+                    result["acceptance"] = ProductionAcceptance(
+                        technical="valid_production" if mode == "final" else "valid_preview",
+                        intelligence="provided_program" if production_execution is not None else "degraded_local",
+                    ).model_dump(mode="json")
+                if ai_creative_evaluation is not None:
+                    result["creative_evaluation"] = ai_creative_evaluation
+                else:
+                    result["creative_evaluation"] = {
+                        "state": "incomplete",
+                        "evidence": ["technical_render_inspection", "rendered_visual_change_times"],
+                        "missing": ["semantic_reference_analysis", "temporal_creative_review", "audience_and_narrative_review"],
+                    }
             if production_execution is not None:
                 result["executed_program"] = production_execution
             if preview_evidence is not None:
@@ -1078,10 +1095,13 @@ class MediaStore:
             if plan.estimated_memory_bytes is not None:
                 result["estimated_memory_bytes"] = plan.estimated_memory_bytes
             if not publish:
-                return {k: result[k] for k in (
+                preview_out = {k: result[k] for k in (
                     "encoder", "width", "height", "fps", "total_duration_ms", "sha256",
                     "validation", "render_stats", "content_inspection",
                 ) if k in result}
+                if return_staged_path:
+                    preview_out["staged_path"] = str(stage)
+                return preview_out
             with self.db.write_transaction() as conn:
                 status = conn.execute("SELECT status FROM jobs WHERE job_id=?", (ctx.job_id,)).fetchone()[0]
                 if status != "running":

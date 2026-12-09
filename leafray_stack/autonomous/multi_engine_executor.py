@@ -16,7 +16,7 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from leafray_stack.engines.python import PY_ENV_PYTHON, aspect_size, resolve_ffmpeg, resolve_ffprobe
+from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS, aspect_size, resolve_ffmpeg, resolve_ffprobe
 
 from .composition_engine import CompositionProgram, KineticElement, render_programmable_element, run_gl_transition_clip
 from .custom_capability import CustomOpticalSpec, execute_custom_optical
@@ -57,14 +57,15 @@ def _master_audio_in_py_env(
     target_lufs: float,
     out_wav: Path,
     report_json: Path,
+    compute_beats: bool = True,
 ) -> dict[str, Any]:
     code = r'''
 import json, pathlib, subprocess, sys
-import librosa, numpy as np, pyloudnorm as pyln, soundfile as sf
-sys.path.insert(0, r"D:\LeafRayData\worktrees\leafray-ag02")
-from leafray_stack.engines.python import resolve_ffmpeg
-
+import numpy as np, pyloudnorm as pyln, soundfile as sf
 cfg = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+sys.path.insert(0, cfg["repo_root"])
+from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg
+
 ffmpeg = resolve_ffmpeg()
 sr = 48000
 target_n = int(round(cfg["target_duration_s"] * sr))
@@ -72,7 +73,8 @@ mix = np.zeros((target_n, 2), dtype=np.float32)
 
 def load_stereo(p_str):
     tmp = pathlib.Path(cfg["out_wav"]).with_suffix(".tmp_dec.wav")
-    subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", p_str, "-ar", str(sr), "-ac", "2", "-c:a", "pcm_s16le", str(tmp)], check=True)
+    clip_s = max(4.0, float(cfg["target_duration_s"]) + 2.5)
+    subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-t", f"{clip_s:.2f}", "-i", p_str, "-ar", str(sr), "-ac", "2", "-c:a", "pcm_s16le", str(tmp)], check=True, **SAFE_SUBPROCESS_KWARGS)
     data, _ = sf.read(str(tmp), dtype="float32", always_2d=True)
     tmp.unlink(missing_ok=True)
     return data
@@ -87,12 +89,14 @@ beats_s = []
 if cfg.get("music_path"):
     m = tile_or_trim(load_stereo(cfg["music_path"]))
     if len(m) > 0:
-        mono = m.mean(axis=1)
-        try:
-            _, beat_frames = librosa.beat.beat_track(y=mono, sr=sr)
-            beats_s = [round(float(t), 3) for t in librosa.frames_to_time(beat_frames, sr=sr)]
-        except Exception:
-            beats_s = []
+        if cfg.get("compute_beats", True):
+            import librosa
+            mono = m.mean(axis=1)
+            try:
+                _, beat_frames = librosa.beat.beat_track(y=mono, sr=sr)
+                beats_s = [round(float(t), 3) for t in librosa.frames_to_time(beat_frames, sr=sr)]
+            except Exception:
+                beats_s = []
         fi = min(int(0.45 * sr), target_n // 4)
         fo = min(int(0.95 * sr), target_n // 3)
         if fi > 0:
@@ -140,12 +144,14 @@ pathlib.Path(cfg["report_json"]).write_text(json.dumps({
     cfg_path.write_text(
         json.dumps(
             {
+                "repo_root": str(Path(__file__).resolve().parents[2]),
                 "music_path": str(music_path) if music_path else None,
                 "ambient_paths": [str(p) for p in ambient_paths],
                 "foley_paths": [str(p) for p in foley_paths],
                 "target_duration_s": target_duration_s,
                 "target_lufs": target_lufs,
                 "ambient_gain": 0.24 if music_path else 0.75,
+                "compute_beats": compute_beats,
                 "out_wav": str(out_wav),
                 "report_json": str(report_json),
             }
@@ -153,7 +159,7 @@ pathlib.Path(cfg["report_json"]).write_text(json.dumps({
         encoding="utf-8",
     )
     script_path.write_text(code, encoding="utf-8")
-    proc = subprocess.run([str(PY_ENV_PYTHON), "-B", str(script_path), str(cfg_path)], capture_output=True, text=True, timeout=90)
+    proc = subprocess.run([str(PY_ENV_PYTHON), "-B", str(script_path), str(cfg_path)], capture_output=True, text=True, timeout=90, **SAFE_SUBPROCESS_KWARGS)
     if proc.returncode != 0 or not report_json.is_file():
         raise RuntimeError(f"Audio mastering failed: {proc.stderr[:300]}")
     return json.loads(report_json.read_text(encoding="utf-8"))
@@ -233,6 +239,7 @@ def execute_autonomous_plan(
         target_lufs=plan.audio.target_lufs,
         out_wav=mastered_wav,
         report_json=audio_rep_json,
+        compute_beats=bool(plan.audio.beat_sync_cuts),
     )
     engines.extend(["pyloudnorm_r128", "librosa_beats"])
     beats_s = audio_rep.get("beats_s", [])
@@ -242,15 +249,17 @@ def execute_autonomous_plan(
         (s.transition_ms if s.transition_in not in ("CrossZoom", "DirectionalWarp") else 0)
         for s in plan.shots[1:]
     )
-    audio_rep = _master_audio_in_py_env(
-        music_path=music_path,
-        ambient_paths=ambient_sources,
-        foley_paths=foley_sources,
-        target_duration_s=max(2.0, exact_timeline_ms / 1000.0),
-        target_lufs=plan.audio.target_lufs,
-        out_wav=mastered_wav,
-        report_json=audio_rep_json,
-    )
+    if abs(exact_timeline_ms / 1000.0 - estimated_total_s) > 0.20:
+        audio_rep = _master_audio_in_py_env(
+            music_path=music_path,
+            ambient_paths=ambient_sources,
+            foley_paths=foley_sources,
+            target_duration_s=max(2.0, exact_timeline_ms / 1000.0),
+            target_lufs=plan.audio.target_lufs,
+            out_wav=mastered_wav,
+            report_json=audio_rep_json,
+            compute_beats=False,
+        )
 
     # Programmable Composition Engine (GSAP / Three.js / SVG / safe-zone aligned VP9 alpha)
     motion_webm: Path | None = None
@@ -288,7 +297,7 @@ def execute_autonomous_plan(
         dst_png = work_dir / "wgpu_out.png"
         sample_jpg = Path(by_id[plan.shots[0].asset_id].sample_frame_paths[0])
         if sample_jpg.is_file():
-            subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(sample_jpg), str(src_png)], check=True)
+            subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(sample_jpg), str(src_png)], check=True, **SAFE_SUBPROCESS_KWARGS)
             ores = execute_custom_optical(
                 CustomOpticalSpec(
                     name=plan.custom_optical.pass_name,
@@ -375,7 +384,10 @@ def execute_autonomous_plan(
         if use_lut and lut is not None:
             lut_esc = _ffmpeg_filter_escape(lut.path)
             alpha = plan.color.lut_intensity
-            fc_parts.append(f"[{cur_lbl}]split[lraw][lsrc];[lsrc]lut3d=file='{lut_esc}'[lgraded];[lraw][lgraded]blend=all_expr='A*(1-{alpha:.3f})+B*{alpha:.3f}'[graded]")
+            if alpha >= 0.96:
+                fc_parts.append(f"[{cur_lbl}]lut3d=file='{lut_esc}'[graded]")
+            else:
+                fc_parts.append(f"[{cur_lbl}]split[lraw][lsrc];[lsrc]lut3d=file='{lut_esc}'[lgraded];[lraw][lgraded]blend=all_mode=normal:all_opacity={alpha:.3f}[graded]")
             cur_lbl = "graded"
             applied.append(f"lut3d:{lut.filename}@{alpha:.2f}")
 
@@ -394,12 +406,12 @@ def execute_autonomous_plan(
             "-filter_complex", ";".join(fc_parts),
             "-map", f"[{cur_lbl}]",
             "-an",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "16",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
             "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
             "-t", f"{actual_out_ms / 1000.0:.4f}",
             str(seg_out),
         ]
-        subprocess.run(cmd, check=True, timeout=120)
+        subprocess.run(cmd, check=True, timeout=120, **SAFE_SUBPROCESS_KWARGS)
 
         # Optional WebGL gl-transitions bridge insertion if GLSL transition chosen
         t_in = shot.transition_in
@@ -408,8 +420,8 @@ def execute_autonomous_plan(
             fa = work_dir / f"gl_a_{idx}.png"
             fb = work_dir / f"gl_b_{idx}.png"
             gl_mp4 = work_dir / f"seg_{idx:02d}_gl_{t_in}.mp4"
-            subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-sseof", "-0.08", "-i", str(prepared[-1].rendered_path), "-frames:v", "1", str(fa)], check=True)
-            subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(seg_out), "-frames:v", "1", str(fb)], check=True)
+            subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-sseof", "-0.08", "-i", str(prepared[-1].rendered_path), "-frames:v", "1", str(fa)], check=True, **SAFE_SUBPROCESS_KWARGS)
+            subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(seg_out), "-frames:v", "1", str(fb)], check=True, **SAFE_SUBPROCESS_KWARGS)
             if run_gl_transition_clip(frame_a_png=fa, frame_b_png=fb, transition_name=t_in, out_mp4=gl_mp4, width=w, height=h, duration_s=0.45):
                 engines.append("webgl2_gl_transitions")
                 prepared.append(PreparedClipArtifact(asset_id=shot.asset_id, role="detail", rendered_path=gl_mp4, duration_ms=450, transition_in="hard_cut", transition_ms=0, effects_applied=[f"gl_transition:{t_in}"]))
@@ -419,7 +431,8 @@ def execute_autonomous_plan(
 
         probe = json.loads(
             subprocess.check_output(
-                [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(seg_out)]
+                [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(seg_out)],
+                **SAFE_SUBPROCESS_KWARGS,
             ).decode()
         )
         exact_ms = int(round(float(probe["format"]["duration"]) * 1000.0))

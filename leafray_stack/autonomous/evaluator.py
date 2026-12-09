@@ -13,10 +13,12 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from leafray_stack.engines.python import PY_ENV_PYTHON, resolve_ffmpeg
+from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg
 
 from .ai_provider import AIProviderHub
 from .research_director import AutonomousProductionPlan
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @dataclass
@@ -40,7 +42,7 @@ class EvaluationReport:
 _TECH_QC_SCRIPT = r'''
 import json, pathlib, sys
 import av, cv2, numpy as np, pyloudnorm as pyln, soundfile as sf
-sys.path.insert(0, r"D:\LeafRayData\worktrees\leafray-ag02")
+sys.path.insert(0, sys.argv[2])
 from leafray_stack.engines.python import resolve_ffmpeg
 
 mp4 = pathlib.Path(sys.argv[1])
@@ -129,7 +131,7 @@ def evaluate_rendered_video(
     work_dir.mkdir(parents=True, exist_ok=True)
     qc_script = work_dir / "eval_qc.py"
     qc_script.write_text(_TECH_QC_SCRIPT, encoding="utf-8")
-    proc = subprocess.run([str(PY_ENV_PYTHON), "-B", str(qc_script), str(video_path)], capture_output=True, text=True, timeout=90)
+    proc = subprocess.run([str(PY_ENV_PYTHON), "-B", str(qc_script), str(video_path), str(_REPO_ROOT)], capture_output=True, text=True, timeout=90, **SAFE_SUBPROCESS_KWARGS)
     if proc.returncode != 0:
         raise RuntimeError(f"Technical QC failed: {proc.stderr[:300]}")
     tech = json.loads(proc.stdout)
@@ -145,6 +147,7 @@ def evaluate_rendered_video(
         ],
         check=True,
         timeout=30,
+        **SAFE_SUBPROCESS_KWARGS,
     )
 
     tech_ok = (
@@ -175,12 +178,12 @@ def evaluate_rendered_video(
     if ai_hub is not None and sheet.is_file():
         prompt = (
             "You are LeafRay's Chief Film & Motion Quality Critic.\n"
-            "Inspect this 3x2 chronological contact sheet (or telemetry if offline vision unavailable) from the rendered edit.\n"
+            "Inspect the attached 3x2 chronological contact sheet from the rendered edit.\n"
             f"Concept: {plan.creative_concept}\n"
             f"Motion Overlay Safe Zone: {plan.motion_graphics.safe_zone}, Headline: {plan.motion_graphics.headline!r}\n"
             f"Measured Technical Telemetry: duration={tech['duration_s']}s, luma={tech['mean_luma']}, "
             f"LUFS={tech['integrated_lufs']}, peak={tech['true_peak_dbtp']} dBTP, black={tech['black_frames_fraction']}.\n"
-            "Evaluate temporal visual progression, framing, lighting balance, typography placement/contrast, and recommend at most ONE actionable fix if needed."
+            "Evaluate temporal visual progression across the 6 panels, framing, color/lighting cohesion, typography placement/contrast, and recommend at most ONE actionable fix if needed."
         )
         res = ai_hub.request_structured(
             task_kind="multimodal_creative_evaluation",

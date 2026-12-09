@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -99,11 +100,12 @@ def _clean_agy_env() -> dict[str, str]:
 class AIProviderConfig:
     gemini_model: str = GEMINI_PERMITTED_MODEL
     prefer_antigravity_for_complex: bool = True
-    agy_timeout_seconds: int = 110
+    agy_timeout_seconds: int = 125
     gemini_timeout_seconds: int = 30
     gemini_max_retries: int = 2
     max_requests_per_run: int = 10
     allow_agy_subprocess: bool = True
+    allow_gemini_api: bool = True
 
     def __post_init__(self) -> None:
         if self.gemini_model != GEMINI_PERMITTED_MODEL:
@@ -229,6 +231,14 @@ class AIProviderHub:
         temperature: float = 0.25,
     ) -> AIProviderResult:
         t0 = time.monotonic()
+        if not self.config.allow_gemini_api:
+            return AIProviderResult(
+                ok=False,
+                provider="ai_unavailable",
+                model=GEMINI_PERMITTED_MODEL,
+                task_kind=task_kind,
+                error_detail="Gemini API disabled cleanly in offline mode.",
+            )
         key = read_gemini_credential()
         if not key:
             return AIProviderResult(
@@ -341,6 +351,7 @@ class AIProviderHub:
         task_kind: str,
         prompt: str,
         schema: dict[str, Any],
+        image_paths: list[Path] | None = None,
     ) -> AIProviderResult | None:
         if not self.config.allow_agy_subprocess or self._agy_disabled_reason:
             return None
@@ -360,6 +371,41 @@ class AIProviderHub:
         try:
             with tempfile.TemporaryDirectory(prefix="leafray-agy-") as td:
                 work = Path(td)
+                frames_dir = work / "frames"
+                staged_images: list[tuple[int, Path]] = []
+                for idx, src in enumerate((image_paths or [])[:8]):
+                    src_p = Path(src)
+                    if src_p.is_file() and src_p.stat().st_size <= 2_500_000:
+                        frames_dir.mkdir(parents=True, exist_ok=True)
+                        ext = ".png" if src_p.suffix.lower() == ".png" else ".jpg"
+                        dst = frames_dir / f"frame_{idx:02d}{ext}"
+                        shutil.copy2(src_p, dst)
+                        staged_images.append((idx, dst))
+
+                deny_rules = [
+                    "write_file(*)",
+                    "edit_file(*)",
+                    "read_url(*)",
+                    "execute_url(*)",
+                    "command(*)",
+                    "unsandboxed(*)",
+                    "mcp(*)",
+                ]
+                perms: dict[str, Any] = {"deny": deny_rules}
+                trusted = [str(work)]
+                effective_prompt = prompt
+                if staged_images:
+                    perms["allow"] = [f"read_file({frames_dir.as_posix()}/*)"]
+                    trusted.append(str(frames_dir))
+                    file_lines = "\n".join(f"- image[{idx}]: {dst.as_posix()}" for idx, dst in staged_images)
+                    effective_prompt = (
+                        "First inspect ONLY these attached visual frames using read_file before producing your JSON response:\n"
+                        f"{file_lines}\n\n"
+                        f"{prompt}"
+                    )
+                else:
+                    deny_rules.insert(0, "read_file(*)")
+
                 sp = work / "settings.json"
                 sp.write_text(
                     json.dumps(
@@ -370,18 +416,8 @@ class AIProviderHub:
                             "toolPermission": "strict",
                             "allowNonWorkspaceAccess": False,
                             "historySize": 0,
-                            "trustedWorkspaces": [str(work)],
-                            "permissions": {
-                                "deny": [
-                                    "read_file(*)",
-                                    "write_file(*)",
-                                    "read_url(*)",
-                                    "execute_url(*)",
-                                    "command(*)",
-                                    "unsandboxed(*)",
-                                    "mcp(*)",
-                                ]
-                            },
+                            "trustedWorkspaces": trusted,
+                            "permissions": perms,
                         }
                     ),
                     encoding="utf-8",
@@ -391,22 +427,28 @@ class AIProviderHub:
                     str(AGY_EXE_DEFAULT),
                     "--settings",
                     str(sp),
-                    "--disable-slash-commands",
-                    "--model",
-                    AGY_MODEL_DEFAULT,
-                    "--effort",
-                    "low",
-                    "--print-timeout",
-                    f"{timeout_s}s",
-                    "--output-format",
-                    "json",
-                    "--json-schema",
-                    json.dumps(schema),
-                    "--log-file",
-                    str(work / "agy_runtime.log"),
-                    "--print",
-                    prompt,
                 ]
+                if staged_images:
+                    cmd.extend(["--add-dir", str(frames_dir)])
+                cmd.extend(
+                    [
+                        "--disable-slash-commands",
+                        "--model",
+                        AGY_MODEL_DEFAULT,
+                        "--effort",
+                        "low",
+                        "--print-timeout",
+                        f"{timeout_s}s",
+                        "--output-format",
+                        "json",
+                        "--json-schema",
+                        json.dumps(schema),
+                        "--log-file",
+                        str(work / "agy_runtime.log"),
+                        "--print",
+                        effective_prompt,
+                    ]
+                )
                 proc = subprocess.run(
                     cmd,
                     cwd=td,
@@ -414,7 +456,7 @@ class AIProviderHub:
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
-                    timeout=timeout_s + 15,
+                    timeout=timeout_s + 20,
                 )
                 if proc.returncode != 0 or not proc.stdout.strip():
                     self._agy_disabled_reason = f"rc_{proc.returncode}"
@@ -499,8 +541,13 @@ class AIProviderHub:
     ) -> AIProviderResult:
         """Route structured task between Antigravity (preferred complex) and Gemini 3.8 Flash only."""
         # 1. Preferred path for complex reasoning/art direction/custom synthesis -> Antigravity
-        if not image_paths and prefer_antigravity and self.config.prefer_antigravity_for_complex:
-            agy_res = self._call_antigravity_cli(task_kind=task_kind, prompt=prompt, schema=schema)
+        if prefer_antigravity and self.config.prefer_antigravity_for_complex:
+            agy_res = self._call_antigravity_cli(
+                task_kind=task_kind,
+                prompt=prompt,
+                schema=schema,
+                image_paths=image_paths,
+            )
             if agy_res is not None and agy_res.ok:
                 return self._record_event(agy_res)
 
@@ -517,15 +564,14 @@ class AIProviderHub:
             return self._record_event(gem_res)
 
         # 3. If Gemini 3.8 Flash failed (e.g. 503) and Antigravity was not yet tried for this task,
-        # escalate cleanly to Antigravity for non-image / telemetry-backed reasoning.
+        # escalate cleanly to Antigravity (including scoped read_file image access when supplied).
         if not prefer_antigravity and self.config.prefer_antigravity_for_complex:
-            escalation_prompt = prompt
-            if image_paths:
-                escalation_prompt += (
-                    "\n[Note: Direct image transport via Gemini 3.8 Flash returned HTTP error; "
-                    "reason strictly from the provided measured CV telemetry, palettes, and scene cuts.]"
-                )
-            agy_res = self._call_antigravity_cli(task_kind=task_kind, prompt=escalation_prompt, schema=schema)
+            agy_res = self._call_antigravity_cli(
+                task_kind=task_kind,
+                prompt=prompt,
+                schema=schema,
+                image_paths=image_paths,
+            )
             if agy_res is not None and agy_res.ok:
                 return self._record_event(agy_res)
             if agy_res is not None:

@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from leafray_stack.engines.python import PY_ENV_PYTHON, resolve_ffprobe
+from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS, resolve_ffprobe
 
 from .composition_engine import CompositionProgram, KineticElement, render_programmable_element
 
@@ -132,7 +132,7 @@ Image.fromarray(out, mode="RGBA").save({repr(str(sample_png_out))})
 print("WGSL_PASS_OK", info)
 """
     try:
-        proc = subprocess.run([str(PY_ENV_PYTHON), "-B", "-c", code], capture_output=True, text=True, timeout=45)
+        proc = subprocess.run([str(PY_ENV_PYTHON), "-B", "-c", code], capture_output=True, text=True, timeout=45, **SAFE_SUBPROCESS_KWARGS)
         if proc.returncode != 0 or not sample_png_out.is_file():
             return CustomCapabilityOutput(False, "custom_optical", "wgpu_vulkan_wgsl", None, {}, proc.stderr[:240])
         _record_custom_component(spec.name, "custom_optical", "wgpu_vulkan_wgsl", spec.model_dump(mode="json"), sample_png_out)

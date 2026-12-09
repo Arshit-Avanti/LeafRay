@@ -7,10 +7,12 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import patch
 
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 
+import leafray_worker.autonomous_bridge  # noqa: F401
 from leafray_desktop.main_window import MainWindow
 from leafray_desktop.theme import apply_studio_theme
 
@@ -82,8 +84,11 @@ class AG01AcceptanceTests(unittest.TestCase):
         self.clip1 = _make_clip(self.fixtures / "clip1.mp4", source="testsrc2", freq=440, duration=2.0)
         self.clip2 = _make_clip(self.fixtures / "clip2.mp4", source="smptebars", freq=660, duration=2.0)
         self.wav1 = _make_wav(self.fixtures / "bgm.wav", duration=1.5)
+        self._no_ai_env = patch.dict(os.environ, {"LEAFRAY_TEST_OFFLINE_AI": "1"})
+        self._no_ai_env.start()
 
     def tearDown(self) -> None:
+        self._no_ai_env.stop()
         self._tmp.cleanup()
 
     def _wait_for_production(self, win: MainWindow, app: QApplication, timeout_s: float = 110.0) -> dict:

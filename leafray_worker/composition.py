@@ -118,11 +118,15 @@ class Transform(CompositionModel):
     opacity: Unit = 1.0
     fit: Literal["fit", "fill", "stretch"] = "fit"
     crop: SourceCrop | None = None
+    brightness: Annotated[float, Field(ge=-0.25, le=0.25)] = 0.0
+    contrast: Annotated[float, Field(ge=0.85, le=1.25)] = 1.0
+    saturation: Annotated[float, Field(ge=0.70, le=1.35)] = 1.0
+    sharpen: Annotated[float, Field(ge=0.0, le=0.60)] = 0.0
 
 
 class Graphic(CompositionModel):
     """A generated, local 2D source with no path or executable expression."""
-    shape: Literal["rectangle", "ellipse"]
+    shape: Literal["rectangle", "ellipse", "vignette", "letterbox"]
     fill: str = Field(pattern=r"^[0-9a-fA-F]{6}$")
 
 
