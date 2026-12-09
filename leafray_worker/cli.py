@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("antigravity-probe", help="Check one included-quota Antigravity nonce with no project data.")
     sub.add_parser("production-components", help="List runtime component contracts and availability.")
-    overlay = sub.add_parser("import-reviewed-overlay", help="Import a hash-pinned AG-02 pre-rendered overlay.")
+    overlay = sub.add_parser("import-reviewed-overlay", help="Import a hash-pinned AG-02 alpha fixture into a disposable project.")
     overlay.add_argument("--project-id", required=True)
     overlay.add_argument("--component-id", required=True)
 

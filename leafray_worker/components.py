@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .color_look import LUT_SHA256, RESTAURANT_LOOK
 from .effects import CAPABILITIES
 from .errors import WorkerError, WorkerFailure
+from .local_files import DATA_ROOT
 
 AG02_RENDER_ROOT = Path(r"D:\LeafRayData\ag02\renders")
 
@@ -26,7 +27,7 @@ class ReviewedOverlay(BaseModel):
 
 
 DOCUMENTARY_OVERLAY = ReviewedOverlay(
-    component_id="ag02.documentary-lower-third.v1",
+    component_id="ag02.fixture.documentary-alpha.v1",
     file_name="hf_documentary_lowerthird_alpha.webm",
     sha256="f58be042983d532d73ea3d595e4b72969b3d358a46e598082cc71097ad9415cc",
     producer="hyperframes", producer_version="0.10.23", checkpoint="8c0435a",
@@ -58,7 +59,8 @@ def component_catalog() -> dict:
         }],
         "reviewed_overlays": [{
             **DOCUMENTARY_OVERLAY.model_dump(mode="json"),
-            "capability_ids": ["cap.veac.overlay_alpha_webm_vp9", "cap.mgaa.lower_third_documentary_serif"],
+            "capability_ids": ["cap.veac.overlay_alpha_webm_vp9"],
+            "scope": "technical_test_fixture",
             "parameters": "Timeline placement, in/out range and scale",
             "frame_timing": "Imported source clock with timeline CFR output",
             "aspects": ["9:16", "16:9"], "preview": True, "keyframes": False,
@@ -84,6 +86,8 @@ def component_catalog() -> dict:
 async def import_reviewed_overlay(media_store, project_id: str, component_id: str) -> dict:
     if component_id != DOCUMENTARY_OVERLAY.component_id:
         raise WorkerError(WorkerFailure.NOT_FOUND)
+    if not media_store.project(project_id).is_relative_to(DATA_ROOT / "temp"):
+        raise WorkerError(WorkerFailure.DENIED)
     manifest = DOCUMENTARY_OVERLAY
     return await media_store.import_file(
         project_id, AG02_RENDER_ROOT / manifest.file_name, expected_sha256=manifest.sha256,
