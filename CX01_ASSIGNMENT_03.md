@@ -32,3 +32,21 @@ The runtime reuses pinned FFmpeg, FFprobe, libvpx and libx264 through the existi
 - **BLOCKED** Generated HTML, JavaScript and shaders require independently verified filesystem and network containment, bounded execution, and output validation. AG-02 browser and GPU prototypes have standalone evidence. Integrate one reviewed component at a time and verify the actual worker render before promoting it.
 - **MISSING** Rich nested production plans and effect graphs, provider-driven semantic footage and speech understanding, reference analysis, licensed resource acquisition, and professional creative evaluation across motion, audio and narrative. The implemented preview comparison measures a visible technical defect.
 - **MISSING** Operation-specific worker acceptance for the remaining capability catalog. Start with a reviewed, typed component adapter and fixture that tests timeline timing, visible output, cancellation, permission denial and digest verification. Then add a scoped provider attachment contract that binds exact asset hashes, frame timestamps, approved provider and a short expiry. Validate it with public or synthetic inputs before enabling a production route.
+
+## V03 desktop acceptance · 2026-12-09
+
+**VERIFIED** The actual LeafRay Studio window ran from checkpoint fd7f83aaf7842394adfa02adc4dcaa50add9a466 in 16:9 Edit using the standard profile and the default AI Auto Director. The operator harness supplied only the five locked originals and the exact brief “Use this raw footage and edit the video.” It activated Create Professional Video and the studio's Download Copy action. The normal desktop IPC ran job job-21c0947fad7788f5 at revision 1 of tl-21c0947fad7788f5. Four measured excerpts and the approved ambient bed produced the delivered master. The audio bed was analyzed and no beat alignment was selected. The baseline preview showed no measured black intervals, so the finishing comparison was ineligible. The run used the local director.
+
+- Export at D:\LeafRayData\production_evolution\benchmark_001\LEAFRAY_V03.mp4, 10,376,794 bytes, SHA-256 8b7b3142fe5b37358a9eadb55682f004ea4dccf011a58f79bec8b6d7211da674.
+- Worker and copied-file checks verified 1920×1080, 30 fps, QSV H.264, 48 kHz stereo AAC, both streams starting at zero, strict decoding, and A/V agreement within the existing 100 ms end-duration gate. The video reports 538 frames and ends at 17.933 s. Audio ends at 18.027 s. The 93 ms end difference is within that gate. The planned video had 540 frames. Tighten V1 per-segment frame accounting and AAC tail checks before asserting frame-exact delivery.
+- Measured loudness was −14.2 LUFS and true peak was −1.8 dBTP. The bounded detectors reported no black intervals, silence intervals or possible clipping. Wall time was 66.75 s. The final codec process ran for 6.704 s and used about 412 MiB peak Job Object memory.
+- The worker digest, desktop export digest and independent file fingerprint matched. All five originals matched the locked provenance manifest before and after production. After validating V03 and checking V02 against its prior receipt, the cleanup removed only LEAFRAY_V02.mp4. The provenance manifest, prior receipts, raw sources and other exports were retained.
+- Full application receipt at D:\LeafRayData\production_evolution\benchmark_001\V03_RECEIPT.json. The desktop harness and execution log are at D:\LeafRayData\temp\cx01-v03-desktop-acceptance.py and D:\LeafRayData\temp\cx01-v03-desktop-acceptance.log. **UNVERIFIED** Professional creative acceptance awaits operator review.
+
+## Resume commands
+
+Open the existing Codex worktree on codex/cx01-production. The V03 receipt records the software checkpoint that performed the run. For the next development increment, start by reproducing exact-duration delivery with independent VFR inputs, then add one typed reviewed composition operation with an operation-specific render test. Keep the external attachment path disabled until its grant and process boundaries have passed independently.
+
+    & 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe' -B -m unittest discover -s tests -v
+    & 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe' -B -m pip check
+    & 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe' -B -m leafray_desktop
