@@ -25,6 +25,7 @@ import win32file
 import win32pipe
 import win32security
 
+from .components import component_catalog
 from .composition import Canvas, CompositionSpec, FrameRate
 from .decoder import BIN, PINS
 from .effects import render_capabilities
@@ -315,6 +316,7 @@ def _dispatch_desktop_request(
             "ffprobe_available": ffprobe_ok,
             "pinned_codecs": sorted(PINS.keys()),
             "render_capabilities": render_capabilities(),
+            "production_components": component_catalog(),
             "free_disk_bytes": free_disk,
             "available_ram_bytes": avail_ram,
             "resource_policy": {

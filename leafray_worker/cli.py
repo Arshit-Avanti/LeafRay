@@ -13,6 +13,7 @@ import threading
 
 from pydantic import ValidationError
 
+from .components import component_catalog, import_reviewed_overlay
 from .creative_advice import CreativeSignals, FreeTierGrant, GeminiFreeAdvice, advice_schema
 from .db import Database
 from .composition import Canvas, CompositionSpec, FrameRate
@@ -26,7 +27,7 @@ from .ipc import (
     remove_endpoint_descriptor,
     write_endpoint_descriptor,
 )
-from .local_files import check_data_root, fingerprint, locked_reader
+from .local_files import check_data_root, fingerprint, locked_directory, locked_reader
 from .production import ProductionRequest, production_status, submit_production
 from .templates import CreativeIntent
 from .timeline import ASPECT_PRESETS, ClipTransform, OutputProfile, TRANSITION_KINDS, TransitionSpec
@@ -44,6 +45,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("health", help="Initialize DB if needed and print worker health.")
     sub.add_parser("setup-decoder", help="Create the zero-capability Windows AppContainer decoder profile and verify pinned codecs.")
+
+    sub.add_parser("antigravity-probe", help="Check one included-quota Antigravity nonce with no project data.")
+    sub.add_parser("production-components", help="List runtime component contracts and availability.")
+    overlay = sub.add_parser("import-reviewed-overlay", help="Import a hash-pinned AG-02 pre-rendered overlay.")
+    overlay.add_argument("--project-id", required=True)
+    overlay.add_argument("--component-id", required=True)
 
     sub.add_parser("creative-advice-schema", help="Print the JSON contract for the manual Antigravity handoff.")
     advice = sub.add_parser("creative-advice", help="Request one structured suggestion for approved fixture metadata.")
@@ -269,6 +276,20 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"restored": True, "integrity_ok": restored.integrity_check()}))
         return 0
 
+    if args.command == "antigravity-probe":
+        from .antigravity import probe_included_antigravity
+
+        check_data_root(args.data_root)
+        scratch = args.data_root / "temp"
+        with locked_directory(scratch, create=True):
+            result = asyncio.run(probe_included_antigravity(scratch))
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "production-components":
+        print(json.dumps(component_catalog(), indent=2))
+        return 0
+
     if args.command == "creative-advice-schema":
         print(json.dumps(advice_schema(), indent=2))
         return 0
@@ -288,6 +309,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     worker = LeafRayWorker(data_root=args.data_root)
+
+    if args.command == "import-reviewed-overlay":
+        asset = asyncio.run(import_reviewed_overlay(worker.media, args.project_id, args.component_id))
+        print(json.dumps(asset, indent=2))
+        return 0
 
     if args.command == "produce":
         try:

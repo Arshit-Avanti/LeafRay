@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 import pywintypes
 
+from .color_look import compatible_rec709, stage_hald
 from .compiler import CompiledRenderPlan, compile_render_plan
 from .db import utc_now_iso
 from .decoder import RENDER_JOB_MEMORY_BYTES, run_codec, run_codec_multi
@@ -102,7 +103,8 @@ def _parse_rate(raw: str | None) -> float:
 async def _probe_container(source, demuxer: str, *, count_frames: bool = False, cancel=None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     fields = (
         "codec_type,codec_name,width,height,pix_fmt,sample_rate,channels,"
-        "duration,start_time,avg_frame_rate,r_frame_rate,nb_read_frames"
+        "duration,start_time,avg_frame_rate,r_frame_rate,nb_read_frames,"
+        "color_space,color_transfer,color_primaries,color_range"
     )
     args = ["-v", "error", "-threads", "2", "-max_streams", "4"]
     if count_frames:
@@ -293,6 +295,8 @@ _QC_NUMBER = rb"(-?[0-9]+(?:\.[0-9]+)?)"
 _BLACK_SPAN = re.compile(rb"black_start:" + _QC_NUMBER + rb" black_end:" + _QC_NUMBER)
 _SILENCE_END = re.compile(rb"silence_end:\s*" + _QC_NUMBER + rb"\s*\| silence_duration:\s*" + _QC_NUMBER)
 _PEAK = re.compile(rb"Peak level dB:\s*(-inf|[-+]?\d+(?:\.\d+)?)\s*$")
+_INTEGRATED = re.compile(rb"^\s+I:\s*(-inf|[-+]?\d+(?:\.\d+)?)\s+LUFS\s*$")
+_TRUE_PEAK = re.compile(rb"^\s+Peak:\s*(-inf|[-+]?\d+(?:\.\d+)?)\s+dBFS\s*$")
 
 
 async def inspect_export_content(source, *, cancel=None) -> dict[str, Any]:
@@ -302,9 +306,11 @@ async def inspect_export_content(source, *, cancel=None) -> dict[str, Any]:
     peak = None
     overall = False
     found_peak = False
+    loudness = None
+    true_peak = None
 
     def collect(line: bytes) -> None:
-        nonlocal peak, overall, found_peak
+        nonlocal peak, overall, found_peak, loudness, true_peak
         if match := _BLACK_SPAN.search(line):
             if len(black) < 64:
                 black.append([round(float(value), 3) for value in match.groups()])
@@ -312,6 +318,12 @@ async def inspect_export_content(source, *, cancel=None) -> dict[str, Any]:
             if len(silence) < 64:
                 end, duration = map(float, match.groups())
                 silence.append([round(max(0, end - duration), 3), round(end, 3)])
+        elif match := _INTEGRATED.fullmatch(line):
+            value = float(match[1])
+            loudness = round(value, 3) if math.isfinite(value) and value > -70 else None
+        elif match := _TRUE_PEAK.fullmatch(line):
+            value = float(match[1])
+            true_peak = round(value, 3) if math.isfinite(value) else None
         elif b"Parsed_astats" in line:
             if line.endswith(b"Overall"):
                 overall = True
@@ -325,7 +337,7 @@ async def inspect_export_content(source, *, cancel=None) -> dict[str, Any]:
         ["-hide_banner", "-nostdin", "-nostats", "-v", "info", "-xerror", "-err_detect", "explode",
          "-threads", "2", *_demux_input_flags("mov"), "-filter_threads", "1",
          "-map", "0:v:0", "-vf", "blackdetect=d=0.25:pix_th=0.10:pic_th=0.98",
-         "-map", "0:a:0", "-af", "silencedetect=n=-55dB:d=0.6,astats=reset=0",
+         "-map", "0:a:0", "-af", "silencedetect=n=-55dB:d=0.6,astats=reset=0,ebur128=peak=true",
          "-f", "null", "pipe:1"],
         [source], io.BytesIO(), limit=8192, cancel=cancel, timeout=65,
         on_stderr_line=collect, use_stdin_for_single=True,
@@ -334,7 +346,8 @@ async def inspect_export_content(source, *, cancel=None) -> dict[str, Any]:
         raise WorkerError(WorkerFailure.TASK_FAILED)
     return {
         "strict_decode": True, "black_intervals_seconds": black, "silence_intervals_seconds": silence,
-        "sample_peak_dbfs": peak, "possible_clipping": peak is not None and peak >= -0.05,
+        "sample_peak_dbfs": peak, "integrated_loudness_lufs": loudness, "true_peak_dbtp": true_peak,
+        "possible_clipping": (true_peak is not None and true_peak >= 0) or (peak is not None and peak >= -0.05),
         "intervals_capped": len(black) == 64 or len(silence) == 64,
     }
 
@@ -376,7 +389,7 @@ class MediaStore:
                 raise WorkerError(WorkerFailure.DENIED)
             return src_id, identity(dest), digest
 
-    async def import_file(self, project_id: str, source_path: Path):
+    async def import_file(self, project_id: str, source_path: Path, *, expected_sha256: str | None = None):
         project = self.project(project_id)
         source_path = Path(source_path)
         ext = source_path.suffix.lower()
@@ -390,6 +403,8 @@ class MediaStore:
                 if source_path.is_relative_to(project) or not 0 < size <= self.policy.max_media_bytes:
                     raise WorkerError(WorkerFailure.DENIED)
                 self.reserve(project, size)
+                if expected_sha256 is not None and await asyncio.to_thread(fingerprint, source) != expected_sha256:
+                    raise WorkerError(WorkerFailure.DENIED)
                 meta = await inspect_imported_asset(source, ext, policy=self.policy)
                 asset = "asset-" + secrets.token_hex(16)
                 stage = project / "imports" / (asset + ".part")
@@ -845,6 +860,7 @@ class MediaStore:
         mode: Literal["preview", "final"] = "final",
         publish: bool = True,
         preview_evidence: dict | None = None,
+        audio_mastering: dict | None = None,
     ) -> dict[str, Any]:
         project = self.project(ctx.project_id)
         tl = TimelineRepository(self.db).get_timeline(ctx.project_id, timeline_id, revision)
@@ -899,7 +915,18 @@ class MediaStore:
 
         self.reserve(project, self.policy.max_output_bytes)
         encoder = "h264_qsv" if spec.output.prefer_qsv else "libx264"
-        plan = compile_render_plan(spec, asset_records, mode=mode, encoder=encoder)
+        master_gain_db = audio_mastering["applied_gain_db"] if audio_mastering else 0.0
+        color_look = spec.output.color_look if isinstance(spec, TimelineSpec) else None
+        lut_path = None
+        if color_look:
+            visual_assets = {c.asset_id for track in spec.video_tracks for c in track.clips}
+            if not compatible_rec709(asset_records[aid] for aid in visual_assets):
+                raise WorkerError(WorkerFailure.INVALID_INPUT)
+            lut_path, lut_receipt = await asyncio.to_thread(stage_hald, color_look, ctx.temp_dir)
+            expected_ids[lut_path] = lut_receipt
+        plan = compile_render_plan(
+            spec, asset_records, mode=mode, encoder=encoder, master_gain_db=master_gain_db, lut_path=lut_path,
+        )
 
         with ExitStack() as stack:
             input_files = []
@@ -943,7 +970,9 @@ class MediaStore:
                 dest.seek(0)
                 dest.truncate()
                 encoder = "libx264"
-                plan = compile_render_plan(spec, asset_records, mode=mode, encoder=encoder)
+                plan = compile_render_plan(
+                    spec, asset_records, mode=mode, encoder=encoder, master_gain_db=master_gain_db, lut_path=lut_path,
+                )
                 run_stats = {}
                 await self.encode_timeline(
                     input_files,
@@ -966,6 +995,11 @@ class MediaStore:
                 expected_frames=spec.frame_count if advanced else None,
                 cancel=ctx.cancel_event,
             )
+            if color_look and (
+                any(streams[0].get(key) != "bt709" for key in ("color_space", "color_transfer", "color_primaries"))
+                or streams[0].get("color_range") != "tv"
+            ):
+                raise WorkerError(WorkerFailure.TASK_FAILED)
             out_sha = await asyncio.to_thread(fingerprint, dest)
             out_size = os.fstat(dest.fileno()).st_size
             result = {
@@ -988,6 +1022,9 @@ class MediaStore:
                 "hardware_fallback": hardware_fallback,
                 "validation": ["h264_aac", "geometry", "frame_rate", "duration", "decoded_frames", "av_sync"],
             }
+            if color_look:
+                result["color_look"] = color_look
+                result["validation"].append("rec709_metadata")
             if isinstance(spec, TimelineSpec) and "production_plan" in spec.metadata:
                 result["production_plan"] = spec.metadata["production_plan"]
                 if "preview_refinement" in spec.metadata:
@@ -1000,6 +1037,8 @@ class MediaStore:
                 result["validation"].append("strict_decode")
             if preview_evidence is not None:
                 result["preview_validation"] = preview_evidence
+            if audio_mastering is not None:
+                result["audio_mastering"] = audio_mastering
             if plan.estimated_memory_bytes is not None:
                 result["estimated_memory_bytes"] = plan.estimated_memory_bytes
             if not publish:

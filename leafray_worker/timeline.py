@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from .color_look import ColorLook
 from .db import Database, utc_now_iso
 from .effects import Exposure
 from .errors import WorkerError, WorkerFailure, audit_event
@@ -89,6 +90,7 @@ class OutputProfile(StrictTimelineModel):
     audio_bitrate: str = Field(default="128k", pattern=r"^[1-9][0-9]{1,3}[kK]$")
     prefer_qsv: bool = True
     audio_finish: bool = False
+    color_look: ColorLook | None = None
 
     @model_validator(mode="after")
     def _check_even_dimensions(self) -> "OutputProfile":
@@ -222,6 +224,8 @@ def _spec_digest(spec: TimelineSpec | CompositionSpec) -> tuple[str, str]:
             del data["intro_accent"]
         if not spec.output.audio_finish:
             del data["output"]["audio_finish"]
+        if spec.output.color_look is None:
+            del data["output"]["color_look"]
         for track in data["video_tracks"]:
             for clip in track["clips"]:
                 if clip["exposure_correction"] == "none":

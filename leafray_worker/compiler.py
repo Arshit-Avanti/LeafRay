@@ -1,6 +1,7 @@
 """Secure timeline-to-FFmpeg render plan compiler for AppContainer multi-fd execution."""
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from typing import Any, Literal
 
@@ -49,6 +50,13 @@ def _resolve_target_geometry(spec: TimelineSpec, mode: Literal["preview", "final
     return out.width, out.height, fps, out.video_bitrate, out.audio_bitrate
 
 
+def _vp9_clip_with_possible_alpha(asset: dict[str, Any]) -> bool:
+    return asset.get("container_format") == "matroska" and any(
+        stream.get("codec_type") == "video" and stream.get("codec_name") == "vp9"
+        for stream in asset.get("streams", [])
+    )
+
+
 def _build_video_clip_chain(
     in_label: str,
     out_label: str,
@@ -76,11 +84,15 @@ def _build_video_clip_chain(
     if t.crop is not None:
         parts.append(f"crop={t.crop.width}:{t.crop.height}:{t.crop.x}:{t.crop.y}")
 
+    alpha_source = allow_alpha and _vp9_clip_with_possible_alpha(asset_info)
+    if alpha_source:
+        parts.append("format=yuva420p")
     box_w = t.width or target_w
     box_h = t.height or target_h
     if t.scale_mode == "fit":
+        matte = "black@0" if alpha_source else "black"
         parts.append(f"scale={box_w}:{box_h}:force_original_aspect_ratio=decrease")
-        parts.append(f"pad={box_w}:{box_h}:(ow-iw)/2:(oh-ih)/2:color=black")
+        parts.append(f"pad={box_w}:{box_h}:(ow-iw)/2:(oh-ih)/2:color={matte}")
     elif t.scale_mode == "fill":
         parts.append(f"scale={box_w}:{box_h}:force_original_aspect_ratio=increase")
         parts.append(f"crop={box_w}:{box_h}")
@@ -104,9 +116,11 @@ def compile_render_plan(
     *,
     mode: Literal["preview", "final"],
     encoder: str,
+    master_gain_db: float = 0.0,
+    lut_path: Path | None = None,
 ) -> CompiledRenderPlan:
     """Compile a validated TimelineSpec into an explicit multi-fd FFmpeg argument array."""
-    if encoder not in ("h264_qsv", "libx264"):
+    if encoder not in ("h264_qsv", "libx264") or not math.isfinite(master_gain_db) or not -10 <= master_gain_db <= 8:
         raise WorkerError(WorkerFailure.INVALID_INPUT)
     if isinstance(spec, CompositionSpec):
         from .composition_render import compile_composition
@@ -122,6 +136,10 @@ def compile_render_plan(
     # Assign unique deterministic fd:3, fd:4, ... per distinct input file (proxy for preview when present).
     input_map: dict[str, RenderInput] = {}
     inputs: list[RenderInput] = []
+    vp9_overlay_ids = {
+        c.asset_id for track in spec.video_tracks if track.layer > 0 for c in track.clips
+        if _vp9_clip_with_possible_alpha(asset_records.get(c.asset_id, {}))
+    }
 
     def ensure_input(asset_id: str) -> RenderInput:
         if asset_id in input_map:
@@ -129,7 +147,9 @@ def compile_render_plan(
         rec = asset_records.get(asset_id)
         if rec is None:
             raise WorkerError(WorkerFailure.NOT_FOUND)
-        use_proxy = mode == "preview" and rec.get("proxy_path") is not None
+        use_proxy = (
+            mode == "preview" and rec.get("proxy_path") is not None and asset_id not in vp9_overlay_ids
+        )
         path = Path(rec["proxy_path"]) if use_proxy else Path(rec["import_path"])
         demuxer = "mov" if use_proxy else rec["container_format"]
         fd_idx = 3 + len(inputs)
@@ -145,8 +165,11 @@ def compile_render_plan(
         for ac in at.clips:
             ensure_input(ac.asset_id)
 
-    if not inputs:
+    if not inputs or bool(spec.output.color_look) != bool(lut_path):
         raise WorkerError(WorkerFailure.INVALID_INPUT)
+    lut_index = len(inputs)
+    if lut_path is not None:
+        inputs.append(RenderInput(3 + lut_index, "leafray-hald-clut", lut_path, "ppm_pipe", False))
 
     ffmpeg_idx = {ri.asset_id: idx for idx, ri in enumerate(inputs)}
     filters: list[str] = []
@@ -242,6 +265,13 @@ def compile_render_plan(
             )
             current_v = next_v
 
+    if lut_path is not None:
+        filters.extend([
+            f"[{current_v}]scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb48le[grade_rgb]",
+            f"[grade_rgb][{lut_index}:v:0]haldclut=clut=first:interp=tetrahedral[graded_rgb]",
+            "[graded_rgb]scale=out_color_matrix=bt709:in_range=pc:out_range=tv,format=yuv420p[graded_sdr]",
+        ])
+        current_v = "graded_sdr"
     if spec.intro_accent is not None:
         accent_w, accent_h = (target_w // 8) // 2 * 2, max(4, target_h // 96 // 2 * 2)
         margin = target_w // 14
@@ -307,6 +337,8 @@ def compile_render_plan(
         filters.append("[abase]anull[aout]")
     else:
         finish = f",{AUDIO_FINISH}" if spec.output.audio_finish else ""
+        if master_gain_db:
+            finish += f",volume={master_gain_db:.3f}dB,alimiter=limit=0.84:level=0:latency=1"
         filters.append(
             "".join(audio_branches)
             + f"amix=inputs={len(audio_branches)}:duration=first:dropout_transition=0:normalize=0{finish}[aout]"
@@ -317,7 +349,15 @@ def compile_render_plan(
         args.extend(["-protocol_whitelist", "fd", "-f", ri.demuxer])
         if ri.demuxer == "mov":
             args.extend(["-enable_drefs", "0", "-use_absolute_path", "0"])
+        if ri.asset_id in vp9_overlay_ids:
+            args.extend(["-c:v", "libvpx-vp9"])
         args.extend(["-fd", str(ri.fd_index), "-i", "fd:"])
+    output_color = (
+        ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+        if lut_path is not None else []
+    )
+    if lut_path is not None and encoder == "libx264":
+        output_color.extend(["-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709"])
     pix_fmt = "nv12" if encoder == "h264_qsv" else "yuv420p"
     preset = "veryfast" if mode == "preview" else "medium"
     gop = str(target_fps * 2)
@@ -331,6 +371,7 @@ def compile_render_plan(
         "-c:v", encoder,
         "-threads:v", "2",
         "-pix_fmt", pix_fmt,
+        *output_color,
         "-preset", preset,
         "-b:v", v_bitrate,
         "-g", gop,

@@ -9,8 +9,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .color_look import LUT_PATH, RESTAURANT_LOOK, compatible_rec709
 from .composition import AssetId
 from .creative_advice import CreativeAdvice
+from .editorial import FPS, MAX_EXCERPTS, audio_gain, choose_montage, continuity_excerpt, montage_excerpts
 from .effects import Exposure
 from .errors import WorkerError, WorkerFailure
 from .footage import AnalysisId, FootageAnalysis
@@ -21,9 +23,10 @@ from .timeline import (
 )
 
 PRODUCTION_TASK = "production_render"
-POLICY_VERSION = "local-director-1"
+LEGACY_POLICY = "local-director-1"
+POLICY_VERSION = "local-director-2"
+DirectorPolicy = Literal["local-director-1", "local-director-2"]
 MAX_ASSETS = 8
-FPS = 30
 
 # Chronology-sensitive formats preserve the supplied asset order and continuous source excerpts.
 CONTINUITY = frozenset({"podcast", "educational", "documentary", "personal-branding"})
@@ -50,7 +53,7 @@ class ProductionRequest(ProductionModel):
 
 class ProductionPayload(ProductionRequest):
     source_hashes: dict[AssetId, str]
-    policy_version: Literal["local-director-1"] = POLICY_VERSION
+    policy_version: DirectorPolicy = LEGACY_POLICY
 
 
 class EditDecision(ProductionModel):
@@ -62,16 +65,19 @@ class EditDecision(ProductionModel):
     transition_ms: int = Field(default=0, ge=0, le=300)
     framing: Literal["fit", "fill"] = "fit"
     exposure: Exposure = "none"
-    reason: Literal["continuity", "motion_and_quality", "visual_quality", "still"]
+    reason: Literal["continuity", "motion_and_quality", "visual_quality", "still", "audio_activity_boundary"]
+    audio_gain: float = Field(default=1.0, ge=0.35, le=2.6)
+    narrative_position: Literal["opening", "development", "close"] | None = None
+    transition_basis: Literal["direct_cut", "similar_luminance_and_low_motion"] | None = None
 
 
 class EditorialPlan(ProductionModel):
-    policy_version: Literal["local-director-1"] = POLICY_VERSION
+    policy_version: DirectorPolicy = LEGACY_POLICY
     template_id: str
     concept: str
     creative_advice: CreativeAdvice
     instruction_source: Literal["template", "brief", "manual_advice", "brief_and_manual_advice"]
-    storyboard: list[EditDecision] = Field(min_length=1, max_length=MAX_ASSETS)
+    storyboard: list[EditDecision] = Field(min_length=1, max_length=MAX_EXCERPTS)
     limitations: list[str]
 
 
@@ -104,8 +110,15 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
             )["job_id"]
             for index, aid in enumerate(visuals)
         ]
+        prior = conn.execute(
+            "SELECT j.payload_json FROM idempotency_records i JOIN jobs j USING(job_id) "
+            "WHERE i.project_id=? AND i.idempotency_key=? AND j.task_type=?",
+            (project_id, key, PRODUCTION_TASK),
+        ).fetchone()
+        version = json.loads(prior["payload_json"]).get("policy_version", LEGACY_POLICY) if prior else POLICY_VERSION
         payload = ProductionPayload(
             **request.model_dump(), source_hashes={aid: row["sha256"] for aid, row in selected.items()},
+            policy_version=version,
         )
         return scheduler.submit_job(
             _connection=conn, project_id=project_id, task_type=PRODUCTION_TASK,
@@ -171,14 +184,9 @@ def _frames_to_ms(frames: int) -> int:
     return round(frames * 1000 / FPS)
 
 
-def direct(
-    intent: CreativeIntent,
-    assets: list[dict],
-    evidence: dict[str, FootageAnalysis],
-    manual_advice: CreativeAdvice | None = None,
-) -> EditorialPlan:
-    """Select a time-coded excerpt per supplied visual with a bounded duration budget."""
-    template = TEMPLATE_BY_ID[intent.template_id]
+def _brief_advice(intent: CreativeIntent, manual_advice: CreativeAdvice | None):
+    """Interpret the documented local controls and the optional typed advice."""
+
     advice = manual_advice or CreativeAdvice(pacing="template", transitions="template")
     brief = " ".join(intent.prompt.lower().split())
     local_overrides = {}
@@ -193,7 +201,37 @@ def direct(
         source = "brief_and_manual_advice" if manual_advice else "brief"
     else:
         source = "manual_advice" if manual_advice else "template"
+    return advice, source
 
+
+_LIMITATIONS = (
+    "classical_evidence_only", "only_documented_brief_phrases_interpreted",
+    "semantic_understanding_unavailable", "transcription_unavailable",
+    "generative_media_unavailable", "creative_quality_review_unavailable",
+)
+
+
+def _treatment(intent, report, shot, keep_continuity):
+    width, height = report.visual.source_width, report.visual.source_height
+    aspect = {"9:16": Fraction(9, 16), "16:9": Fraction(16, 9), "1:1": Fraction(1)}[intent.aspect_ratio]
+    framing = "fill" if 0.90 <= Fraction(width, height) / aspect <= 1.10 else "fit"
+    quality = shot.quality
+    exposure = "none"
+    if not keep_continuity and quality.black_frame_fraction < 0.05 and quality.blank_frame_fraction < 0.05:
+        if 0.05 < quality.luminance_p50 < 0.21 and quality.dark_fraction > 0.55:
+            exposure = "lift"
+        elif quality.luminance_p50 > 0.78 and quality.bright_fraction > 0.55:
+            exposure = "reduce"
+    return framing, exposure
+
+
+def direct(
+    intent: CreativeIntent, assets: list[dict], evidence: dict[str, FootageAnalysis],
+    manual_advice: CreativeAdvice | None = None,
+) -> EditorialPlan:
+    """Previous director, retained for resumable jobs created before policy version 2."""
+    template = TEMPLATE_BY_ID[intent.template_id]
+    advice, source = _brief_advice(intent, manual_advice)
     visuals = [a for a in assets if a["has_video"]]
     budget = intent.target_duration_seconds * FPS
     decisions: list[EditDecision] = []
@@ -232,18 +270,7 @@ def direct(
         if share < 1:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
 
-        width, height = report.visual.source_width, report.visual.source_height
-        aspect = {"9:16": Fraction(9, 16), "16:9": Fraction(16, 9), "1:1": Fraction(1)}[intent.aspect_ratio]
-        # Fill only near-matching canvases. Geometry alone cannot establish where a subject is.
-        framing = "fill" if 0.90 <= Fraction(width, height) / aspect <= 1.10 else "fit"
-        quality = shot.quality
-        # Avoid compensating proven black/blank material or applying a look without evidence.
-        exposure = "none"
-        if not keep_continuity and quality.black_frame_fraction < 0.05 and quality.blank_frame_fraction < 0.05:
-            if 0.05 < quality.luminance_p50 < 0.21 and quality.dark_fraction > 0.55:
-                exposure = "lift"
-            elif quality.luminance_p50 > 0.78 and quality.bright_fraction > 0.55:
-                exposure = "reduce"
+        framing, exposure = _treatment(intent, report, shot, keep_continuity)
 
         transition_ms = 0
         if decisions and template.template_id in DISSOLVES and advice.transitions != "cuts_only":
@@ -263,11 +290,80 @@ def direct(
     return EditorialPlan(
         template_id=template.template_id, concept=template.tagline, storyboard=decisions,
         creative_advice=advice, instruction_source=source,
-        limitations=[
-            "classical_evidence_only", "only_documented_brief_phrases_interpreted",
-            "semantic_understanding_unavailable", "transcription_unavailable",
-            "generative_media_unavailable", "creative_quality_review_unavailable",
-        ],
+        limitations=list(_LIMITATIONS),
+    )
+
+
+def direct_v2(
+    intent: CreativeIntent, assets: list[dict], evidence: dict[str, FootageAnalysis],
+    manual_advice: CreativeAdvice | None = None,
+) -> EditorialPlan:
+    """Make ordered edits from measured shot ranges and audio activity."""
+    template = TEMPLATE_BY_ID[intent.template_id]
+    advice, instruction_source = _brief_advice(intent, manual_advice)
+    visuals = [asset for asset in assets if asset["has_video"]]
+    budget = intent.target_duration_seconds * FPS
+    has_activity = any(a["has_audio"] and evidence[a["asset_id"]].audio.regions for a in visuals)
+    preserve = intent.template_id in CONTINUITY or (intent.template_id == "ai-auto-director" and has_activity)
+    multiplier = {"template": 1.0, "brisk": 0.68, "measured": 1.28}[advice.pacing]
+    hold = max(12, floor(min(6.0, template.shot_length_range_s[1] * multiplier) * FPS))
+    selected = []
+    groups = []
+    seen_hashes = set()
+    for index, asset in enumerate(visuals):
+        aid = asset["asset_id"]
+        report = evidence[aid]
+        still = asset["asset_kind"] == "image"
+        source_end = min(report.coverage.end_us // 1000, floor(_stream_duration(asset, "video") * 1000))
+        if preserve and not still:
+            share = budget // (len(visuals) - index)
+            excerpt = continuity_excerpt(aid, index, report, source_end, share)
+            if excerpt is not None:
+                selected.append((excerpt, excerpt.frames))
+                budget -= excerpt.frames
+        else:
+            source_hash = report.source_sha256
+            if source_hash not in seen_hashes:
+                groups.append(montage_excerpts(
+                    aid, index, report, source_end, hold, 0.32 if intent.template_id in MOTION else 0.12,
+                    still=still,
+                ))
+                seen_hashes.add(source_hash)
+    selected += choose_montage(groups, budget, hold, maximum=MAX_EXCERPTS - len(selected))
+    selected.sort(key=lambda item: (item[0].position, item[0].first_ms))
+    if not selected:
+        raise WorkerError(WorkerFailure.INVALID_INPUT)
+
+    decisions = []
+    previous_shot = None
+    for index, (excerpt, frames) in enumerate(selected):
+        shot = excerpt.shot
+        report = evidence[excerpt.asset_id]
+        framing, exposure = _treatment(intent, report, shot, preserve)
+        duration = _frames_to_ms(frames)
+        transition = 0
+        if previous_shot and decisions and advice.transitions != "cuts_only" and intent.template_id in DISSOLVES:
+            previous = decisions[-1]
+            if (
+                previous.asset_id != excerpt.asset_id
+                and min(duration, previous.source_out_ms - previous.source_in_ms) >= 1500
+                and max(shot.motion.normalized_pixel_change, previous_shot.motion.normalized_pixel_change) < 0.035
+                and abs(shot.quality.luminance_p50 - previous_shot.quality.luminance_p50) < 0.15
+                and min(shot.quality.contrast_p90_p10, previous_shot.quality.contrast_p90_p10) >= 0.12
+            ):
+                transition = 200
+        decisions.append(EditDecision(
+            asset_id=excerpt.asset_id, analysis_id=report.analysis_id, shot_index=shot.index,
+            source_in_ms=excerpt.first_ms, source_out_ms=excerpt.first_ms + duration, transition_ms=transition,
+            framing=framing, exposure=exposure, reason=excerpt.reason, audio_gain=audio_gain(report),
+            narrative_position="opening" if index == 0 else "close" if index == len(selected) - 1 else "development",
+            transition_basis="similar_luminance_and_low_motion" if transition else "direct_cut",
+        ))
+        previous_shot = shot
+    return EditorialPlan(
+        policy_version=POLICY_VERSION, template_id=template.template_id, concept=template.tagline,
+        creative_advice=advice, instruction_source=instruction_source, storyboard=decisions,
+        limitations=list(_LIMITATIONS),
     )
 
 
@@ -275,9 +371,15 @@ def build_sequence(payload: ProductionPayload, plan: EditorialPlan, assets: list
     intent = payload.intent
     profiles = {"preview": ("5M", "128k"), "standard": ("5M", "128k"), "high": ("10M", "192k")}
     video_bitrate, audio_bitrate = profiles[intent.render_quality_preset]
+    selected = {decision.asset_id for decision in plan.storyboard}
+    look = (
+        RESTAURANT_LOOK if plan.policy_version == POLICY_VERSION and intent.template_id == "restaurant-food"
+        and LUT_PATH.is_file() and compatible_rec709(a for a in assets if a["asset_id"] in selected)
+        else None
+    )
     output = OutputProfile(
         aspect_ratio=intent.aspect_ratio, fps=FPS, video_bitrate=video_bitrate,
-        audio_bitrate=audio_bitrate, prefer_qsv=payload.prefer_qsv, audio_finish=True,
+        audio_bitrate=audio_bitrate, prefer_qsv=payload.prefer_qsv, audio_finish=True, color_look=look,
     )
     cursor = 0
     clips: list[VideoClip] = []
@@ -287,7 +389,7 @@ def build_sequence(payload: ProductionPayload, plan: EditorialPlan, assets: list
         clips.append(VideoClip(
             clip_id=f"clip-production-{index}", asset_id=shot.asset_id, start_ms=cursor,
             in_ms=shot.source_in_ms, out_ms=shot.source_out_ms,
-            fade_in_ms=min(20, duration // 3), fade_out_ms=min(35, duration // 3),
+            fade_in_ms=min(20, duration // 3), fade_out_ms=min(35, duration // 3), volume=shot.audio_gain,
             transform=ClipTransform(scale_mode=shot.framing),
             transition_in=TransitionSpec(kind="fade" if shot.transition_ms else "hard_cut",
                                          duration_ms=shot.transition_ms),
@@ -311,6 +413,7 @@ def build_sequence(payload: ProductionPayload, plan: EditorialPlan, assets: list
         audio_tracks=[AudioTrack(track_id="a1", clips=audio)],
         intro_accent=(
             intent.brand_accent_hex[1:] if cursor >= 1400
+            and (plan.policy_version == LEGACY_POLICY or intent.brand_name.strip())
             and intent.template_id in ("viral-shorts", "high-energy-motion", "commercial-ads") else None
         ),
         metadata={"production_plan": plan.model_dump(mode="json"), "template_id": intent.template_id},
@@ -325,7 +428,9 @@ def production_timeline_id(job_id: str, *, simplified: bool = False) -> str:
 def simplified_sequence(spec: TimelineSpec, reason: WorkerFailure) -> TimelineSpec:
     data = spec.model_dump(mode="json")
     data["intro_accent"] = None
-    data["metadata"]["preview_refinement"] = {"reason": reason.name, "strategy": "hard_cuts_without_intro_accent"}
+    strategy = "hard_cuts_without_intro_accent_or_grade" if spec.output.color_look else "hard_cuts_without_intro_accent"
+    data["output"]["color_look"] = None
+    data["metadata"]["preview_refinement"] = {"reason": reason.name, "strategy": strategy}
     cursor = 0
     for clip, decision in zip(data["video_tracks"][0]["clips"], data["metadata"]["production_plan"]["storyboard"], strict=True):
         clip["start_ms"] = cursor
@@ -333,6 +438,18 @@ def simplified_sequence(spec: TimelineSpec, reason: WorkerFailure) -> TimelineSp
         decision["transition_ms"] = 0
         cursor += clip["out_ms"] - clip["in_ms"]
     return TimelineSpec.model_validate(data)
+
+
+def _master_preview(preview: dict, template_id: str) -> dict | None:
+    metrics = preview["content_inspection"]
+    measured = metrics.get("integrated_loudness_lufs")
+    peak = metrics.get("true_peak_dbtp")
+    if measured is None or peak is None:
+        return None
+    target = -16.0 if template_id in CONTINUITY else -14.0
+    gain = round(max(-10.0, min(8.0, target - measured, -1.5 - peak)), 2)
+    return {"target_lufs": target, "preview_lufs": measured, "preview_true_peak_dbtp": peak,
+            "applied_gain_db": gain, "strategy": "preview_measured_bounded_gain"}
 
 
 async def run_production(ctx, payload: ProductionPayload) -> dict:
@@ -364,10 +481,11 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
         if set(evidence) != {a["asset_id"] for a in assets if a["has_video"]}:
             raise WorkerError(WorkerFailure.DEPENDENCY_FAILED)
 
-        plan = direct(payload.intent, assets, evidence, payload.creative_advice)
+        director = direct if payload.policy_version == LEGACY_POLICY else direct_v2
+        plan = director(payload.intent, assets, evidence, payload.creative_advice)
         timeline = timelines.create_timeline(
             project_id=ctx.project_id, name=TEMPLATE_BY_ID[plan.template_id].name,
-            sequence=build_sequence(payload, plan, assets), timeline_id=timeline_id, actor=POLICY_VERSION,
+            sequence=build_sequence(payload, plan, assets), timeline_id=timeline_id, actor=payload.policy_version,
         )
 
     async def preview_progress(value: float, stage: str) -> None:
@@ -401,7 +519,7 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
             )
         except WorkerError as exc:
             spec = TimelineSpec.model_validate(timeline["spec"])
-            has_optional_edit = spec.intro_accent is not None or any(
+            has_optional_edit = spec.intro_accent is not None or spec.output.color_look is not None or any(
                 clip.transition_in.duration_ms for clip in spec.video_tracks[0].clips
             )
             if prior_refinement is not None or not has_optional_edit or exc.failure not in (
@@ -411,7 +529,7 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
             timeline_id = simplified_id
             timeline = timelines.create_timeline(
                 project_id=ctx.project_id, name=timeline["name"] + " (simplified)",
-                sequence=simplified_sequence(spec, exc.failure), timeline_id=timeline_id, actor=POLICY_VERSION,
+                sequence=simplified_sequence(spec, exc.failure), timeline_id=timeline_id, actor=payload.policy_version,
             )
             await ctx.report_progress(0.10, "refining_preview")
             preview = await ctx.media_store.render_timeline(
@@ -419,8 +537,9 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
                 mode="preview", publish=False,
             )
     await ctx.report_progress(0.35, "rendering")
+    mastering = _master_preview(preview, payload.intent.template_id) if preview and payload.policy_version == POLICY_VERSION else None
     return await ctx.media_store.render_timeline(
         replace(ctx, report_progress=progress), timeline_id, revision=1,
-        spec_sha256=timeline["spec_sha256"], mode=mode, preview_evidence=preview,
+        spec_sha256=timeline["spec_sha256"], mode=mode, preview_evidence=preview, audio_mastering=mastering,
     )
 

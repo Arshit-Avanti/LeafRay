@@ -80,6 +80,10 @@ class ProductionGraphTests(unittest.TestCase):
                 failed = production_status(reopened, "demo", another["job_id"])["job"]
                 self.assertEqual((failed["status"], failed["error_code"]), ("failed", "DEPENDENCY_FAILED"))
                 self.assertIsNone(failed["result"])
+                with patch("leafray_worker.production.POLICY_VERSION", "local-director-1"):
+                    legacy = submit_production(reopened, "demo", req, "test-version-replay")
+                latest = submit_production(reopened, "demo", req, "test-version-replay")
+                self.assertEqual(legacy["job_id"], latest["job_id"])
                 self.assertTrue(reopened.db.integrity_check())
             finally:
                 reopened.shutdown_sync()
@@ -96,7 +100,7 @@ class PreviewRefinementTests(unittest.IsolatedAsyncioTestCase):
             asset = await worker.media.import_file("demo", _make_clip(root / "fixture.mp4"))
             req = ProductionRequest.model_validate({
                 "asset_ids": [asset["asset_id"]], "prefer_qsv": False,
-                "intent": {"template_id": "commercial-ads", "target_duration_seconds": 3},
+                "intent": {"template_id": "commercial-ads", "target_duration_seconds": 3, "brand_name": "Fixture Brand"},
             })
             job = submit_production(worker, "demo", req, "test-preview-refinement")
             encode = worker.media.encode_timeline
@@ -154,6 +158,10 @@ class DesktopProductionTests(unittest.TestCase):
                         wait_for(lambda: len(win._assets) == 2, app)
                     pid = win._active_project_id
                     studio.select_template(template)
+                    if aspect == "9:16":
+                        brand = {"brand_id": "fixture-brand", "name": "Fixture Brand", "accent_hex": "#2463EB"}
+                        studio.set_brands([brand])
+                        studio.apply_brand_profile(brand)
                     studio._prompt_edit.setPlainText("Fast pacing, no transitions.")
                     expected_accent = studio.collect_intent()["brand_accent_hex"][1:]
                     studio._create_btn.click()
@@ -172,7 +180,10 @@ class DesktopProductionTests(unittest.TestCase):
                     self.assertEqual(result["timeline_revision"], 1)
                     self.assertTrue(result["content_inspection"]["strict_decode"])
                     self.assertTrue(result["preview_validation"]["content_inspection"]["strict_decode"])
+                    self.assertIsNotNone(result["content_inspection"]["integrated_loudness_lufs"])
+                    self.assertEqual(result["audio_mastering"]["strategy"], "preview_measured_bounded_gain")
                     self.assertEqual(result["production_plan"]["instruction_source"], "brief")
+                    self.assertEqual(result["production_plan"]["policy_version"], "local-director-2")
                     self.assertEqual(len(result["production_plan"]["storyboard"]), 2)
                     self.assertTrue(all(s["transition_ms"] == 0 for s in result["production_plan"]["storyboard"]))
                     if aspect == "9:16":

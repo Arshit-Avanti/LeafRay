@@ -20,3 +20,7 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## CX-01 accelerated implementation · 2026-12-08
 
 **VERIFIED** One-action local automatic editing works in both aspect ratios in Antigravity's AG-01 desktop. The worker persists footage-analysis dependencies, a source-pinned editable timeline, preview and final checks, and safe local delivery. Retained 9:16 QSV and 16:9 CPU outputs used synthetic fixtures. **BLOCKED** Live inference and provider authentication require an authorized zero-cost account. **UNVERIFIED** Real-footage creative quality, HyperFrames and caption delivery. [Implementation and handoff](CX01_REPORT.md)
+
+## CX-01 continuation · 2026-12-09
+
+**VERIFIED** Recovery and export after reopening are checkpointed in 3438632. The worker now uses evidence-driven Director policy 2, preview-measured mastering, a staged AG-02 Rec.709 look and transparent VP9 overlay import. Both portrait QSV and landscape CPU technical fixtures passed. **BLOCKED** Professional real-footage acceptance needs explicitly approved raw footage. Gemini billing eligibility still needs operator confirmation. Antigravity returned quota metadata and an ACP handshake, while the headless inference attempt returned no valid nonce. [Continuation evidence](CX01_CONTINUATION.md)

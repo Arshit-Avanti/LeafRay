@@ -21,3 +21,17 @@ The proposed single-laptop workflow is **₹0 in additional software and API fee
 ## Assignment 03 & 04 runtime dependencies
 
 **VERIFIED** Footage analysis uses the installed pinned FFmpeg/FFprobe 9.1, Python standard library, Pydantic (`2.14.4`), and pywin32 (`312`). The desktop application adds `PySide6-Essentials 6.12.1`, `PySide6-Addons 6.12.1`, and `shiboken6 6.12.1` inside the isolated Stage 00-C virtual environment. `pip check` exited `0` (`No broken requirements found.`). OpenCV, ONNX Runtime, OpenVINO, PyTorch and MediaPipe remain absent from that environment. Candidate models, licenses and the limits of the local evaluation are recorded in the [Assignment 03 report](ASSIGNMENT_03_REPORT.md), and desktop measurements are recorded in the [Assignment 04 report](ASSIGNMENT_04_REPORT.md).
+
+## CX-01 continuation runtime dependency manifest · 2026-12-09
+
+| Runtime or asset | Pin and isolation | Worker evidence |
+|---|---|---|
+| FFmpeg and FFprobe | Gyan 9.1 full build, binary SHA-256 pins in decoder.py, AppContainer and Job Object | Integrated. Both portrait QSV and landscape libx264 technical fixtures with full decode. |
+| libebur128 filter and resampling | Bundled in pinned FFmpeg, no separate installation | Integrated. Preview and master integrated loudness and true peak were measured. |
+| libvpx-vp9 decoder | Bundled in pinned FFmpeg, activated for VP9 overlay sources | Integrated in V1 compositing. Transparent AG-02 footage tested at both aspect ratios. |
+| Hald CLUT filter | Bundled in pinned FFmpeg, 16-bit Hald table passes via inherited fd | Integrated. Source transform version and hash in color_look.py. Matched Rec.709 tags checked on both exports. |
+| AG-02 reviewed render and LUT | Commit 8c0435a. Individual byte pins in components.py and color_look.py | Integrated as local media or bounded data. Executable asset and browser integration is awaiting isolation evidence. |
+| Antigravity CLI | Official 1.5.25, local binary pin in antigravity.py | Quota and ACP initialization verified. Operator nonce inference remains unverified. |
+| AG-02 Python 3.12.10 and Node 24.22.3 | Separate D: environments with AG-02 lock manifest | Available for integration. Selected AG-02 rendered assets enter via the worker's existing media boundary. |
+
+The worker retains its existing pinned environment. No shared environment modifications or local model downloads were needed. [Evidence and status](CX01_CONTINUATION.md)
