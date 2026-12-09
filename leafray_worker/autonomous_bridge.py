@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import sys
 import time
+from types import SimpleNamespace
 from typing import Any
 
 from .errors import WorkerError, WorkerFailure
@@ -59,9 +60,9 @@ def build_ai_hub() -> AIProviderHub:
     offline_test = os.environ.get("LEAFRAY_TEST_OFFLINE_AI") == "1"
     return AIProviderHub(
         AIProviderConfig(
-            agy_timeout_seconds=125,
-            gemini_timeout_seconds=35,
-            gemini_max_retries=2,
+            agy_timeout_seconds=115,
+            gemini_timeout_seconds=18,
+            gemini_max_retries=1,
             max_requests_per_run=8,
             allow_agy_subprocess=not offline_test,
             allow_gemini_api=not offline_test,
@@ -384,6 +385,112 @@ def _build_acceptance_and_eval(
     return acceptance, creative_eval
 
 
+async def _recover_existing_timeline(
+    ctx,
+    payload,
+    existing_timeline: dict[str, Any],
+    *,
+    ai_hub: AIProviderHub,
+    mode: str,
+) -> dict[str, Any]:
+    """Resume evaluation and final publish when an autonomous timeline already exists on job retry."""
+    prod_meta = ((existing_timeline.get("spec") or {}).get("metadata") or {}).get("production_plan") or {}
+    mg = prod_meta.get("motion_graphics") or {}
+    recovered_plan = SimpleNamespace(
+        niche=prod_meta.get("niche", "General Video"),
+        sub_niche=prod_meta.get("sub_niche", "Commercial"),
+        creative_concept=prod_meta.get("concept", "Recovered autonomous production"),
+        director_provider=prod_meta.get("director_provider", "unknown"),
+        director_model=prod_meta.get("director_model", "unknown"),
+        ai_reasoning_active=bool(prod_meta.get("ai_reasoning_active", False)),
+        motion_graphics=SimpleNamespace(
+            safe_zone=mg.get("safe_zone", "bottom-left"),
+            headline=mg.get("headline", "LeafRay"),
+        ),
+        audio=SimpleNamespace(target_lufs=-14.0),
+    )
+    recovered_intel = SimpleNamespace(
+        vision_provider=prod_meta.get("vision_provider", "unknown"),
+        vision_model=prod_meta.get("vision_model", "unknown"),
+    )
+    recovered_artifacts = SimpleNamespace(
+        engines_executed=list(prod_meta.get("engines_executed") or []),
+        audio_license_note=prod_meta.get("audio_license_note", "local"),
+        audio_lufs_report=prod_meta.get("audio_lufs") or {},
+    )
+
+    async def preview_progress(value: float, stage: str) -> None:
+        await ctx.report_progress(0.45 + 0.14 * value, "rendering_preview:" + stage)
+
+    preview_a = await ctx.media_store.render_timeline(
+        replace(ctx, report_progress=preview_progress),
+        existing_timeline["timeline_id"],
+        revision=1,
+        spec_sha256=existing_timeline["spec_sha256"],
+        mode="preview",
+        publish=False,
+        return_staged_path=True,
+    )
+    staged_a = Path(preview_a.pop("staged_path"))
+    _check_not_cancelled(ctx)
+
+    await ctx.report_progress(0.62, "evaluating_creative_output")
+    eval_a = await asyncio.to_thread(
+        evaluate_rendered_video,
+        video_path=staged_a,
+        plan=recovered_plan,
+        work_dir=ctx.temp_dir / "eval_a",
+        ai_hub=ai_hub,
+    )
+    _check_not_cancelled(ctx)
+
+    acceptance, creative_eval = _build_acceptance_and_eval(
+        mode=mode,
+        intel=recovered_intel,
+        plan=recovered_plan,
+        artifacts=recovered_artifacts,
+        eval_report=eval_a,
+        refined_attempted=False,
+        refined_selected=False,
+        cand_a_score=eval_a.overall_score,
+        cand_b_score=None,
+    )
+    master_rep = recovered_artifacts.audio_lufs_report
+    audio_mastering = (
+        {
+            "strategy": "pyloudnorm_r128_librosa_beats",
+            "target_lufs": -14.0,
+            "final_lufs": master_rep.get("final_lufs"),
+            "peak_dbtp": master_rep.get("peak_dbtp"),
+            "applied_gain_db": 0.0,
+            "license": recovered_artifacts.audio_license_note,
+        }
+        if master_rep
+        else None
+    )
+
+    async def final_progress(value: float, stage: str) -> None:
+        if stage == "checking_export":
+            await ctx.report_progress(0.96, stage)
+        else:
+            await ctx.report_progress(0.80 + 0.14 * value, "rendering:" + stage)
+
+    await ctx.report_progress(0.80, "rendering")
+    return await ctx.media_store.render_timeline(
+        replace(ctx, report_progress=final_progress),
+        existing_timeline["timeline_id"],
+        revision=1,
+        spec_sha256=existing_timeline["spec_sha256"],
+        mode=mode,
+        publish=True,
+        preview_evidence=preview_a if mode == "final" else None,
+        audio_mastering=audio_mastering,
+        refinement_evidence=None,
+        ai_acceptance=acceptance,
+        ai_creative_evaluation=creative_eval,
+    )
+
+
 async def run_autonomous_production(
     ctx,
     timelines,
@@ -393,9 +500,21 @@ async def run_autonomous_production(
     *,
     original_timeline_id: str,
     alternative_timeline_id: str,
+    existing_timeline: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute end-to-end multimodal intelligence, multi-engine execution, evaluation & re-edit."""
     t0 = time.monotonic()
+    ai_hub = build_ai_hub()
+    mode = "preview" if payload.intent.render_quality_preset == "preview" else "final"
+    if existing_timeline is not None:
+        return await _recover_existing_timeline(
+            ctx,
+            payload,
+            existing_timeline,
+            ai_hub=ai_hub,
+            mode=mode,
+        )
+
     project_dir = ctx.media_store.project(ctx.project_id)
     verified_inputs = await asyncio.to_thread(
         _verify_asset_hashes,
@@ -408,9 +527,7 @@ async def run_autonomous_production(
     )
     _check_not_cancelled(ctx)
 
-    ai_hub = build_ai_hub()
     prompt_text = _build_director_prompt(payload)
-    mode = "preview" if payload.intent.render_quality_preset == "preview" else "final"
 
     await ctx.report_progress(0.08, "footage_analysis:ai_vision")
     intel = await asyncio.to_thread(
@@ -487,7 +604,7 @@ async def run_autonomous_production(
     cand_b_score: int | None = None
 
     plan_b, should_refine = apply_bounded_refinement(plan_a, eval_a)
-    if should_refine and (time.monotonic() - t0) < 340.0:
+    if should_refine and (time.monotonic() - t0) < 280.0:
         refined_attempted = True
         await ctx.report_progress(0.68, "refining_preview:re_edit")
         try:

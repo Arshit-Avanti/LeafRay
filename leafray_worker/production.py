@@ -155,7 +155,7 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
             _connection=conn, project_id=project_id, task_type=PRODUCTION_TASK,
             payload=payload.model_dump(mode="json", exclude={"program"} if payload.program is None else None),
             idempotency_key=key, depends_on=analysis_ids,
-            timeout_seconds=540.0 if (version == AI_AUTONOMOUS_POLICY and request.program is None) else 300.0,
+            timeout_seconds=720.0 if (version == AI_AUTONOMOUS_POLICY and request.program is None) else 300.0,
             max_attempts=2,
         )
 
@@ -690,6 +690,37 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
     except WorkerError as exc:
         if exc.failure != WorkerFailure.NOT_FOUND:
             raise
+        timeline = None
+    if payload.program is None and payload.policy_version == AI_AUTONOMOUS_POLICY:
+        from .autonomous_bridge import run_autonomous_production
+
+        evidence: dict = {}
+        if timeline is None:
+            with db.read_connection() as conn:
+                rows = conn.execute(
+                    "SELECT j.result_json FROM job_dependencies d JOIN jobs j ON j.job_id=d.depends_on_job_id "
+                    "WHERE d.job_id=? AND j.project_id=? AND j.task_type='footage_analysis' AND j.status='succeeded'",
+                    (ctx.job_id, ctx.project_id),
+                ).fetchall()
+            for row in rows:
+                result = json.loads(row["result_json"])
+                report = ctx.analysis_store.get(ctx.project_id, result["analysis_id"])
+                if report.source_sha256 != payload.source_hashes.get(report.asset_id):
+                    raise WorkerError(WorkerFailure.REVISION_CONFLICT)
+                evidence[report.asset_id] = report
+            if set(evidence) != {a["asset_id"] for a in assets if a["has_video"] or payload.policy_version in EVIDENCE_POLICIES}:
+                raise WorkerError(WorkerFailure.DEPENDENCY_FAILED)
+        return await run_autonomous_production(
+            ctx,
+            timelines,
+            payload,
+            assets,
+            evidence,
+            original_timeline_id=timeline_id,
+            alternative_timeline_id=finishing_timeline_id(ctx.job_id),
+            existing_timeline=timeline,
+        )
+    if timeline is None:
         with db.read_connection() as conn:
             rows = conn.execute(
                 "SELECT j.result_json FROM job_dependencies d JOIN jobs j ON j.job_id=d.depends_on_job_id "
@@ -712,18 +743,6 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
                 composition=payload.program.composition, timeline_id=timeline_id, actor="provided-program",
             )
             timeline = timelines.get_timeline(ctx.project_id, timeline_id, 1)
-        elif payload.policy_version == AI_AUTONOMOUS_POLICY:
-            from .autonomous_bridge import run_autonomous_production
-
-            return await run_autonomous_production(
-                ctx,
-                timelines,
-                payload,
-                assets,
-                evidence,
-                original_timeline_id=timeline_id,
-                alternative_timeline_id=finishing_timeline_id(ctx.job_id),
-            )
         else:
             if payload.policy_version == LEGACY_POLICY:
                 plan = direct(payload.intent, assets, evidence, payload.creative_advice)
