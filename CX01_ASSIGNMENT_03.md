@@ -9,3 +9,26 @@
 - **BLOCKED** Antigravity's SDK documents typed image attachments, but account entitlement and a scoped runtime boundary for worker-supplied visual evidence have not been validated. The reviewed Chromium/CDP prototypes lack an independently verified executable, host filesystem and network boundary for generated code. [Antigravity structured multimodal input](https://antigravity.google/docs/sdk/structured-output/)
 - **VERIFIED** Two targeted tests passed in 5.271 s. Worker pip check passed. Next milestone is to lower evidence-based editorial decisions through the current production worker and verify them on independent fixtures.
 
+
+## Production worker checkpoint · 2026-12-09
+
+Director policy 3 is used for new desktop and worker CLI productions. Stored policy numbers and source snapshots govern replay. The worker now analyzes a selected audio-only bed as a durable dependency. The director uses a measured representative frame to position montage excerpts within the original shot and keeps the selected duration within the original source bounds.
+
+| Capability | Worker behavior | Evidence |
+| --- | --- | --- |
+| cap.pcae.j_cut_audio_lead | Brings a measured source-audio region under the preceding silent clip using a separate audio window | **VERIFIED** Production worker rendered an independent fixture. Decoded PCM was audible before the picture cut and silent outside the lead. |
+| cap.pcae.l_cut_audio_trail | Extends the outgoing audio over the following silent clip using a verified source-audio handle | **VERIFIED** The same production fixture retained audio after the picture cut and fell silent outside the trail. The original clip-audio branch was muted. |
+| cap.pcae.beat_locked_cut_quantizer | Aligns eligible montage cuts to regularly spaced measured onsets in the approved audio bed | **VERIFIED** Worker fixture used the native audio measurements. Its pinned picture cut was within half a 30-fps frame of the recorded onset. This execution path uses LeafRay's detector. |
+| cap.veac.overlay_alpha_webm_vp9 | Preserves VP9 alpha in the V2 immutable composition | **VERIFIED** AppContainer render and output pixel assertions. The test starts with an imported WebM. |
+| Bounded finishing comparison | Evaluates one alternate without optional grade, accent or dissolves if the baseline preview has at least 250 ms of measured black. Requires at least 250 ms less black and an unclipped alternative before choosing it. | **VERIFIED** Selection, no-improvement, clipping and failure cases with injected inspection results. The pre-existing preview-error recovery exercised a real rerender. Both paths keep the original revision. **UNVERIFIED** Real-footage improvement from finishing comparison. |
+
+The AG-02 registries at e8f7ab149a2290fb24a0e2e49c8ad4a846c8db4e contain 1,100 unique capability IDs and 131 unique technology IDs. The checked-out SHA-256 values were 99ed02a931fbd6f05343482a465d8c2b087f282e84f317e0a5f6cfe651581ef8 and 81b5306f1a803e0f86d98fd28aaaf46e974358ced73729b4d7b131cd5bef7b90 respectively. These counts measure the specification. The runtime evidence above applies to those operations only.
+
+The runtime reuses pinned FFmpeg, FFprobe, libvpx and libx264 through the existing Windows AppContainer. No packages or model weights were installed. Existing approved-component imports remain subject to path, media identity, hash and fixture policy. The AG-02 registry and browser/3D prototypes remain at the upstream checkpoint.
+
+## Pending integration
+
+- **BLOCKED** Cloud processing of benchmark media requires a separate explicit authorization. The Antigravity SDK documents typed image attachments. A worker integration still needs verified account entitlement, a scoped attachment transport and an independently tested process boundary. The Gemini generation check failed after authenticated model metadata succeeded. Preserve the current operator-only provider route.
+- **BLOCKED** Generated HTML, JavaScript and shaders require independently verified filesystem and network containment, bounded execution, and output validation. AG-02 browser and GPU prototypes have standalone evidence. Integrate one reviewed component at a time and verify the actual worker render before promoting it.
+- **MISSING** Rich nested production plans and effect graphs, provider-driven semantic footage and speech understanding, reference analysis, licensed resource acquisition, and professional creative evaluation across motion, audio and narrative. The implemented preview comparison measures a visible technical defect.
+- **MISSING** Operation-specific worker acceptance for the remaining capability catalog. Start with a reviewed, typed component adapter and fixture that tests timeline timing, visible output, cancellation, permission denial and digest verification. Then add a scoped provider attachment contract that binds exact asset hashes, frame timestamps, approved provider and a short expiry. Validate it with public or synthetic inputs before enabling a production route.

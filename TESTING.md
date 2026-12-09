@@ -83,3 +83,9 @@ The failed 85-test run is retained at D:\LeafRayData\temp\cx01-release-regressio
 **VERIFIED** Full desktop, worker and MCP discovery ran 85 tests in 315.803 s. 84 passed. The Windows symbolic-link privilege check was skipped with WinError 1314. Worker pip check passed. Log: D:\LeafRayData\temp\cx01-continuation-full.log.
 
 Separate landscape CPU and portrait QSV fixture runs exercised the pinned Rec.709 look, two distinct excerpts from a single file, preview-driven EBU R128 gain and AG-02 VP9 alpha compositing. The final overlay fixture gate was checked with a successful hash-pinned import in a disposable project and a denial before media access for a regular projects-root destination. See [CX-01 continuation](CX01_CONTINUATION.md).
+
+## CX-01 Assignment 03 · 2026-12-09
+
+**VERIFIED** Full unittest discovery ran 88 tests in 429.908 seconds before the final publication reconciliation change. 87 passed and the Windows symlink test skipped with WinError 1314. Coverage includes sandbox containment, IPC scope, continuity, both desktop formats, cancellation, recovery, QSV/CPU fallback and A/V synchronization. The log is at D:\LeafRayData\temp\cx01-assignment-03-regression.log. Worker pip check passed.
+
+**VERIFIED** The final focused rerun passed all five cases in 56.517 seconds. It covered publication of the selected comparison revision, original revision preservation, clipping and failure fallback, immutable job replay and independent rendered J/L-cut and onset fixtures. The publication case injected a black-interval measurement and performed two actual preview renders and final publication. The log is at D:\LeafRayData\temp\cx01-assignment-03-final-targeted.log.

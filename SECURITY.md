@@ -53,3 +53,9 @@ The optional Gemini route is isolated from the desktop and worker production gra
 ## CX-01 continuation adapters
 
 **VERIFIED.** The pinned AG-02 VP9 overlay uses the existing checked import and staged file identity. Imported WebMs decode and composite in the pinned FFmpeg AppContainer. The culinary SDR LUT must match its expected SHA-256 and approved Rec.709 source color fields. The worker parses only an agreed RGB table, generates a bounded Hald image and supplies it by inherited fd. Generated HTML, Javascript, GLSL and browser sessions stay outside these routes. [Adapter evidence](CX01_CONTINUATION.md)
+
+## CX-01 Assignment 03
+
+**VERIFIED** The V2 compositor selects a specific pinned decoder for imported VP9 visual streams. The checked media path and inherited descriptor boundary remain in effect. The production director consumes persisted footage and audio evidence for the submitted project. J/L cuts and beat alignment use checked asset IDs and bounded offsets. The renderer verifies the selected immutable comparison revision, job scope and artifact digest before publication.
+
+**VERIFIED** Live Antigravity evidence used a synthetic text nonce. Gemini verification used authenticated model metadata and a single synthetic text generation attempt. Project data and footage remain local. See [CX-01 Assignment 03](CX01_ASSIGNMENT_03.md) for results and the attachment and containment blockers.

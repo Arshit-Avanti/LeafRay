@@ -1,23 +1,29 @@
 """CX-01 acceptance for the real desktop, job graph, and provider boundary."""
 
+from array import array
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import subprocess
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings
 
 from leafray_desktop.main_window import MainWindow
+from leafray_worker.color_look import RESTAURANT_LOOK
 from leafray_worker.creative_advice import CreativeSignals, FreeTierGrant, GeminiFreeAdvice, validate_manual_advice
 from leafray_worker.errors import WorkerError, WorkerFailure
+from leafray_worker.media_store import inspect_export_content
 from leafray_worker.production import (
-    PRODUCTION_TASK, ProductionRequest, production_status, production_timeline_id, submit_production,
+    PRODUCTION_TASK, ProductionRequest, compare_preview_finishing, finishing_timeline_id,
+    production_status, production_timeline_id, submit_production,
 )
 from leafray_worker.worker import LeafRayWorker
+from test_assignment01 import FFMPEG, _run_ffmpeg
 from test_assignment04 import TEMP_BASE, _get_qapp, _make_clip
 from tempfile import TemporaryDirectory
 
@@ -89,7 +95,160 @@ class ProductionGraphTests(unittest.TestCase):
                 reopened.shutdown_sync()
 
 
+class EditorialRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_audio_leads_tails_and_rhythm_render_in_the_production_worker(self):
+        with TemporaryDirectory(dir=TEMP_BASE, prefix="cx01-editorial-") as folder:
+            root = Path(folder)
+            lead, speaker, tail, bed = (root / name for name in ("lead.mp4", "speaker.mp4", "tail.mp4", "bed.wav"))
+            for path, source in ((lead, "smptebars"), (tail, "smptehdbars")):
+                _run_ffmpeg("-f", "lavfi", "-i", f"{source}=s=320x180:r=30", "-t", "7",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path))
+            _run_ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x180:r=30",
+                        "-f", "lavfi", "-i", "sine=f=450:r=48000",
+                        "-t", "10", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(speaker))
+            _run_ffmpeg("-f", "lavfi", "-i",
+                        r"aevalsrc=if(lt(mod(t+0.07\,0.42)\,0.09)\,0.4*sin(2*PI*660*t)\,0):s=48000",
+                        "-t", "12", "-c:a", "pcm_s16le", str(bed))
+
+            worker = LeafRayWorker(data_root=root / "data")
+            project = worker.data_root / "projects" / "demo"
+            worker.repo.create_project(project_id="demo", name="Sound and picture", workspace_root=project)
+            first, voice, last, beats = [
+                (await worker.media.import_file("demo", path))["asset_id"] for path in (lead, speaker, tail, bed)
+            ]
+            bridge_job, beat_job = (
+                submit_production(worker, "demo", ProductionRequest.model_validate({
+                    "asset_ids": assets, "prefer_qsv": False,
+                    "intent": {"template_id": template, "render_quality_preset": "preview"},
+                }), template)
+                for assets, template in (([first, voice, last], "cinematic"), ([first, last, beats], "ai-auto-director"))
+            )
+            self.assertEqual(len(beat_job["depends_on"]), 3)
+            worker.startup()
+            try:
+                await worker.drain_until_idle(timeout_seconds=150)
+                jobs = [worker.scheduler.get_job(job["job_id"]) for job in (bridge_job, beat_job)]
+                for job in jobs:
+                    self.assertEqual(job["status"], "succeeded", job)
+                    self.assertIn("av_sync", job["result"]["validation"])
+                bridged, rhythmic = [job["result"] for job in jobs]
+                storyboard = bridged["production_plan"]["storyboard"]
+                self.assertEqual([shot["audio_bridge_in"]["kind"] for shot in storyboard[1:]], ["j_cut", "l_cut"])
+                spec = worker.timelines.get_timeline("demo", bridged["timeline_id"], 1)["spec"]
+                video = spec["video_tracks"][0]["clips"]
+                split = spec["audio_tracks"][1]["clips"]
+                self.assertTrue(video[1]["muted"])
+                self.assertEqual(len(split), 1)
+                picture_start = video[1]["start_ms"]
+                picture_end = picture_start + video[1]["out_ms"] - video[1]["in_ms"]
+                self.assertLess(split[0]["start_ms"], picture_start)
+                self.assertGreater(split[0]["start_ms"] + split[0]["out_ms"] - split[0]["in_ms"], picture_end)
+                movie = Path(worker.media.resolve_artifact_path("demo", bridged["artifact_id"])["path"])
+                for time_ms, audible in ((picture_start - 125, True), (picture_end + 125, True),
+                                         (picture_start - 400, False), (picture_end + 400, False)):
+                    pcm = subprocess.check_output([
+                        FFMPEG, "-v", "error", "-ss", f"{time_ms / 1000:.3f}", "-i", str(movie),
+                        "-t", "0.04", "-vn", "-ac", "1", "-f", "s16le", "pipe:1",
+                    ])
+                    samples = array("h", pcm)
+                    self.assertTrue(samples)
+                    self.assertEqual(max(map(abs, samples)) > 300, audible, time_ms)
+                rhythmic_plan = rhythmic["production_plan"]
+                self.assertIsNotNone(rhythmic_plan["audio_bed_analysis_id"])
+                onset = rhythmic_plan["storyboard"][0]["beat_out_us"]
+                beat_spec = worker.timelines.get_timeline("demo", rhythmic["timeline_id"], 1)["spec"]
+                actual_cut_ms = beat_spec["video_tracks"][0]["clips"][1]["start_ms"]
+                self.assertAlmostEqual(actual_cut_ms, onset / 1000, delta=17)
+            finally:
+                worker.shutdown_sync()
+
+
 class PreviewRefinementTests(unittest.IsolatedAsyncioTestCase):
+    async def test_one_finishing_comparison_selects_only_a_measurably_better_preview(self):
+        plan = {
+            "timeline_id": "tl-original", "name": "Fixture",
+            "spec": {"output": {"color_look": RESTAURANT_LOOK}, "metadata": {"production_plan": {"storyboard": []}}},
+        }
+        alternative = {"timeline_id": "tl-alternative", "spec_sha256": "alternative-spec"}
+        timelines = Mock()
+        timelines.get_timeline.side_effect = WorkerError(WorkerFailure.NOT_FOUND)
+        def create_timeline(**kwargs):
+            alternative["timeline_id"] = kwargs["timeline_id"]
+            return alternative
+
+        timelines.create_timeline.side_effect = create_timeline
+        renderer = AsyncMock()
+        ctx = Mock(job_id="job-fixture", project_id="demo")
+        ctx.media_store.render_timeline = renderer
+
+        def preview(digest, spans, *, clipped=False):
+            return {"sha256": digest, "content_inspection": {
+                "black_intervals_seconds": spans, "intervals_capped": False, "possible_clipping": clipped,
+            }}
+
+        baseline = preview("original", [[0.3, 0.9]])
+        cases = (
+            (preview("equal", [[0.2, 0.8]]), plan),
+            (preview("clipped", [], clipped=True), plan),
+            (preview("improved", []), alternative),
+            (WorkerError(WorkerFailure.TASK_FAILED), plan),
+        )
+        for result, expected in cases:
+            with self.subTest(result=result):
+                renderer.reset_mock()
+                renderer.side_effect = [result]
+                timeline, selected, receipt = await compare_preview_finishing(
+                    ctx, timelines, plan, baseline, "local-director-3",
+                )
+                self.assertIs(timeline, expected)
+                self.assertIs(selected, baseline if expected is plan else result)
+                self.assertEqual(receipt["selected_timeline_id"], expected["timeline_id"])
+                renderer.assert_awaited_once()
+                self.assertFalse(renderer.call_args.kwargs["publish"])
+                self.assertEqual(renderer.call_args.kwargs["revision"], 1)
+
+    async def test_preferred_preview_revision_survives_worker_publication(self):
+        with TemporaryDirectory(dir=TEMP_BASE, prefix="cx01-selected-preview-") as folder:
+            root = Path(folder)
+            source = _make_clip(root / "source.mp4")
+            worker = LeafRayWorker(data_root=root / "data")
+            project = worker.data_root / "projects" / "demo"
+            worker.repo.create_project(project_id="demo", name="Finishing comparison", workspace_root=project)
+            asset = await worker.media.import_file("demo", source)
+            request = ProductionRequest.model_validate({
+                "asset_ids": [asset["asset_id"]], "prefer_qsv": False,
+                "intent": {"template_id": "commercial-ads", "target_duration_seconds": 3, "brand_name": "Fixture Brand"},
+            })
+            job = submit_production(worker, "demo", request, "compare-finishing")
+            count = 0
+
+            async def inject_baseline_observation(source, *, cancel=None):
+                nonlocal count
+                inspection = await inspect_export_content(source, cancel=cancel)
+                count += 1
+                if count == 1:
+                    inspection["black_intervals_seconds"] = [[0.0, 0.6]]
+                return inspection
+
+            worker.startup()
+            try:
+                with patch("leafray_worker.media_store.inspect_export_content", side_effect=inject_baseline_observation):
+                    await worker.drain_until_idle(timeout_seconds=90)
+                completed = worker.scheduler.get_job(job["job_id"])
+                self.assertEqual(completed["status"], "succeeded", completed)
+                self.assertEqual(count, 3)
+                result = completed["result"]
+                self.assertEqual(result["timeline_id"], finishing_timeline_id(job["job_id"]))
+                comparison = result["refinement_comparison"]
+                self.assertEqual(comparison["selected_timeline_id"], result["timeline_id"])
+                self.assertNotEqual(comparison["alternative_preview_sha256"], comparison["original_preview_sha256"])
+                original = worker.timelines.get_timeline("demo", comparison["original_timeline_id"], 1)
+                self.assertEqual(original["spec"]["intro_accent"], "2DD4BF")
+                self.assertIsNone(result["applied_finishing"]["intro_accent"])
+                self.assertTrue(Path(worker.media.resolve_artifact_path("demo", result["artifact_id"])["path"]).is_file())
+            finally:
+                worker.shutdown_sync()
+
     async def test_one_technical_preview_retry_retains_original_edit(self):
         with TemporaryDirectory(dir=TEMP_BASE, prefix="cx01-refine-") as temp:
             root = Path(temp)
@@ -183,7 +342,7 @@ class DesktopProductionTests(unittest.TestCase):
                     self.assertIsNotNone(result["content_inspection"]["integrated_loudness_lufs"])
                     self.assertEqual(result["audio_mastering"]["strategy"], "preview_measured_bounded_gain")
                     self.assertEqual(result["production_plan"]["instruction_source"], "brief")
-                    self.assertEqual(result["production_plan"]["policy_version"], "local-director-2")
+                    self.assertEqual(result["production_plan"]["policy_version"], "local-director-3")
                     self.assertEqual(len(result["production_plan"]["storyboard"]), 2)
                     self.assertTrue(all(s["transition_ms"] == 0 for s in result["production_plan"]["storyboard"]))
                     if aspect == "9:16":

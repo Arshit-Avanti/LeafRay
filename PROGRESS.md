@@ -28,3 +28,5 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## CX-01 Assignment 03 · 2026-12-09
 
 **VERIFIED** Antigravity synthetic headless inference, strict Gemini 3.8 Flash endpoint metadata and V2 VP9 alpha rendering. Gemini generation remains **UNVERIFIED** after one failed request. [Assignment 03 integration](CX01_ASSIGNMENT_03.md)
+
+**VERIFIED** Director policy 3 integrates time-coded montage excerpts, J/L-cut source-audio windows, bounded onset alignment and a preview comparison on the authoritative worker. The full capability specification is preserved in AG-02's registry. [Verification and blockers](CX01_ASSIGNMENT_03.md)

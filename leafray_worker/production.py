@@ -1,5 +1,6 @@
 """Durable local production graph and versioned editorial decisions."""
 
+import asyncio
 from dataclasses import replace
 from fractions import Fraction
 from hashlib import sha256
@@ -24,8 +25,10 @@ from .timeline import (
 
 PRODUCTION_TASK = "production_render"
 LEGACY_POLICY = "local-director-1"
-POLICY_VERSION = "local-director-2"
-DirectorPolicy = Literal["local-director-1", "local-director-2"]
+FINISHING_POLICY = "local-director-2"
+COMPARISON_POLICY = "local-director-3"
+POLICY_VERSION = COMPARISON_POLICY
+DirectorPolicy = Literal["local-director-1", "local-director-2", "local-director-3"]
 MAX_ASSETS = 8
 
 # Chronology-sensitive formats preserve the supplied asset order and continuous source excerpts.
@@ -56,6 +59,11 @@ class ProductionPayload(ProductionRequest):
     policy_version: DirectorPolicy = LEGACY_POLICY
 
 
+class AudioBridge(ProductionModel):
+    kind: Literal["j_cut", "l_cut"]
+    duration_ms: int = Field(ge=100, le=300)
+
+
 class EditDecision(ProductionModel):
     asset_id: AssetId
     analysis_id: AnalysisId
@@ -69,6 +77,8 @@ class EditDecision(ProductionModel):
     audio_gain: float = Field(default=1.0, ge=0.35, le=2.6)
     narrative_position: Literal["opening", "development", "close"] | None = None
     transition_basis: Literal["direct_cut", "similar_luminance_and_low_motion"] | None = None
+    audio_bridge_in: AudioBridge | None = None
+    beat_out_us: int | None = Field(default=None, ge=0)
 
 
 class EditorialPlan(ProductionModel):
@@ -79,6 +89,7 @@ class EditorialPlan(ProductionModel):
     instruction_source: Literal["template", "brief", "manual_advice", "brief_and_manual_advice"]
     storyboard: list[EditDecision] = Field(min_length=1, max_length=MAX_EXCERPTS)
     limitations: list[str]
+    audio_bed_analysis_id: AnalysisId | None = None
 
 
 def submit_production(worker, project_id: str, request: ProductionRequest, request_id: str) -> dict:
@@ -98,24 +109,25 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
             selected[asset_id] = row
 
         visuals = [aid for aid, row in selected.items() if row["has_video"]]
-        audio_only = [row for row in selected.values() if row["has_audio"] and not row["has_video"]]
+        audio_only = [aid for aid, row in selected.items() if row["has_audio"] and not row["has_video"]]
         if not visuals or len(audio_only) > 1:
             raise WorkerError(WorkerFailure.INVALID_INPUT)
 
-        analysis_ids = [
-            scheduler.submit_job(
-                _connection=conn, project_id=project_id, task_type="footage_analysis",
-                payload={"asset_id": aid}, idempotency_key=f"{key}:{index}",
-                timeout_seconds=160.0, max_attempts=2,
-            )["job_id"]
-            for index, aid in enumerate(visuals)
-        ]
         prior = conn.execute(
             "SELECT j.payload_json FROM idempotency_records i JOIN jobs j USING(job_id) "
             "WHERE i.project_id=? AND i.idempotency_key=? AND j.task_type=?",
             (project_id, key, PRODUCTION_TASK),
         ).fetchone()
         version = json.loads(prior["payload_json"]).get("policy_version", LEGACY_POLICY) if prior else POLICY_VERSION
+        analysis_assets = visuals + (audio_only if version == COMPARISON_POLICY else [])
+        analysis_ids = [
+            scheduler.submit_job(
+                _connection=conn, project_id=project_id, task_type="footage_analysis",
+                payload={"asset_id": aid}, idempotency_key=f"{key}:{index}",
+                timeout_seconds=160.0, max_attempts=2,
+            )["job_id"]
+            for index, aid in enumerate(analysis_assets)
+        ]
         payload = ProductionPayload(
             **request.model_dump(), source_hashes={aid: row["sha256"] for aid, row in selected.items()},
             policy_version=version,
@@ -297,6 +309,7 @@ def direct(
 def direct_v2(
     intent: CreativeIntent, assets: list[dict], evidence: dict[str, FootageAnalysis],
     manual_advice: CreativeAdvice | None = None,
+    *, policy: DirectorPolicy = FINISHING_POLICY,
 ) -> EditorialPlan:
     """Make ordered edits from measured shot ranges and audio activity."""
     template = TEMPLATE_BY_ID[intent.template_id]
@@ -341,6 +354,11 @@ def direct_v2(
         report = evidence[excerpt.asset_id]
         framing, exposure = _treatment(intent, report, shot, preserve)
         duration = _frames_to_ms(frames)
+        first_ms = excerpt.first_ms
+        if policy == COMPARISON_POLICY and not preserve and excerpt.reason != "still":
+            # Keep the measured representative image within the selected excerpt.
+            first_ms = min(excerpt.last_ms - duration,
+                           max(first_ms, shot.representative.pts_us // 1000 - duration // 2))
         transition = 0
         if previous_shot and decisions and advice.transitions != "cuts_only" and intent.template_id in DISSOLVES:
             previous = decisions[-1]
@@ -354,17 +372,114 @@ def direct_v2(
                 transition = 200
         decisions.append(EditDecision(
             asset_id=excerpt.asset_id, analysis_id=report.analysis_id, shot_index=shot.index,
-            source_in_ms=excerpt.first_ms, source_out_ms=excerpt.first_ms + duration, transition_ms=transition,
+            source_in_ms=first_ms, source_out_ms=first_ms + duration, transition_ms=transition,
             framing=framing, exposure=exposure, reason=excerpt.reason, audio_gain=audio_gain(report),
             narrative_position="opening" if index == 0 else "close" if index == len(selected) - 1 else "development",
             transition_basis="similar_luminance_and_low_motion" if transition else "direct_cut",
         ))
         previous_shot = shot
+    bed = None
+    if policy == COMPARISON_POLICY:
+        decisions = add_audio_bridges(decisions, assets, evidence)
+        bed = next((evidence.get(a["asset_id"]) for a in assets if not a["has_video"]), None)
+        if bed is not None and not preserve and not any(a["has_audio"] for a in visuals):
+            decisions = align_cuts_to_audio(decisions, bed)
     return EditorialPlan(
-        policy_version=POLICY_VERSION, template_id=template.template_id, concept=template.tagline,
+        policy_version=policy, template_id=template.template_id, concept=template.tagline,
+        audio_bed_analysis_id=bed.analysis_id if bed is not None else None,
         creative_advice=advice, instruction_source=instruction_source, storyboard=decisions,
         limitations=list(_LIMITATIONS),
     )
+
+
+def add_audio_bridges(
+    decisions: list[EditDecision], assets: list[dict], evidence: dict[str, FootageAnalysis],
+) -> list[EditDecision]:
+    """Adapt AG-02's J/L-cut recipes to verified, non-overlapping source-audio windows."""
+    records = {a["asset_id"]: a for a in assets}
+    revised = decisions.copy()
+    for index, (left, right) in enumerate(zip(decisions, decisions[1:]), start=1):
+        left_audio = records[left.asset_id]["has_audio"]
+        right_audio = records[right.asset_id]["has_audio"]
+        # A dissolve already has its own audio crossfade. Use split edits when exactly
+        # one side supplies source audio, so unrelated voices cannot overlap.
+        if right.transition_ms or left_audio == right_audio:
+            continue
+        outgoing = bool(left_audio)
+        clip = left if outgoing else right
+        neighbor = right if outgoing else left
+        report = evidence[clip.asset_id]
+        edge = clip.source_out_ms if outgoing else clip.source_in_ms
+        available = (
+            min(report.coverage.end_us // 1000, floor(_stream_duration(records[clip.asset_id], "audio") * 1000)) - edge
+            if outgoing else edge - report.coverage.start_us // 1000
+        )
+        span = min(250, available, (neighbor.source_out_ms - neighbor.source_in_ms) // 3)
+        if span < 100:
+            continue
+        start, end = ((edge, edge + span) if outgoing else (edge - span, edge))
+        if any(r.kind == "activity" and r.start_us <= start * 1000 and r.end_us >= end * 1000
+               for r in report.audio.regions):
+            revised[index] = right.model_copy(update={"audio_bridge_in": AudioBridge(
+                kind="l_cut" if outgoing else "j_cut", duration_ms=span,
+            )})
+    return revised
+
+
+def align_cuts_to_audio(decisions: list[EditDecision], bed: FootageAnalysis) -> list[EditDecision]:
+    """Place montage cuts on measured onsets, within five frames of the original cut."""
+    audio = bed.audio
+    if audio.rhythm_confidence is None or audio.rhythm_confidence < 0.70:
+        return decisions
+    revised = decisions.copy()
+    cursor = 0
+    onsets = [(pts, round(pts * FPS / 1_000_000)) for pts in audio.rhythm_onsets_us]
+    for index, shot in enumerate(decisions[:-1]):
+        cursor -= round(shot.transition_ms * FPS / 1000)
+        duration = round((shot.source_out_ms - shot.source_in_ms) * FPS / 1000)
+        target = cursor + duration
+        if not decisions[index + 1].transition_ms:
+            window_start = max(cursor + FPS, target - 5)
+            feasible = [(pts, frame) for pts, frame in onsets if window_start <= frame <= target]
+            if feasible:
+                pts, frame = feasible[-1]
+                duration = frame - cursor
+                revised[index] = shot.model_copy(update={
+                    "source_out_ms": shot.source_in_ms + _frames_to_ms(duration), "beat_out_us": pts,
+                })
+                target = frame
+        cursor = target
+    return revised
+
+
+def split_source_audio(plan: EditorialPlan, clips: list[VideoClip]) -> AudioTrack:
+    """Lower split edits to explicit audio clips on the same immutable timeline."""
+    leads = {}
+    tails = {}
+    for index, shot in enumerate(plan.storyboard[1:], start=1):
+        bridge = shot.audio_bridge_in
+        if bridge is not None:
+            if bridge.kind == "j_cut":
+                leads[index] = bridge.duration_ms
+            else:
+                tails[index - 1] = bridge.duration_ms
+    windows = []
+    for index in sorted(leads.keys() | tails.keys()):
+        clip = clips[index]
+        lead = leads.get(index, 0)
+        trail = tails.get(index, 0)
+        # Carry the ordinary video crossfade on the clip's opposite boundary.
+        fade_in = max(clip.fade_in_ms, clip.transition_in.duration_ms)
+        fade_out = max(clip.fade_out_ms, clips[index + 1].transition_in.duration_ms
+                       if index + 1 < len(clips) else 0)
+        windows.append(AudioClip(
+            clip_id=f"clip-production-split-{index}", asset_id=clip.asset_id,
+            start_ms=clip.start_ms - lead, in_ms=clip.in_ms - lead, out_ms=clip.out_ms + trail,
+            fade_in_ms=fade_in, fade_out_ms=fade_out, volume=clip.volume,
+            metadata={"linked_video_clip": clip.clip_id},
+        ))
+        clips[index] = clip.model_copy(update={"muted": True})
+    return AudioTrack(track_id="source-audio", clips=windows)
 
 
 def build_sequence(payload: ProductionPayload, plan: EditorialPlan, assets: list[dict]) -> TimelineSpec:
@@ -373,7 +488,7 @@ def build_sequence(payload: ProductionPayload, plan: EditorialPlan, assets: list
     video_bitrate, audio_bitrate = profiles[intent.render_quality_preset]
     selected = {decision.asset_id for decision in plan.storyboard}
     look = (
-        RESTAURANT_LOOK if plan.policy_version == POLICY_VERSION and intent.template_id == "restaurant-food"
+        RESTAURANT_LOOK if plan.policy_version != LEGACY_POLICY and intent.template_id == "restaurant-food"
         and LUT_PATH.is_file() and compatible_rec709(a for a in assets if a["asset_id"] in selected)
         else None
     )
@@ -408,15 +523,24 @@ def build_sequence(payload: ProductionPayload, plan: EditorialPlan, assets: list
                 out_ms=duration, volume=0.22 if any(a["has_video"] and a["has_audio"] for a in assets) else 0.80,
                 fade_in_ms=min(100, duration // 3), fade_out_ms=min(300, duration // 3),
             ))
+    audio_tracks = [AudioTrack(track_id="a1", clips=audio)]
+    split = split_source_audio(plan, clips)
+    if split.clips:
+        audio_tracks.append(split)
     return TimelineSpec(
         output=output, video_tracks=[VideoTrack(track_id="v1", clips=clips)],
-        audio_tracks=[AudioTrack(track_id="a1", clips=audio)],
+        audio_tracks=audio_tracks,
         intro_accent=(
             intent.brand_accent_hex[1:] if cursor >= 1400
             and (plan.policy_version == LEGACY_POLICY or intent.brand_name.strip())
             and intent.template_id in ("viral-shorts", "high-energy-motion", "commercial-ads") else None
         ),
-        metadata={"production_plan": plan.model_dump(mode="json"), "template_id": intent.template_id},
+        metadata={"production_plan": plan.model_dump(
+            mode="json", exclude_none=plan.policy_version == COMPARISON_POLICY,
+            exclude=None if plan.policy_version == COMPARISON_POLICY else {
+                "audio_bed_analysis_id": True, "storyboard": {"__all__": {"audio_bridge_in", "beat_out_us"}},
+            },
+        ), "template_id": intent.template_id},
     )
 
 
@@ -425,19 +549,92 @@ def production_timeline_id(job_id: str, *, simplified: bool = False) -> str:
     return f"tl-{identifier}"
 
 
-def simplified_sequence(spec: TimelineSpec, reason: WorkerFailure) -> TimelineSpec:
+def finishing_timeline_id(job_id: str) -> str:
+    return "tl-" + sha256(f"{job_id}:compare-finishing".encode()).hexdigest()[:16]
+
+
+def simplified_sequence(spec: TimelineSpec, reason: WorkerFailure | Literal["preview_black_intervals"]) -> TimelineSpec:
     data = spec.model_dump(mode="json")
     data["intro_accent"] = None
     strategy = "hard_cuts_without_intro_accent_or_grade" if spec.output.color_look else "hard_cuts_without_intro_accent"
     data["output"]["color_look"] = None
-    data["metadata"]["preview_refinement"] = {"reason": reason.name, "strategy": strategy}
+    data["metadata"]["preview_refinement"] = {"reason": reason.name if isinstance(reason, WorkerFailure) else reason, "strategy": strategy}
     cursor = 0
+    shifts = {}
     for clip, decision in zip(data["video_tracks"][0]["clips"], data["metadata"]["production_plan"]["storyboard"], strict=True):
+        shifts[clip["clip_id"]] = cursor - clip["start_ms"]
         clip["start_ms"] = cursor
         clip["transition_in"] = {"kind": "hard_cut", "duration_ms": 0}
+        if decision["transition_ms"]:
+            decision["transition_basis"] = "direct_cut"
         decision["transition_ms"] = 0
+        if "beat_out_us" in decision and shifts[clip["clip_id"]]:
+            decision.pop("beat_out_us")
         cursor += clip["out_ms"] - clip["in_ms"]
+    for track in data["audio_tracks"]:
+        for clip in track["clips"]:
+            clip["start_ms"] += shifts.get(clip["metadata"].get("linked_video_clip"), 0)
     return TimelineSpec.model_validate(data)
+
+
+def _black_seconds(preview: dict) -> float:
+    return sum(end - start for start, end in preview["content_inspection"]["black_intervals_seconds"])
+
+
+async def compare_preview_finishing(ctx, timelines, baseline: dict, baseline_preview: dict, actor: str):
+    """Test one simpler finish against the baseline, using only measured output intervals."""
+    baseline_black = _black_seconds(baseline_preview)
+    if baseline_black < 0.25 or baseline_preview["content_inspection"]["intervals_capped"]:
+        return baseline, baseline_preview, None
+    spec = TimelineSpec.model_validate(baseline["spec"])
+    if not (spec.intro_accent or spec.output.color_look or any(
+        clip.transition_in.duration_ms for clip in spec.video_tracks[0].clips
+    )):
+        return baseline, baseline_preview, None
+
+    candidate_id = finishing_timeline_id(ctx.job_id)
+    try:
+        candidate = timelines.get_timeline(ctx.project_id, candidate_id, 1)
+    except WorkerError as exc:
+        if exc.failure != WorkerFailure.NOT_FOUND:
+            raise
+        candidate = timelines.create_timeline(
+            project_id=ctx.project_id, name=baseline["name"] + " (finishing alternative)",
+            sequence=simplified_sequence(spec, "preview_black_intervals"), timeline_id=candidate_id, actor=actor,
+        )
+
+    evidence = {
+        "strategy": "one_finishing_comparison",
+        "original_timeline_id": baseline["timeline_id"], "alternative_timeline_id": candidate_id,
+        "original_black_intervals_seconds": baseline_preview["content_inspection"]["black_intervals_seconds"],
+        "original_preview_sha256": baseline_preview["sha256"],
+        "selected_timeline_id": baseline["timeline_id"],
+    }
+    try:
+        async with asyncio.timeout(35):
+            alternative = await ctx.media_store.render_timeline(
+                ctx, candidate_id, revision=1, spec_sha256=candidate["spec_sha256"], mode="preview", publish=False,
+            )
+    except TimeoutError:
+        evidence["alternative_error"] = WorkerFailure.TASK_TIMEOUT.name
+        return baseline, baseline_preview, evidence
+    except WorkerError as exc:
+        if exc.failure not in RECOVERABLE_PREVIEW_FAILURES:
+            raise
+        evidence["alternative_error"] = exc.failure.name
+        return baseline, baseline_preview, evidence
+
+    measured = alternative["content_inspection"]
+    evidence.update(alternative_black_intervals_seconds=measured["black_intervals_seconds"],
+                    alternative_preview_sha256=alternative["sha256"])
+    if (not measured["intervals_capped"] and not measured["possible_clipping"]
+            and baseline_black - _black_seconds(alternative) >= 0.25):
+        evidence["selected_timeline_id"] = candidate_id
+        return candidate, alternative, evidence
+    return baseline, baseline_preview, evidence
+
+
+RECOVERABLE_PREVIEW_FAILURES = (WorkerFailure.INVALID_INPUT, WorkerFailure.TASK_FAILED, WorkerFailure.RESOURCE_BLOCKED)
 
 
 def _master_preview(preview: dict, template_id: str) -> dict | None:
@@ -478,11 +675,13 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
             if report.source_sha256 != payload.source_hashes.get(report.asset_id):
                 raise WorkerError(WorkerFailure.REVISION_CONFLICT)
             evidence[report.asset_id] = report
-        if set(evidence) != {a["asset_id"] for a in assets if a["has_video"]}:
+        if set(evidence) != {a["asset_id"] for a in assets if a["has_video"] or payload.policy_version == COMPARISON_POLICY}:
             raise WorkerError(WorkerFailure.DEPENDENCY_FAILED)
 
-        director = direct if payload.policy_version == LEGACY_POLICY else direct_v2
-        plan = director(payload.intent, assets, evidence, payload.creative_advice)
+        if payload.policy_version == LEGACY_POLICY:
+            plan = direct(payload.intent, assets, evidence, payload.creative_advice)
+        else:
+            plan = direct_v2(payload.intent, assets, evidence, payload.creative_advice, policy=payload.policy_version)
         timeline = timelines.create_timeline(
             project_id=ctx.project_id, name=TEMPLATE_BY_ID[plan.template_id].name,
             sequence=build_sequence(payload, plan, assets), timeline_id=timeline_id, actor=payload.policy_version,
@@ -491,14 +690,19 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
     async def preview_progress(value: float, stage: str) -> None:
         await ctx.report_progress(0.10 + 0.25 * value, "rendering_preview:" + stage)
 
+    async def refinement_progress(value: float, stage: str) -> None:
+        await ctx.report_progress(0.35 + 0.10 * value, "refining_preview:" + stage)
+
     async def progress(value: float, stage: str) -> None:
         if stage == "checking_export":
             await ctx.report_progress(0.96, stage)
         else:
-            await ctx.report_progress(0.35 + 0.59 * value, "rendering:" + stage)
+            start = 0.45 if refinement else 0.35
+            await ctx.report_progress(start + (0.94 - start) * value, "rendering:" + stage)
 
     mode = "preview" if payload.intent.render_quality_preset == "preview" else "final"
     preview = None
+    refinement = None
     if mode == "final":
         simplified_id = production_timeline_id(ctx.job_id, simplified=True)
         try:
@@ -522,9 +726,7 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
             has_optional_edit = spec.intro_accent is not None or spec.output.color_look is not None or any(
                 clip.transition_in.duration_ms for clip in spec.video_tracks[0].clips
             )
-            if prior_refinement is not None or not has_optional_edit or exc.failure not in (
-                WorkerFailure.INVALID_INPUT, WorkerFailure.TASK_FAILED, WorkerFailure.RESOURCE_BLOCKED
-            ):
+            if prior_refinement is not None or not has_optional_edit or exc.failure not in RECOVERABLE_PREVIEW_FAILURES:
                 raise
             timeline_id = simplified_id
             timeline = timelines.create_timeline(
@@ -536,10 +738,18 @@ async def run_production(ctx, payload: ProductionPayload) -> dict:
                 preview_ctx, timeline_id, revision=1, spec_sha256=timeline["spec_sha256"],
                 mode="preview", publish=False,
             )
-    await ctx.report_progress(0.35, "rendering")
-    mastering = _master_preview(preview, payload.intent.template_id) if preview and payload.policy_version == POLICY_VERSION else None
+        else:
+            if payload.policy_version == COMPARISON_POLICY and prior_refinement is None:
+                timeline, preview, refinement = await compare_preview_finishing(
+                    replace(ctx, report_progress=refinement_progress),
+                    timelines, timeline, preview, payload.policy_version,
+                )
+                timeline_id = timeline["timeline_id"]
+    await ctx.report_progress(0.45 if refinement else 0.35, "rendering")
+    mastering = _master_preview(preview, payload.intent.template_id) if preview and payload.policy_version != LEGACY_POLICY else None
     return await ctx.media_store.render_timeline(
         replace(ctx, report_progress=progress), timeline_id, revision=1,
         spec_sha256=timeline["spec_sha256"], mode=mode, preview_evidence=preview, audio_mastering=mastering,
+        refinement_evidence=refinement,
     )
 

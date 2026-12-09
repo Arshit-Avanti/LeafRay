@@ -28,7 +28,7 @@ from .local_files import (
     locked_directory,
     locked_reader,
 )
-from .production import PRODUCTION_TASK, production_timeline_id
+from .production import COMPARISON_POLICY, PRODUCTION_TASK, finishing_timeline_id, production_timeline_id
 from .publication import discard_owned, owned_file, rename_new
 from .security import resolve_within_root
 from .timeline import TimelineRepository, TimelineSpec, parse_timeline
@@ -861,6 +861,7 @@ class MediaStore:
         publish: bool = True,
         preview_evidence: dict | None = None,
         audio_mastering: dict | None = None,
+        refinement_evidence: dict | None = None,
     ) -> dict[str, Any]:
         project = self.project(ctx.project_id)
         tl = TimelineRepository(self.db).get_timeline(ctx.project_id, timeline_id, revision)
@@ -1039,6 +1040,8 @@ class MediaStore:
                 result["preview_validation"] = preview_evidence
             if audio_mastering is not None:
                 result["audio_mastering"] = audio_mastering
+            if refinement_evidence is not None:
+                result["refinement_comparison"] = refinement_evidence
             if plan.estimated_memory_bytes is not None:
                 result["estimated_memory_bytes"] = plan.estimated_memory_bytes
             if not publish:
@@ -1080,15 +1083,26 @@ class MediaStore:
             candidate = stage if os.path.lexists(stage) else final
             try:
                 if row["task_type"] == PRODUCTION_TASK:
-                    simplified = "preview_refinement" in result
-                    timeline_id = production_timeline_id(job_id, simplified=simplified)
+                    payload = json.loads(row["payload_json"])
+                    refinement = result.get("refinement_comparison")
+                    if refinement is None:
+                        timeline_id = production_timeline_id(job_id, simplified="preview_refinement" in result)
+                    else:
+                        original_id = production_timeline_id(job_id)
+                        alternative_id = finishing_timeline_id(job_id)
+                        timeline_id = refinement.get("selected_timeline_id")
+                        if (payload.get("policy_version") != COMPARISON_POLICY
+                                or refinement.get("original_timeline_id") != original_id
+                                or refinement.get("alternative_timeline_id") != alternative_id
+                                or timeline_id not in (original_id, alternative_id)):
+                            raise WorkerError(WorkerFailure.DENIED)
                     try:
                         timeline = TimelineRepository(self.db).get_timeline(row["project_id"], timeline_id, 1)
                     except WorkerError as exc:
                         if exc.failure == WorkerFailure.NOT_FOUND:
                             raise WorkerError(WorkerFailure.DENIED) from None
                         raise
-                    quality = json.loads(row["payload_json"])["intent"]["render_quality_preset"]
+                    quality = payload["intent"]["render_quality_preset"]
                     if (
                         result.get("timeline_id") != timeline_id
                         or result.get("timeline_revision") != 1
