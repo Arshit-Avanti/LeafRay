@@ -76,3 +76,10 @@ Client-specific validation is recorded separately in [AGENT_INTEGRATION.md](AGEN
 **VERIFIED.** AG-01 and CX-01 integration ran 7 tests in 102.469 s, all passed. The targeted restart reproduction also passed in 19.336 s. The combined gate exercises state recovery from SQLite, playback and export after reopening the window, SHA-256 equality after copying, both aspect ratios, idempotency, cancellation, collision handling and a real preview rerender after an injected encoder failure. Qt preferences were isolated using an INI directory under the approved D: test root. Worker pip check passed.
 
 The failed 85-test run is retained at D:\LeafRayData\temp\cx01-release-regression.log. It caught a test assuming recovery had completed after 250 ms and a WinError 32 on the reopened MP4. The integration shuts the bridge down before Qt dispatches media events during sink disposal, waits for the worker's actual terminal state in the test and explicitly disposes both test windows. The corrected targeted log is D:\LeafRayData\temp\cx01-recovery-gate.log.
+
+
+## CX-01 continuation combined integration · 2026-12-09
+
+**VERIFIED** Full desktop, worker and MCP discovery ran 85 tests in 315.803 s. 84 passed. The Windows symbolic-link privilege check was skipped with WinError 1314. Worker pip check passed. Log: D:\LeafRayData\temp\cx01-continuation-full.log.
+
+Separate landscape CPU and portrait QSV fixture runs exercised the pinned Rec.709 look, two distinct excerpts from a single file, preview-driven EBU R128 gain and AG-02 VP9 alpha compositing. The final overlay fixture gate was checked with a successful hash-pinned import in a disposable project and a denial before media access for a regular projects-root destination. See [CX-01 continuation](CX01_CONTINUATION.md).

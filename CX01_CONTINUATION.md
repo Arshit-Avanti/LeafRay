@@ -11,7 +11,7 @@ The worker runs in the existing Stage 00-C environment. AG-02 source and assets 
 | Route | Verified evidence | Production status |
 | --- | --- | --- |
 | Antigravity account and CLI | Version 1.5.25. Official quota command returned a positive weekly and five-hour Hydrogen balance. The model list identifies gemini-4-hydrogen-low. ACP initialize returned protocol 1 and the Antigravity agent identity. | ACP transport and quota metadata VERIFIED. A headless nonce timed out and the pinned operator probe exited with a CLI failure. Live inference UNVERIFIED. Use the reviewed JSON handoff. |
-| Gemini Developer API | The designated Windows Credential Manager entry exists. The adapter covers a closed text-only input schema, deadlines, quota refusal and no paid fallback. | BLOCKED until the operator confirms the key's project has billing disabled and authorizes the synthetic request. The credential entry alone does not establish the tier. |
+| Gemini Developer API | The operator confirmed billing-disabled Free-tier eligibility and authorized one text-only synthetic request. The exact Generic Credential lookup returned Win32 1168 and the adapter stopped before HTTP. | BLOCKED until the operator adds the confirmed key as a Generic Credential named LeafRay/GeminiFree. The probe remains unspent. |
 | Existing MCP | Stage 00-C evidence and retained local protocol tests. | LeafRay tool access is separate from Antigravity inference. |
 
 The one-shot Antigravity check uses an empty local workspace, a pinned executable, a reduced environment, explicit tool denials and disabled AI credit fallback for the session. A Windows Job Object provides subprocess cleanup. The worker production graph remains offline by default. The verified ACP call initialized the protocol without sending a model prompt. [Antigravity headless](https://antigravity.google/docs/cli/headless/) · [ACP](https://antigravity.google/docs/ide/extensions/acp/) · [CLI permissions](https://antigravity.google/docs/permissions/)
@@ -35,7 +35,7 @@ These checks validate the components under controlled conditions. They are separ
 
 ## Continuation
 
-Use the current desktop Create Video path with an explicitly approved folder under D:\LeafRayData containing three to eight original clips of one restaurant, product, talking-head or personal-branding subject. The acceptance run should have enough footage for a coherent 20–45 second edit and should include source audio. Keep the footage local. Compare the storyboard to the media and inspect the actual cuts, speech continuity, framing, color, typography and audio in each applicable aspect ratio. Source footage and an eligible provider authorization are the open operator inputs.
+Use the current desktop Create Video path with an explicitly approved folder under D:\LeafRayData containing three to eight original clips of one restaurant, product, talking-head or personal-branding subject. The acceptance run should have enough footage for a coherent 20–45 second edit and should include source audio. Keep the footage local. Compare the storyboard to the media and inspect the actual cuts, speech continuity, framing, color, typography and audio in each applicable aspect ratio. The approved AG-02 benchmarks directory contains finished renders and their pre-master HyperFrames intermediates. The confirmed Gemini probe still needs the designated local credential. The real-camera acceptance needs camera originals or explicit approval to use publicly licensed camera footage.
 
 
 ### Portrait verification
