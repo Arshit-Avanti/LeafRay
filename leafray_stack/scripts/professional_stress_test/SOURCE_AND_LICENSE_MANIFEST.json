@@ -1,0 +1,68 @@
+{
+  "zero_cost_verification": "INR 0 spent",
+  "pexels_cafe_sources": {
+    "location": "D:\\LeafRayData\\temp\\cx01-camera-acceptance-20261209\\sources",
+    "license": "Pexels Free-to-Use Commercial License (reused from Codex Stage CX-01 camera acceptance directory)",
+    "clips_used": [
+      "7487669.mp4",
+      "7487671.mp4",
+      "7487673.mp4",
+      "7487674.mp4",
+      "7488714.mp4",
+      "7488717.mp4",
+      "7488719.mp4",
+      "7488720.mp4",
+      "7488726.mp4",
+      "7488728.mp4"
+    ],
+    "audio_used": [
+      "cafe-ambiance.ogg",
+      "cafe-room-tone.wav"
+    ]
+  },
+  "wikimedia_commons_sources": [
+    {
+      "kind": "audio",
+      "file": "D:\\LeafRayData\\ag02\\professional_stress_test\\sources_extra\\audio\\coffee_grinder_pd.ogg",
+      "size_bytes": 509645,
+      "license": "Public domain (smijen)",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/0/01/Coffee_grinder.ogg"
+    },
+    {
+      "kind": "audio",
+      "file": "D:\\LeafRayData\\ag02\\professional_stress_test\\sources_extra\\audio\\espresso_machine_pd.ogg",
+      "size_bytes": 548746,
+      "license": "Public domain (hugh)",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/d/d7/Espresso_machine.ogg"
+    },
+    {
+      "kind": "audio",
+      "file": "D:\\LeafRayData\\ag02\\professional_stress_test\\sources_extra\\audio\\coffee_roaster_ccby4.ogg",
+      "size_bytes": 550049,
+      "license": "CC BY 4.0 (Work With Sounds / Werstas)",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/9/90/WWS_CoffeeRoaster.ogg"
+    },
+    {
+      "kind": "audio",
+      "file": "D:\\LeafRayData\\ag02\\professional_stress_test\\sources_extra\\audio\\warm_sunset_music_ccby4.ogg",
+      "size_bytes": 5249527,
+      "license": "CC BY 4.0 (MusicLFiles)",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/4/45/Warm_Sunset_by_MusicLFiles.ogg"
+    },
+    {
+      "kind": "video",
+      "file": "D:\\LeafRayData\\ag02\\professional_stress_test\\sources_extra\\video\\coffee_mill_beans_ccby3.webm",
+      "size_bytes": 31758216,
+      "license": "CC BY 3.0 (Shokuiku Cuisine)",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/c/c5/Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm"
+    }
+  ],
+  "leafray_cc0_creative_assets": [
+    "creative_assets/luts/luxury_warm_editorial_v1.cube (CC0)",
+    "creative_assets/luts/restaurant_appetizing_v1.cube (CC0)",
+    "creative_assets/shaders/whip_pan_blur.glsl (MIT)",
+    "creative_assets/shaders/chromatic_pulse_transition.glsl (MIT)",
+    "creative_assets/audio/whoosh_clean_045s.wav, sub_impact_090s.wav, callout_chime_065s.wav (CC0 procedural)",
+    "creative_assets/fonts/InstrumentSerif, Inter-Variable, JetBrainsMono (SIL OFL 1.1)"
+  ]
+}

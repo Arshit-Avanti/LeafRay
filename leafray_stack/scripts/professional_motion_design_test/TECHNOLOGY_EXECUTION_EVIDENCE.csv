@@ -1,0 +1,12 @@
+Technology,Version,Category,Test_A_Integrated_Worker,Test_B_Standalone_Film,Actual_Role_And_Evidence
+Three.js,0.187.0,3D Graphics,NOT_INTEGRATED,EXECUTED_SUCCESSFULLY,"chaos_to_creation/scene.js: 64 ExtrudeGeometry InstancedMesh shards, Icosahedron crystal, 3D louvers, 6-blade LeafRay prism"
+GSAP,3.15.1,Motion & Animation,NOT_INTEGRATED,EXECUTED_SUCCESSFULLY,"540-frame deterministic seek timeline, anticipation coil, overshoot springs, per-glyph x transforms"
+HyperFrames CLI,0.10.23,Core Video,BLOCKED_UNTIL_HOST_ISOLATION,LINT_EXECUTED_0_ERRORS,"hyperframes lint chaos_to_creation -> 0 errors, 0 warnings; CDP runner used for WebGL capture"
+Custom GLSL Shaders,WebGL2 GLSL ES 1.0/3.0,Shading & VFX,UNAVAILABLE,EXECUTED_SUCCESSFULLY,"Faceted dFdx/dFdy simplex noise crystal morph shader + caustic convergence portal shader"
+WebGPU / WGSL,wgpu 0.33.0,GPU Acceleration,UNAVAILABLE,EXECUTED_SUCCESSFULLY,"Vulkan compute WGSL_FILMIC_POST on Intel(R) Graphics across all 540 1080p frames"
+SVG,Inline SVG 1.1,Vector Graphics,UNAVAILABLE,EXECUTED_SUCCESSFULLY,"Reticle ticks, diamond star & animated stroke-dashoffset gold hairline underline"
+FFmpeg / Intel QSV,9.1-full_build / h264_qsv,Encoding & QC,EXECUTED_BASELINE_ONLY,EXECUTED_SUCCESSFULLY,"Encoded 1920x1080 H.264 QSV (28.97 MB) + strict -xerror decode verification"
+NumPy / SciPy / SoundFile / pyloudnorm,2.5.5 / 1.18.1 / 0.14.0 / 0.2.0,Audio Synthesis & Mastering,UNAVAILABLE,EXECUTED_SUCCESSFULLY,"Synthesized frame-synced 18s 48kHz stereo soundscape layered with LeafRay CC0 SFX (-15.48 LUFS)"
+PyAV / FFprobe / MediaInfo / OpenCV / skimage,19.0.2 / 9.1 / 7.0.1 / 5.1 / 0.26,QC & Validation,PARTIAL_BASELINE,EXECUTED_SUCCESSFULLY,"540/540 frame decode verify, flash check (0 spikes), contact sheet generation"
+Chromium CDP + Playwright-Core,Chrome 158 / 1.65.2,Headless Rendering,BLOCKED,EXECUTED_SUCCESSFULLY,"Deterministic 1920x1080 ANGLE SwiftShader capture in 186.06s"
+PixiJS / Motion Canvas / Lottie / D3 / Remotion / Blender,—,Other Registry Engines,UNAVAILABLE,NOT_USED,"Intentionally omitted to keep single unified Three.js + GLSL visual world; Blender forbidden"

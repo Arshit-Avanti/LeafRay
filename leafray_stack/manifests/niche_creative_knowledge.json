@@ -1,0 +1,899 @@
+{
+  "schema_version": "1.0",
+  "covered_niches_count": 20,
+  "extensible_unknown_niche_protocol": {
+    "description": "When user enters an unlisted niche (e.g. 'Marine Robotics' or 'Classical Tabla'), derive creative direction dynamically without requiring a hardcoded niche ID.",
+    "derivation_inputs": [
+      "user_prompt_keywords",
+      "measured_audio_speech_vs_music_ratio",
+      "measured_motion_intensity",
+      "brand_profile_rules",
+      "optional_authorized_ai_research"
+    ],
+    "default_safe_fallbacks": {
+      "color_lut": "lut.natural_cinematic_v1",
+      "caption_style": "clean_high_contrast",
+      "loudness_target_lufs": -14.0
+    },
+    "honesty_rule": "Never claim external trend statistics without verified retrieved sources; no virality promises."
+  },
+  "niches": [
+    {
+      "niche": "Restaurants",
+      "sub_niches": [
+        "Fine Dining",
+        "Casual Cafe",
+        "Street Food",
+        "Cloud Kitchen"
+      ],
+      "audience_expectations": "Warm appetizing authenticity and venue atmosphere",
+      "creative_objectives": [
+        "Serve Restaurants viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Sizzling pour/plating hook in <=1.5s"
+      ],
+      "recommended_color_lut": "lut.restaurant_appetizing_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Desaturating food or adding green shadows",
+        "Inventing unlisted menu prices"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Food & Culinary",
+      "sub_niches": [
+        "Recipe Walkthrough",
+        "Bakery & Pastry",
+        "Specialty Coffee",
+        "Beverage Brand"
+      ],
+      "audience_expectations": "Sensory texture detail and tactile preparation rhythm",
+      "creative_objectives": [
+        "Serve Food & Culinary viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Finished hero bite or swirl reveal first"
+      ],
+      "recommended_color_lut": "lut.restaurant_appetizing_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Static tripod wide shots through prep",
+        "Masking real ingredient colors"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Healthcare",
+      "sub_niches": [
+        "Clinic Intro",
+        "Preventive Care",
+        "Physiotherapy",
+        "Patient Education"
+      ],
+      "audience_expectations": "Trustworthy, calm clarity and zero exaggerated medical promises",
+      "creative_objectives": [
+        "Serve Healthcare viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Direct empathetic patient question or clear benefit"
+      ],
+      "recommended_color_lut": "lut.corporate_clean_studio_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Alarmist graphics",
+        "Unverified clinical claims",
+        "Aggressive hyper-cuts"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Dental",
+      "sub_niches": [
+        "Smile Makeover",
+        "Clinic Hygiene Tour",
+        "Aligners & Ortho",
+        "Patient Story"
+      ],
+      "audience_expectations": "Clean precision, calming warmth, and natural tooth/skin fidelity",
+      "creative_objectives": [
+        "Serve Dental viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Bright clean consultation or smile detail"
+      ],
+      "recommended_color_lut": "lut.personal_brand_warmth_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Over-bleaching color distortion",
+        "Intrusive transition gimmicks"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Fashion",
+      "sub_niches": [
+        "Lookbook",
+        "Streetwear Drop",
+        "Atelier Craft",
+        "Accessory Spotlight"
+      ],
+      "audience_expectations": "Editorial rhythm, fabric texture, and intentional movement matching",
+      "creative_objectives": [
+        "Serve Fashion viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Silhouette turn or garment texture macro"
+      ],
+      "recommended_color_lut": "lut.fashion_soft_film_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Altering true fabric colorcasts",
+        "Cluttered explanatory text"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Luxury",
+      "sub_niches": [
+        "Fine Jewelry",
+        "Luxury Hospitality",
+        "Haute Horology",
+        "Boutique Scent"
+      ],
+      "audience_expectations": "Restrained poise, specular lighting roll-off, unhurried confidence",
+      "creative_objectives": [
+        "Serve Luxury viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Slow moody light pass across craftsmanship"
+      ],
+      "recommended_color_lut": "lut.luxury_warm_editorial_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Cheap pop sound effects",
+        "Flashy neon subtitles",
+        "Rushed pacing"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Fitness",
+      "sub_niches": [
+        "Strength Training",
+        "HIIT Coaching",
+        "Transformation Story",
+        "Supplement Brand"
+      ],
+      "audience_expectations": "Energetic form-clear movement synced cleanly to audio cadence",
+      "creative_objectives": [
+        "Serve Fitness viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Peak rep or focused athletic start"
+      ],
+      "recommended_color_lut": "lut.fitness_kinetic_punch_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Unsafe strobing",
+        "Distorting natural skin tone redness"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Sports",
+      "sub_niches": [
+        "Match Highlights",
+        "Athlete Profile",
+        "Training Camp",
+        "Gear Review"
+      ],
+      "audience_expectations": "Impact timing, score/stat clarity, and directional whip-motion",
+      "creative_objectives": [
+        "Serve Sports viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Peak play anticipation -> decisive strike"
+      ],
+      "recommended_color_lut": "lut.high_energy_vivid_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Cutting before ball/action resolution"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Real Estate",
+      "sub_niches": [
+        "Luxury Villa Tour",
+        "Urban Apartment",
+        "Commercial Space",
+        "Neighborhood Guide"
+      ],
+      "audience_expectations": "Spatial orientation, steady architectural verticals, sunlit realism",
+      "creative_objectives": [
+        "Serve Real Estate viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Signature view or entryway reveal"
+      ],
+      "recommended_color_lut": "lut.travel_golden_hour_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Jarring speed ramps during shaky pans",
+        "Warped vertical lines"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Automotive",
+      "sub_niches": [
+        "Car Launch",
+        "Track Review",
+        "Detailing Craft",
+        "Motorcycle Tour"
+      ],
+      "audience_expectations": "Mechanical precision, clean paint reflections, engine/road sound contrast",
+      "creative_objectives": [
+        "Serve Automotive viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Headlight wake / rolling shot profile"
+      ],
+      "recommended_color_lut": "lut.automotive_steel_crisp_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Muddying exhaust/foley under loud generic pop music"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Technology & SaaS",
+      "sub_niches": [
+        "Product UI Demo",
+        "Hardware Unboxing",
+        "Developer Tool",
+        "AI Workflow"
+      ],
+      "audience_expectations": "Clean screen legibility, snappy zoom-to-cursor emphasis, structured clarity",
+      "creative_objectives": [
+        "Serve Technology & SaaS viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Problem friction -> crisp 2s workflow win"
+      ],
+      "recommended_color_lut": "lut.corporate_clean_studio_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Compressing small UI text unreadable on 9:16"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "E-Commerce",
+      "sub_niches": [
+        "SKU Hero Ad",
+        "Unboxing Experience",
+        "Before/After Proof",
+        "UGC Testimonial"
+      ],
+      "audience_expectations": "Rapid problem-solution legibility and strict true-to-SKU product color",
+      "creative_objectives": [
+        "Serve E-Commerce viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Immediate product-in-hand benefit frame"
+      ],
+      "recommended_color_lut": "lut.product_true_color_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Hiding the product behind giant titles",
+        "Unverified efficacy badges"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Personal Branding",
+      "sub_niches": [
+        "Founder Story",
+        "Creator Insights",
+        "Behind the Scenes",
+        "Authority Hook"
+      ],
+      "audience_expectations": "Conversational directness, signature visual identity, J/L-cut continuity",
+      "creative_objectives": [
+        "Serve Personal Branding viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Strong contrarian or earned lesson line in <2s"
+      ],
+      "recommended_color_lut": "lut.personal_brand_warmth_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Robotic stiff cutting",
+        "Inconsistent font weights"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Education",
+      "sub_niches": [
+        "Concept Explainer",
+        "Exam Prep",
+        "Language Tips",
+        "Science Breakdown"
+      ],
+      "audience_expectations": "Step-by-step comprehension, diagram sync, calm clean audio",
+      "creative_objectives": [
+        "Serve Education viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Curiosity question or crisp visual paradox"
+      ],
+      "recommended_color_lut": "lut.educational_legible_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Talking over unreadable fast-disappearing slides"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Documentary",
+      "sub_niches": [
+        "Social Issue",
+        "Artisan Profile",
+        "Historical Retrospective",
+        "Expedition Log"
+      ],
+      "audience_expectations": "Chronological honesty, observational patience, contributor attribution",
+      "creative_objectives": [
+        "Serve Documentary viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Grounded ambient frame with authentic voice"
+      ],
+      "recommended_color_lut": "lut.documentary_neutral_archive_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Inventing dramatic causality",
+        "Overwriting ambient soundscape"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Travel",
+      "sub_niches": [
+        "City Guide",
+        "Boutique Hotel",
+        "Cultural Immersion",
+        "Road Trip"
+      ],
+      "audience_expectations": "Sense of place, textural environmental sound, golden daylight balance",
+      "creative_objectives": [
+        "Serve Travel viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Iconic vista or street movement entry"
+      ],
+      "recommended_color_lut": "lut.travel_golden_hour_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Generic indistinguishable drone Montage with zero local sound"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Weddings",
+      "sub_niches": [
+        "Highlight Film",
+        "Pre-Wedding Story",
+        "Reception Teaser",
+        "Vows Edit"
+      ],
+      "audience_expectations": "Emotional vow audio prioritization, flattering soft skin roll-off, rhythmic warmth",
+      "creative_objectives": [
+        "Serve Weddings viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Spoken vow breath over candid detail"
+      ],
+      "recommended_color_lut": "lut.luxury_warm_editorial_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Harsh clipped whites on dresses",
+        "Abrupt cut off mid-vow"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Corporate",
+      "sub_niches": [
+        "Brand Overview",
+        "Annual Recap",
+        "Recruitment Culture",
+        "Executive Message"
+      ],
+      "audience_expectations": "Polished brand compliance, clean data callouts, poised pacing",
+      "creative_objectives": [
+        "Serve Corporate viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Clear mission/impact framing"
+      ],
+      "recommended_color_lut": "lut.corporate_clean_studio_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Over-casual slang captions",
+        "Mismatched slide fonts"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Podcasts",
+      "sub_niches": [
+        "Founder Interview",
+        "Solo Deep Dive",
+        "Hindi/Hinglish Talk",
+        "News Debate"
+      ],
+      "audience_expectations": "Intelligent multi-speaker rhythm, pristine dialogue bus, legible subtitles",
+      "creative_objectives": [
+        "Serve Podcasts viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Most insightful or debated 2.5s quote upfront"
+      ],
+      "recommended_color_lut": "lut.educational_legible_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Cutting speaker breath abruptly",
+        "Overshadowing speech with SFX"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    },
+    {
+      "niche": "Commercial Advertising",
+      "sub_niches": [
+        "Broadcast 30s Spot",
+        "Performance Paid Social",
+        "Brand Manifesto",
+        "Retail Promo"
+      ],
+      "audience_expectations": "Tight narrative discipline, product proof, memorable sonic/visual sign-off",
+      "creative_objectives": [
+        "Serve Commercial Advertising viewer intent clearly",
+        "Respect true footage evidence without fabricated claims"
+      ],
+      "opening_hook_strategies": [
+        "Visual hook + clear category cue"
+      ],
+      "recommended_color_lut": "lut.natural_cinematic_v1",
+      "recommended_transitions": [
+        "Motivated hard cut on action",
+        "Restrained act-break dissolve (<=350ms)"
+      ],
+      "typography_principles": [
+        "High legibility >=4.5:1 contrast",
+        "Protect subject eyes and key product details"
+      ],
+      "sound_design": {
+        "dialogue_lead": true,
+        "ambience_balance": "Preserve natural texture without clipping"
+      },
+      "editing_mistakes_to_avoid": [
+        "Ambiguous CTA",
+        "Unsubstantiated comparative claims"
+      ],
+      "platform_considerations": {
+        "9:16": "Avoid TikTok/Reels right-hand icon column & bottom caption bar",
+        "16:9": "Use generous rule-of-thirds negative space for titles"
+      },
+      "professional_acceptance_criteria": [
+        "Subject clarity within 2 s",
+        "Zero unmotivated effects",
+        "LUFS & peak compliance"
+      ],
+      "evidence_note": "Distinguishes technical safety norms (luminance/LUFS/contrast) from editorial taste guidance; zero virality guarantees."
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+"""LeafRay AG-02 reusable production component engines (codex-ready, isolated runtime)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import shutil
+
+AG02_DATA_ROOT = Path(r"D:\LeafRayData\ag02")
+STACK_ROOT = Path(__file__).resolve().parents[2]
+PY_ENV_PYTHON = AG02_DATA_ROOT / "py_env" / "Scripts" / "python.exe"
+NODE_STACK_DIR = AG02_DATA_ROOT / "node_stack"
+HYPERFRAMES_CMD = NODE_STACK_DIR / "node_modules" / ".bin" / "hyperframes.cmd"
+FFMPEG_DEFAULT = Path(
+    r"C:\Users\Arshit Anand\AppData\Local\Microsoft\WinGet\Packages"
+    r"\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\ffmpeg.exe"
+)
+FFPROBE_DEFAULT = FFMPEG_DEFAULT.with_name("ffprobe.exe")
+
+
+def resolve_ffmpeg() -> str:
+    return str(FFMPEG_DEFAULT) if FFMPEG_DEFAULT.is_file() else (shutil.which("ffmpeg") or "ffmpeg")
+
+
+def resolve_ffprobe() -> str:
+    return str(FFPROBE_DEFAULT) if FFPROBE_DEFAULT.is_file() else (shutil.which("ffprobe") or "ffprobe")
+
+
+def clamp(val: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, float(val)))
+
+
+def aspect_size(aspect: str, high_res: bool = True) -> tuple[int, int]:
+    if aspect == "9:16":
+        return (1080, 1920) if high_res else (540, 960)
+    if aspect == "1:1":
+        return (1080, 1080) if high_res else (540, 540)
+    return (1920, 1080) if high_res else (960, 540)

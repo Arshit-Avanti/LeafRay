@@ -1,0 +1,79 @@
+{
+  "project": "KAVIR ROASTERY \u2014 Commercial Stress Test (9:16 & 16:9)",
+  "duration_s": 36.0,
+  "fps": 30,
+  "bpm": 100.45,
+  "audio_target_lufs": -14.0,
+  "shots": [
+    {
+      "id": "shot1_beans",
+      "source": "coffee_mill_beans_ccby3.webm",
+      "start_ms": 0,
+      "end_ms": 4233,
+      "direction": "Whole Roasted Beans Macro + WebGPU WGSL + Opening Crest"
+    },
+    {
+      "id": "shot2_grind",
+      "source": "coffee_mill_beans_ccby3.webm",
+      "start_ms": 4233,
+      "end_ms": 7333,
+      "direction": "Manual Brass Burr Mill Crank (Speed 1.28x, J-cut Grinder Foley)"
+    },
+    {
+      "id": "transA_whip",
+      "source": "whip_pan_blur.glsl",
+      "start_ms": 7333,
+      "end_ms": 7833,
+      "direction": "WebGL2 Moving-Frame Whip-Pan Transition (0.50s)"
+    },
+    {
+      "id": "shot3_prep",
+      "source": "7488717 / 7487673",
+      "start_ms": 7833,
+      "end_ms": 11433,
+      "direction": "Tamping Portafilter (16:9) / Locking Brass Grouphead (9:16)"
+    },
+    {
+      "id": "shot4_bloom",
+      "source": "7488719 / 7488720",
+      "start_ms": 11433,
+      "end_ms": 16233,
+      "direction": "Barista Kettle Craft (16:9) / Gooseneck Bloom + LK HUD (9:16)"
+    },
+    {
+      "id": "shot5_espresso",
+      "source": "7487671 / 7487674",
+      "start_ms": 16233,
+      "end_ms": 21033,
+      "direction": "Bottomless Extraction Macro + WebGPU WGSL Halation + LK HUD (16:9)"
+    },
+    {
+      "id": "transB_chroma",
+      "source": "chromatic_pulse_transition.glsl",
+      "start_ms": 21033,
+      "end_ms": 21633,
+      "direction": "WebGL2 Chromatic Optical Zoom Pulse Transition (0.60s)"
+    },
+    {
+      "id": "shot6_pour",
+      "source": "coffee_mill / 7488728",
+      "start_ms": 21633,
+      "end_ms": 25833,
+      "direction": "Steaming Black Coffee Pour Into Porcelain + Native ASMR Audio"
+    },
+    {
+      "id": "shot7_crema",
+      "source": "coffee_mill / 7488726",
+      "start_ms": 25833,
+      "end_ms": 30633,
+      "direction": "Golden Hazelnut Crema / French Press Plunge + Masked Typography"
+    },
+    {
+      "id": "shot8_serve",
+      "source": "7487669.mp4",
+      "start_ms": 30633,
+      "end_ms": 36000,
+      "direction": "Latte Art Serve (VidStab + LK Crop 9:16 + Three.js Gold Rim Endplate)"
+    }
+  ]
+}

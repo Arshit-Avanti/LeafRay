@@ -1,0 +1,70 @@
+{
+  "schema_version": "2.0",
+  "disclaimer": "Engineering license triage only; perform formal legal review before public binary distribution.",
+  "assessments": [
+    {
+      "tech": "FFmpeg / FFprobe 9.1 full_build (gyan.dev) + libx264/libx265/VidStab/RubberBand",
+      "license": "GPL-3.0-or-later",
+      "internal_use": "Permitted",
+      "desktop_redistribution": "Triggers GPL-3.0 full corresponding source offer + HEVC/AVC patent review; switch to LGPL FFmpeg + QSV/OpenH264/SVT-AV1 for closed installer",
+      "saas_use": "Backend server execution permitted",
+      "free_alternative": "LGPL FFmpeg build + SVT-AV1 + QSV"
+    },
+    {
+      "tech": "LYGIA",
+      "license": "Prosperity Public License 3.0",
+      "internal_use": "30-day non-commercial trial only",
+      "desktop_redistribution": "Requires paid Patron License",
+      "saas_use": "Prohibited without Patron License",
+      "free_alternative": "LeafRay MIT GLSL & WGSL shaders (engines/web/shaders + creative_assets/shaders)"
+    },
+    {
+      "tech": "Essentia",
+      "license": "AGPLv3",
+      "internal_use": "Permitted",
+      "desktop_redistribution": "AGPLv3 copyleft",
+      "saas_use": "Network interaction triggers full AGPLv3 server source disclosure",
+      "free_alternative": "librosa (ISC) + scipy (BSD-3-Clause) + pyloudnorm (MIT)"
+    },
+    {
+      "tech": "JUCE",
+      "license": "GPLv3 or Paid Indie/Pro",
+      "internal_use": "GPLv3 allowed",
+      "desktop_redistribution": "Requires commercial license for proprietary app",
+      "saas_use": "Commercial license required",
+      "free_alternative": "FFmpeg DSP + PySide6 Qt Multimedia (LGPL-3.0)"
+    },
+    {
+      "tech": "FFTW",
+      "license": "GPL-2.0+ or Paid",
+      "internal_use": "GPLv2 allowed",
+      "desktop_redistribution": "Requires paid license for non-GPL app",
+      "saas_use": "Same",
+      "free_alternative": "SciPy pocketfft (BSD-3-Clause) + NumPy FFT"
+    },
+    {
+      "tech": "Remotion",
+      "license": "Remotion Source-Available License",
+      "internal_use": "Free if individual/nonprofit/<=3 team",
+      "desktop_redistribution": "Paid Company/Automators license if >=4 team or commercial batch/hosted render",
+      "saas_use": "Paid license required",
+      "free_alternative": "HyperFrames 0.10.23 (Apache-2.0)"
+    },
+    {
+      "tech": "GSAP",
+      "license": "Standard No-Charge License",
+      "internal_use": "Free",
+      "desktop_redistribution": "Free for video production rendering (prohibits competing no-code web builder SaaS)",
+      "saas_use": "Allowed for video automation",
+      "free_alternative": "Anime.js (MIT) + Web Animations API"
+    },
+    {
+      "tech": "PyOpenColorIO / OpenEXR / rawpy / pyloudnorm / wgpu / HyperFrames / Three.js / OpenCV / PySceneDetect / librosa",
+      "license": "BSD / MIT / ISC / Apache-2.0",
+      "internal_use": "Permitted",
+      "desktop_redistribution": "Commercial eligible (include attribution notices)",
+      "saas_use": "Permitted",
+      "free_alternative": "Primary \u20b90 commercial stack"
+    }
+  ]
+}

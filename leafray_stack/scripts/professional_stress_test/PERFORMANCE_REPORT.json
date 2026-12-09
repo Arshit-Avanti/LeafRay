@@ -1,0 +1,79 @@
+{
+  "host_hardware": "Intel Core Ultra 5 125H / Intel(R) Graphics / 16 GiB RAM / Windows 11",
+  "intermediate_build_seconds": 295.63,
+  "intermediate_peak_rss_mib": 1354.6,
+  "audio_lufs_report": {
+    "master_wav": "D:\\LeafRayData\\ag02\\professional_stress_test\\work\\commercial_audio_master_48k.wav",
+    "sample_rate": 48000,
+    "duration_s": 36.0,
+    "before_lufs": {
+      "integrated_lufs": -17.505,
+      "sample_peak_dbfs": -5.684
+    },
+    "after_lufs": {
+      "integrated_lufs": -14.0,
+      "sample_peak_dbfs": -2.179
+    },
+    "detected_bpm": 100.45
+  },
+  "master_16x9": {
+    "aspect": "16:9",
+    "preview_only": false,
+    "file": "D:\\LeafRayData\\ag02\\professional_stress_test\\LEAFRAY_PREMIUM_COMMERCIAL_16x9.mp4",
+    "encoder": "h264_qsv",
+    "render_s": 10.56,
+    "frames": 1080,
+    "size_bytes": 23854922,
+    "peak_rss_mib": 30.9,
+    "width": 1920,
+    "height": 1080,
+    "decoded_frames": 1080,
+    "duration_s": 36.0,
+    "audio_duration_s": 36.0,
+    "size_mb": 22.75,
+    "strict_ffmpeg_decode_ok": true,
+    "audio_lufs": {
+      "integrated_lufs": -14.044,
+      "sample_peak_dbfs": -2.496
+    },
+    "unintended_halfsec_silences": 0,
+    "qc_cv": {
+      "mean_luma": 56.61,
+      "flash_transitions": 1,
+      "photosensitive_safe": true,
+      "mean_laplacian": 66.99
+    },
+    "mediainfo_tracks": 3,
+    "qc_elapsed_s": 13.51
+  },
+  "master_9x16": {
+    "aspect": "9:16",
+    "preview_only": false,
+    "file": "D:\\LeafRayData\\ag02\\professional_stress_test\\LEAFRAY_PREMIUM_COMMERCIAL_9x16.mp4",
+    "encoder": "h264_qsv",
+    "render_s": 10.17,
+    "frames": 1080,
+    "size_bytes": 29490078,
+    "peak_rss_mib": 31.0,
+    "width": 1080,
+    "height": 1920,
+    "decoded_frames": 1080,
+    "duration_s": 36.0,
+    "audio_duration_s": 36.0,
+    "size_mb": 28.12,
+    "strict_ffmpeg_decode_ok": true,
+    "audio_lufs": {
+      "integrated_lufs": -14.044,
+      "sample_peak_dbfs": -2.496
+    },
+    "unintended_halfsec_silences": 0,
+    "qc_cv": {
+      "mean_luma": 63.02,
+      "flash_transitions": 1,
+      "photosensitive_safe": true,
+      "mean_laplacian": 85.13
+    },
+    "mediainfo_tracks": 3,
+    "qc_elapsed_s": 14.32
+  }
+}

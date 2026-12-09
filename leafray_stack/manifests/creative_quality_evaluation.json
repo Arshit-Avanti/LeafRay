@@ -1,0 +1,151 @@
+{
+  "schema_version": "1.0",
+  "acceptance_policy": "Technical rendering success never implies creative acceptance. Scores reflect multi-frame Round 1 -> Round 2 visual inspection and honest procedural/synthetic boundaries (zero comparison fabrication against live-action photography).",
+  "deprecated_v1_demos_reclassified": {
+    "reason": "Early AG-02 prototypes (hf_kinetic_typography blue gradient UI box, hf_product_reveal SaaS card, D3 horizontal bars, SMPTE background overlay) rejected as website/dashboard UI and synthetic test bars. Reclassified strictly as engineering integration fixtures.",
+    "replaced_by": ["benchmark_a_luxury", "benchmark_b_sports", "benchmark_c_kinetic_type", "benchmark_d_restaurant", "benchmark_e_documentary"]
+  },
+  "evaluation_scale": "1-10 anchored rubric against reference principles (0 = UI slop / broken, 7 = credible studio-craft baseline, 9-10 = cinema live-action benchmark)",
+  "benchmarks": [
+    {
+      "id": "benchmark_a_luxury",
+      "title": "NOCTURNE IV — Extrait de Parfum",
+      "asset_nature": "100% procedural WebGL/Three.js + GLSL caustics + SIL OFL serif typography + synthesized cello/glass 48 kHz score (zero photographed glass)",
+      "round1_weaknesses_caught": [
+        "Rightmost 'E' of NOCTURNE clipped by overflow mask at 132px inside 640px lockup.",
+        "Camera too close clipping top of cap; milky glass transmission washed out interior amber core.",
+        "Bottom flute radial pinch pinched at foot plinth seam."
+      ],
+      "round2_corrections": [
+        "Adjusted lockup to 108px inside 740px container; shifted bottle right (+2.15) with wider camDist (8.65).",
+        "Deepened smoked crystal tint (0x3b2618, opacity 0.58) letting glowing molten amber interior shine cleanly.",
+        "Tightened orbital brass ribbon and fixed flute taper envelope."
+      ],
+      "scores": {
+        "art_direction": 8.2,
+        "originality": 7.8,
+        "composition": 8.4,
+        "typography": 8.5,
+        "animation_quality": 7.9,
+        "storytelling": 7.5,
+        "editing_rhythm": 7.6,
+        "cinematic_quality": 7.8,
+        "color": 8.5,
+        "lighting": 8.1,
+        "sound_design": 7.4,
+        "reference_alignment": "Tendril / ManvsMachine sculptural chiaroscuro (~7.8/10 procedural parity)",
+        "overall_impression": 8.0
+      },
+      "honest_limitations": "Dark obsidian cap blends closely into velvet backdrop when rim light sweeps away; lacks live liquid splash macro photography."
+    },
+    {
+      "id": "benchmark_b_sports",
+      "title": "APEX STRIDE 01 — Carbon Propulsion",
+      "asset_nature": "100% procedural Three.js aero-plate + 132 BPM percussive synth/kick/snare score (no live athlete footage)",
+      "round1_weaknesses_caught": [
+        "Aero-blade scale filled 100% horizontal viewport edge-to-edge making dark shape read flat."
+      ],
+      "round2_corrections": [
+        "Scaled sculpture 0.68x, pulled tracking camera outward, added brushed steel top spine catching contrast rim highlights."
+      ],
+      "scores": {
+        "art_direction": 7.6,
+        "originality": 7.2,
+        "composition": 7.8,
+        "typography": 8.4,
+        "animation_quality": 8.0,
+        "storytelling": 7.1,
+        "editing_rhythm": 8.3,
+        "cinematic_quality": 7.4,
+        "color": 8.2,
+        "lighting": 7.4,
+        "sound_design": 8.1,
+        "reference_alignment": "ManvsMachine / Nike brutalist beat pacing (~7.6/10)",
+        "overall_impression": 7.7
+      },
+      "honest_limitations": "Abstract propulsion wing cannot match visceral emotional power of real sprinting runner footage until user footage integrates."
+    },
+    {
+      "id": "benchmark_c_kinetic_type",
+      "title": "Form Follows Rhythm — Editorial Kinetic Typography",
+      "asset_nature": "Pure typographic/SVG/GSAP motion film on bone paper fibers + synthesized acoustic marimba/woodblock plucks",
+      "round1_weaknesses_caught": [
+        "Circular 'O' in FORM used uniform 26px stroke visually heavier than hairline Instrument Serif strokes."
+      ],
+      "round2_corrections": [
+        "Reshaped '.o-portal' into tall elliptical stroke matching calligraphic thick-side / thin-top contrast (22px/9px)."
+      ],
+      "scores": {
+        "art_direction": 8.8,
+        "originality": 8.5,
+        "composition": 8.9,
+        "typography": 9.0,
+        "animation_quality": 8.7,
+        "storytelling": 8.2,
+        "editing_rhythm": 8.8,
+        "cinematic_quality": 8.3,
+        "color": 8.9,
+        "lighting": 8.0,
+        "sound_design": 8.0,
+        "reference_alignment": "Ordinary Folk / BUCK ink polarity & match-cut flow (~8.6/10)",
+        "overall_impression": 8.6
+      },
+      "honest_limitations": "Spoke rotation physics would benefit from subtle motion-blur trail pass."
+    },
+    {
+      "id": "benchmark_d_restaurant",
+      "title": "KAVIR ROASTERY — Fire, Steam & Velvet Crema",
+      "asset_nature": "Procedural GLSL domain-warped crema shader + Three.js glass carafe + Hindi/English editorial typography + synthesized simmer/chords (zero SMPTE bars)",
+      "round1_weaknesses_caught": [
+        "Two static vertical SVG steam paths overlapped glass carafe mid-film looking like faint stripes.",
+        "Pour tube stopped slightly visibly inside carafe body."
+      ],
+      "round2_corrections": [
+        "Faded steam layer cleanly prior to carafe transition at t=2.3s; extended pour ribbon cleanly into animated surface meniscus ripple ring."
+      ],
+      "scores": {
+        "art_direction": 8.1,
+        "originality": 8.2,
+        "composition": 8.0,
+        "typography": 8.5,
+        "animation_quality": 7.7,
+        "storytelling": 7.6,
+        "editing_rhythm": 7.5,
+        "cinematic_quality": 7.6,
+        "color": 8.5,
+        "lighting": 7.8,
+        "sound_design": 7.7,
+        "reference_alignment": "Specialty coffee/culinary stylized spot (~7.9/10 stylized procedural)",
+        "overall_impression": 7.9
+      },
+      "honest_limitations": "Stylized procedural shader liquid cannot replace genuine roasted bean texture & barista human hands when real footage arrives."
+    },
+    {
+      "id": "benchmark_e_documentary",
+      "title": "ABOVE THE MONSOON — Hydrological Atlas",
+      "asset_nature": "Procedural Three.js FBM topographic ridge shader + brass iso-contour curves + D3 vector monsoon route + ambient wind/piano score",
+      "round1_weaknesses_caught": [
+        "D3 vector map only drew two bare curves; 'ARCHIVE ESSAY' label sat faintly over brass contours."
+      ],
+      "round2_corrections": [
+        "Added waypoint altitude pins ('ARABIAN INFLOW', 'MULLAYANAGIRI RIDGE +1,930 M', 'CAUVERY BASIN') plus lower gradient readability scrim."
+      ],
+      "scores": {
+        "art_direction": 8.6,
+        "originality": 8.3,
+        "composition": 8.6,
+        "typography": 8.4,
+        "animation_quality": 8.2,
+        "storytelling": 8.0,
+        "editing_rhythm": 8.1,
+        "cinematic_quality": 8.4,
+        "color": 8.7,
+        "lighting": 8.4,
+        "sound_design": 8.1,
+        "reference_alignment": "Territory Studio / archival cartography essay (~8.4/10)",
+        "overall_impression": 8.3
+      },
+      "honest_limitations": "Awaiting real archival photographs/footage inserts in later documentary edits."
+    }
+  ]
+}

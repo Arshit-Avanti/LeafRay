@@ -1,0 +1,9 @@
+{
+  "font_coverage": {
+    "ok": true,
+    "font": "Nirmala.ttc",
+    "missing_codepoints": []
+  },
+  "events": 4,
+  "sample_line": "AI ऑटो डायरेक्टर — हर फ़्रेम बनाए शानदार, clean aur studio-ready."
+}

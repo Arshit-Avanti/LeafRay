@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en" data-composition-variables='[
+  {"id":"eyebrow","type":"string","label":"Eyebrow","default":"AUTONOMOUS STUDIO"},
+  {"id":"line1","type":"string","label":"Headline Line 1","default":"Create cinema"},
+  {"id":"line2","type":"string","label":"Headline Line 2","default":"at thought speed."},
+  {"id":"subline","type":"string","label":"Subtitle","default":"9:16 vertical direction · Balanced cuts · Skin-safe color"},
+  {"id":"accent","type":"string","label":"Accent Hex","default":"#0EA5E9"}
+]'>
+<head>
+  <meta charset="utf-8" />
+  <title>LeafRay Vertical Kinetic Typography (9:16)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1080px; height: 1920px; overflow: hidden;
+      font-family: "Segoe UI", "Arial Rounded MT Bold", Arial, sans-serif;
+      background: #060B18;
+      color: #FFFFFF;
+    }
+    #root {
+      position: relative;
+      width: 1080px; height: 1920px;
+      overflow: hidden;
+    }
+    /* Atmospheric Maily/Vision volumetric lighting backdrop */
+    .sky-glow {
+      position: absolute; inset: -160px;
+      background:
+        radial-gradient(62% 48% at 22% 20%, rgba(56, 189, 248, 0.55) 0%, rgba(14, 165, 233, 0.14) 48%, rgba(6, 11, 24, 0) 100%),
+        radial-gradient(58% 52% at 84% 72%, rgba(29, 155, 240, 0.48) 0%, rgba(9, 104, 224, 0.12) 52%, rgba(6, 11, 24, 0) 100%),
+        linear-gradient(155deg, #07142B 0%, #091B3A 48%, #040814 100%);
+      transform-origin: center;
+    }
+    .grid-plane {
+      position: absolute; inset: 0;
+      background-image:
+        linear-gradient(to right, rgba(255,255,255,0.04) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255,255,255,0.04) 1px, transparent 1px);
+      background-size: 90px 90px;
+      mask-image: radial-gradient(circle at 50% 45%, rgba(0,0,0,0.85), transparent 75%);
+    }
+    /* Safe-zone framed content (respects top 14% / bottom 22% / right 14% mobile chrome) */
+    .stage-wrap {
+      position: absolute;
+      left: 84px; right: 132px; top: 320px; bottom: 440px;
+      display: flex; flex-direction: column; justify-content: center; gap: 34px;
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 14px;
+      align-self: flex-start;
+      padding: 14px 28px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.96);
+      color: #0B1222;
+      font-size: 26px; font-weight: 800; letter-spacing: 0.12em;
+      box-shadow: 0 20px 44px rgba(2, 12, 34, 0.45);
+    }
+    .pill-dot {
+      width: 14px; height: 14px; border-radius: 50%;
+      background: #1D9BF0;
+      box-shadow: 0 0 18px #38BDF8;
+    }
+    .line-mask {
+      overflow: hidden;
+      padding: 6px 0;
+    }
+    .hero-line {
+      font-size: 112px; line-height: 1.04; font-weight: 800; letter-spacing: -0.03em;
+      color: #FFFFFF;
+      text-shadow: 0 12px 38px rgba(4, 16, 42, 0.55);
+    }
+    .accent-wrap {
+      position: relative; display: inline-block;
+    }
+    .underline-svg {
+      position: absolute; left: 0; bottom: -16px; width: 100%; height: 22px; overflow: visible;
+    }
+    .glass-card {
+      margin-top: 12px;
+      padding: 34px 38px;
+      border-radius: 30px;
+      background: rgba(255, 255, 255, 0.11);
+      border: 1.5px solid rgba(255, 255, 255, 0.28);
+      backdrop-filter: blur(18px);
+      box-shadow: 0 28px 60px rgba(2, 8, 22, 0.48);
+    }
+    .card-kicker {
+      font-size: 24px; font-weight: 700; letter-spacing: 0.08em; color: #7DD3FC; margin-bottom: 10px;
+    }
+    .card-sub {
+      font-size: 34px; line-height: 1.34; font-weight: 600; color: rgba(255, 255, 255, 0.94);
+    }
+    .metrics-row {
+      display: flex; gap: 24px; margin-top: 26px;
+    }
+    .metric-chip {
+      flex: 1; padding: 18px 22px; border-radius: 20px;
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(125, 211, 252, 0.25);
+    }
+    .metric-val { font-size: 46px; font-weight: 800; font-variant-numeric: tabular-nums; color: #FFFFFF; }
+    .metric-lbl { font-size: 20px; font-weight: 600; color: #94A3B8; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1080" data-height="1920" data-duration="4" data-fps="30">
+    <div class="sky-glow" id="bgGlow"></div>
+    <div class="grid-plane"></div>
+
+    <div class="stage-wrap">
+      <div class="pill" id="eyebrowPill">
+        <span class="pill-dot"></span>
+        <span id="eyebrowText">AUTONOMOUS STUDIO</span>
+      </div>
+
+      <div>
+        <div class="line-mask"><div class="hero-line" id="line1El">Create cinema</div></div>
+        <div class="line-mask">
+          <div class="hero-line accent-wrap" id="line2El">
+            <span id="line2Text">at thought speed.</span>
+            <svg class="underline-svg" viewBox="0 0 680 22" preserveAspectRatio="none">
+              <path id="underlinePath" d="M 4 15 Q 240 2 676 13" fill="none" stroke="#38BDF8" stroke-width="10" stroke-linecap="round"
+                    stroke-dasharray="720" stroke-dashoffset="720" />
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="glass-card" id="glassCard">
+        <div class="card-kicker">ADAPTIVE POLICY ENGINE · LEAFRAY</div>
+        <div class="card-sub" id="subText">9:16 vertical direction · Balanced cuts · Skin-safe color</div>
+        <div class="metrics-row">
+          <div class="metric-chip">
+            <div class="metric-val" id="fpsStat">0 fps</div>
+            <div class="metric-lbl">Deterministic Clock</div>
+          </div>
+          <div class="metric-chip">
+            <div class="metric-val" id="lufsStat">-14 LUFS</div>
+            <div class="metric-lbl">Dialogue-First Audio</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="vendor/gsap.min.js"></script>
+  <script>
+    (function () {
+      const vars = (window.__hyperframes && window.__hyperframes.getVariables)
+        ? window.__hyperframes.getVariables()
+        : {};
+      if (vars.eyebrow) document.getElementById("eyebrowText").textContent = vars.eyebrow;
+      if (vars.line1) document.getElementById("line1El").textContent = vars.line1;
+      if (vars.line2) document.getElementById("line2Text").textContent = vars.line2;
+      if (vars.subline) document.getElementById("subText").textContent = vars.subline;
+      if (vars.accent) document.getElementById("underlinePath").setAttribute("stroke", vars.accent);
+
+      const tl = gsap.timeline({ paused: true });
+      const counter = { fps: 0 };
+
+      tl.fromTo("#bgGlow", { scale: 1.12, opacity: 0.7 }, { scale: 1.0, opacity: 1, duration: 1.6, ease: "power2.out" }, 0)
+        .fromTo("#eyebrowPill", { y: 38, opacity: 0, scale: 0.92 }, { y: 0, opacity: 1, scale: 1, duration: 0.55, ease: "back.out(1.6)" }, 0.12)
+        .fromTo("#line1El", { y: 120, opacity: 0 }, { y: 0, opacity: 1, duration: 0.65, ease: "expo.out" }, 0.25)
+        .fromTo("#line2El", { y: 120, opacity: 0 }, { y: 0, opacity: 1, duration: 0.65, ease: "expo.out" }, 0.42)
+        .to("#underlinePath", { attr: { "stroke-dashoffset": 0 }, duration: 0.65, ease: "power3.inOut" }, 0.78)
+        .fromTo("#glassCard", { y: 54, opacity: 0, scale: 0.96 }, { y: 0, opacity: 1, scale: 1, duration: 0.7, ease: "power3.out" }, 0.92)
+        .to(counter, {
+          fps: 30, duration: 1.1, ease: "power2.out",
+          onUpdate: function () { document.getElementById("fpsStat").textContent = Math.round(counter.fps) + " fps"; }
+        }, 1.05);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["root"] = tl;
+    })();
+  </script>
+</body>
+</html>

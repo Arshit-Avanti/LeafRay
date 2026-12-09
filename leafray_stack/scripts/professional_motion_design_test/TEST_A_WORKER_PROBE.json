@@ -1,0 +1,191 @@
+{
+  "codex_worktree": "C:\\Users\\Arshit Anand\\.codex\\worktrees\\leafray-cx01\\LeafRay",
+  "effects_render_capabilities": {
+    "schema_version": 1,
+    "engine": "ffmpeg",
+    "execution": "pinned executable, AppContainer and Job Object",
+    "inputs": "project-owned checked handles and typed effect parameters",
+    "output": "local H.264/AAC MP4",
+    "preview_support": true,
+    "licensing": "local installed build; redistribution review pending",
+    "capabilities": [
+      {
+        "capability_id": "video.exposure",
+        "description": "Bounded SDR brightness correction.",
+        "media_kind": "video",
+        "parameter_contract": "none | lift | reduce",
+        "filters": [
+          "eq"
+        ],
+        "keyframe_support": false,
+        "validation": "Decode and inspect the finished stream."
+      },
+      {
+        "capability_id": "video.dissolve",
+        "description": "Overlapped adjacent clips and audio fades.",
+        "media_kind": "video",
+        "parameter_contract": "300 ms in the production policy",
+        "filters": [
+          "xfade",
+          "afade"
+        ],
+        "keyframe_support": false,
+        "validation": "Verify original-clock ranges and exact overlap in the timeline."
+      },
+      {
+        "capability_id": "video.intro_accent",
+        "description": "Animated brand-color accent for a short-form intro.",
+        "media_kind": "video",
+        "parameter_contract": "Six hexadecimal digits and a fixed 1.2-second animation",
+        "filters": [
+          "color",
+          "overlay"
+        ],
+        "keyframe_support": false,
+        "validation": "Compare the accent area inside and outside the animation."
+      },
+      {
+        "capability_id": "audio.finish",
+        "description": "Rumble filtering, compression, and peak limiting.",
+        "media_kind": "audio",
+        "parameter_contract": "On or off with a fixed filter chain",
+        "filters": [
+          "highpass",
+          "acompressor",
+          "alimiter"
+        ],
+        "keyframe_support": false,
+        "validation": "Verify audio decoding, peak level, and stream synchronization."
+      }
+    ]
+  },
+  "component_catalog": {
+    "schema_version": 1,
+    "ffmpeg_components": [
+      {
+        "component_id": "video.exposure",
+        "engine": "ffmpeg",
+        "runtime_version": "9.1",
+        "capability_ids": [
+          "cap.ccac.exposure_lift_reduce_bounded"
+        ],
+        "parameters": "none | lift | reduce",
+        "preview": true,
+        "keyframes": false,
+        "media_kind": "video",
+        "test_contract": "Decode and inspect the finished stream."
+      },
+      {
+        "component_id": "video.dissolve",
+        "engine": "ffmpeg",
+        "runtime_version": "9.1",
+        "capability_ids": [
+          "cap.at.cross_dissolve_standard"
+        ],
+        "parameters": "300 ms in the production policy",
+        "preview": true,
+        "keyframes": false,
+        "media_kind": "video",
+        "test_contract": "Verify original-clock ranges and exact overlap in the timeline."
+      },
+      {
+        "component_id": "video.intro_accent",
+        "engine": "ffmpeg",
+        "runtime_version": "9.1",
+        "capability_ids": [
+          "cap.veac.brand_intro_accent_bar"
+        ],
+        "parameters": "Six hexadecimal digits and a fixed 1.2-second animation",
+        "preview": true,
+        "keyframes": false,
+        "media_kind": "video",
+        "test_contract": "Compare the accent area inside and outside the animation."
+      },
+      {
+        "component_id": "audio.finish",
+        "engine": "ffmpeg",
+        "runtime_version": "9.1",
+        "capability_ids": [
+          "cap.apas.audio_dynamics_compressor"
+        ],
+        "parameters": "On or off with a fixed filter chain",
+        "preview": true,
+        "keyframes": false,
+        "media_kind": "audio",
+        "test_contract": "Verify audio decoding, peak level, and stream synchronization."
+      },
+      {
+        "component_id": "audio.preview_mastering.v1",
+        "engine": "ffmpeg-ebur128",
+        "runtime_version": "9.1",
+        "capability_ids": [
+          "cap.apas.audio_loudnorm_ebur128"
+        ],
+        "parameters": "Preview integrated loudness, true peak, target and bounded gain",
+        "scope": "Constant gain after preview measurement and final QC"
+      }
+    ],
+    "reviewed_overlays": [
+      {
+        "component_id": "ag02.fixture.documentary-alpha.v1",
+        "file_name": "hf_documentary_lowerthird_alpha.webm",
+        "sha256": "f58be042983d532d73ea3d595e4b72969b3d358a46e598082cc71097ad9415cc",
+        "producer": "hyperframes",
+        "producer_version": "0.10.23",
+        "checkpoint": "8c0435a",
+        "engine": "ffmpeg-vp9-alpha",
+        "output_contract": "vp9-webm-alpha",
+        "capability_ids": [
+          "cap.veac.overlay_alpha_webm_vp9"
+        ],
+        "scope": "technical_test_fixture",
+        "parameters": "Timeline placement, in/out range and scale",
+        "frame_timing": "Imported source clock with timeline CFR output",
+        "aspects": [
+          "9:16",
+          "16:9"
+        ],
+        "preview": true,
+        "keyframes": false,
+        "licensing": "AG-02 records Apache-2.0 for HyperFrames and separate asset licenses",
+        "security": "Hash-pinned import, inherited file handles, AppContainer decode, no script execution",
+        "failure_behavior": "Reject missing, changed or invalid media"
+      }
+    ],
+    "color_looks": [
+      {
+        "component_id": "ag02.restaurant-rec709.v1",
+        "engine": "ffmpeg-haldclut",
+        "runtime_version": "9.1",
+        "capability_ids": [
+          "cap.ccac.lut_restaurant_appetizing"
+        ],
+        "source_sha256": "06086bc3370cc391465fe3b1ecba90b11f5b71943aec414aa5284faba5b9801b",
+        "checkpoint": "8c0435a",
+        "licensing": "CC0-1.0 per AG-02",
+        "parameters": "Fixed reviewed transform, eligible for restaurant template",
+        "input": "Tagged limited-range Rec.709 video",
+        "output": "Tagged limited-range Rec.709 video",
+        "execution": "Validated RGB table passed as an inherited file handle"
+      }
+    ],
+    "external_renderers": [
+      {
+        "engine": "hyperframes",
+        "runtime_version": "0.10.23",
+        "state": "installed_external",
+        "execution": "blocked_until_host_isolation_verified"
+      }
+    ]
+  },
+  "empty_asset_custom_generation_attempt": {
+    "accepted": false,
+    "error_type": "ValidationError",
+    "error": "1 validation error for ProductionRequest\nasset_ids\n  List should have at least 1 item after validation, not 0 [type=too_short, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/too_short"
+  },
+  "dummy_prompt_production_attempt": {
+    "accepted": false,
+    "worker_failure": "WorkerFailure.INVALID_INPUT",
+    "message": "Invalid worker request or arguments."
+  }
+}
