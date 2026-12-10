@@ -20,8 +20,8 @@ from .composition import (
 )
 from .errors import WorkerError, WorkerFailure
 
-MAX_INPUTS = 24
-MAX_GRAPH_CHARS = 26_500
+MAX_INPUTS = 28
+MAX_GRAPH_CHARS = 32_000
 MEMORY_BUDGET = 1536 * 1024 ** 2
 MAX_ACTIVE_LAYERS = 8
 
@@ -805,20 +805,30 @@ def compile_composition(
         peak_pixels = max(peak_pixels, pixels)
 
     decode_bytes = 0
+    video_inputs = 0
+    audio_only_inputs = 0
     for asset_id, row in records.items():
         if asset_id not in inputs:
             continue
         streams = row.get("streams")
         if streams is None:
             streams = json.loads(row.get("streams_json") or "[]")
-        decode_bytes += 18 * max(
+        max_px = max(
             (int(s.get("width", 0)) * int(s.get("height", 0)) for s in streams if s.get("codec_type") == "video"),
             default=0,
         )
+        if max_px > 0:
+            video_inputs += 1
+            decode_bytes += 12 * max_px
+        else:
+            audio_only_inputs += 1
     estimate = (
-        192 * 1024 ** 2 + 32 * 1024 ** 2 * len(inputs) + decode_bytes + audio_delay_bytes
-        + 16 * sum(area for _, _, area in active if area > 0)
-        + 24 * (peak_pixels + width * height)
+        160 * 1024 ** 2
+        + 20 * 1024 ** 2 * video_inputs
+        + 4 * 1024 ** 2 * audio_only_inputs
+        + decode_bytes
+        + audio_delay_bytes
+        + 40 * (peak_pixels + width * height)
     )
     if len(inputs) > MAX_INPUTS or len(graph) > MAX_GRAPH_CHARS or estimate > MEMORY_BUDGET:
         raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
@@ -838,7 +848,7 @@ def compile_composition(
     if lut_path is not None and encoder == "libx264":
         output_color.extend(["-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709"])
     args.extend([
-        "-filter_complex_threads", "1", "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]",
+        "-filter_complex_threads", "2" if mode == "preview" else "4", "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]",
         "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", encoder, "-threads:v", "2",
         "-pix_fmt", "nv12" if encoder == "h264_qsv" else "yuv420p",
         *output_color,

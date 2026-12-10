@@ -262,7 +262,8 @@ async def _materialize_plan_timeline(
         use_frames = min(p_imported_frames, avail_frames, max(6, _snap_frames(plate.duration_ms, minimum=6)))
         if use_frames >= 6:
             cid = f"gfx-ai-{tag}-{g_idx}"
-            fade_f = min(8, max(2, use_frames // 5))
+            # CreativeProgrammer WebM plates already bake GSAP cubic_bezier/power3 fade-in/out into alpha;
+            # skip redundant FFmpeg per-pixel geq opacity evaluation across 1080p overlay frames.
             gclip = VisualClip(
                 clip_id=cid,
                 asset_id=prec["asset_id"],
@@ -270,14 +271,6 @@ async def _materialize_plan_timeline(
                 source_frame=0,
                 frame_count=use_frames,
                 transform=Transform(x=0.5, y=0.5, box_width=1.0, box_height=1.0, fit="stretch"),
-                animation=Animation(
-                    opacity=[
-                        OpacityKey(frame=0, value=0.0, interpolation="cubic_bezier", bezier=(0.22, 1.0, 0.36, 1.0)),
-                        OpacityKey(frame=fade_f, value=1.0, interpolation="hold"),
-                        OpacityKey(frame=max(fade_f + 1, use_frames - fade_f), value=1.0, interpolation="ease_in"),
-                        OpacityKey(frame=max(fade_f + 2, use_frames - 1), value=0.0),
-                    ]
-                ),
             )
             overlay_clips.append(gclip)
             decisions.append(ClipPurpose(clip_id=cid, purpose=f"Motion plate ({plate.placement}/{plate.style}): {plate.headline[:80]}"[:175]))

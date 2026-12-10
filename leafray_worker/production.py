@@ -155,7 +155,7 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
             _connection=conn, project_id=project_id, task_type=PRODUCTION_TASK,
             payload=payload.model_dump(mode="json", exclude={"program"} if payload.program is None else None),
             idempotency_key=key, depends_on=analysis_ids,
-            timeout_seconds=720.0 if (version == AI_AUTONOMOUS_POLICY and request.program is None) else 300.0,
+            timeout_seconds=1200.0 if (version == AI_AUTONOMOUS_POLICY and request.program is None) else 300.0,
             max_attempts=2,
         )
 
