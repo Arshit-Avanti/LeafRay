@@ -146,8 +146,11 @@ def validate_generated_glsl(glsl_src: str, *, mode: Literal["transition", "effec
     for label, pattern in _SHADER_FORBIDDEN_PATTERNS:
         if re.search(pattern, glsl_src):
             issues.append(f"forbidden:{label}")
-    if mode == "transition" and "vec4 transition(" not in glsl_src:
-        issues.append("missing_transition_entrypoint")
+    if mode == "transition":
+        if "vec4 transition(" not in glsl_src:
+            issues.append("missing_transition_entrypoint")
+        if "getFromColor" not in glsl_src or "getToColor" not in glsl_src:
+            issues.append("missing_from_or_to_color")
     return (len(issues) == 0), issues
 
 

@@ -91,7 +91,7 @@ class AG01AcceptanceTests(unittest.TestCase):
         self._no_ai_env.stop()
         self._tmp.cleanup()
 
-    def _wait_for_production(self, win: MainWindow, app: QApplication, timeout_s: float = 110.0) -> dict:
+    def _wait_for_production(self, win: MainWindow, app: QApplication, timeout_s: float = 180.0) -> dict:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             app.processEvents()

@@ -118,7 +118,7 @@ class AutonomousProductionPlan(StrictPlanModel):
     creative_concept: str
     narrative_arc: str
     macro_narrative_acts: list[str] = Field(default_factory=lambda: ["opening_hook", "process_development", "hero_climax", "clean_resolve"])
-    target_duration_s: float = Field(ge=2.0, le=120.0)
+    target_duration_s: float = Field(ge=0.5, le=120.0)
     aspect_ratio: Literal["16:9", "9:16", "1:1"]
     pacing_style: Literal["measured", "balanced", "brisk"] = "balanced"
     director_provider: str = "ai_unavailable"
@@ -231,8 +231,8 @@ def _clamp_window(
     start_bias: str = "recommended_window",
     explicit_in_ms: int | None = None,
 ) -> tuple[int, int]:
-    dur = max(1200, clip.duration_ms)
-    span = max(1300, min(dur - 150 if dur > 1800 else dur, desired_ms))
+    dur = max(600, clip.duration_ms)
+    span = max(min(dur, 900), min(dur - 150 if dur > 2200 else dur, desired_ms))
     if explicit_in_ms is not None and 0 <= explicit_in_ms <= max(0, dur - span):
         return explicit_in_ms, min(dur, explicit_in_ms + span)
 
@@ -323,7 +323,7 @@ def _offline_deterministic_plan(
         research_reference_principle="Classical continuity & sharpness-ordered pacing (AI research unavailable).",
         creative_concept="Deterministic editorial assembly ordered around sharpest camera windows.",
         narrative_arc="Highest-clarity visual hook -> measured middle cuts -> clean resolution.",
-        target_duration_s=round(sum((s.out_ms - s.in_ms - s.transition_ms) / 1000.0 for s in shots), 2),
+        target_duration_s=max(0.5, min(120.0, round(sum((s.out_ms - s.in_ms - s.transition_ms) / 1000.0 for s in shots), 2))),
         aspect_ratio=aspect_ratio if aspect_ratio in ("16:9", "9:16", "1:1") else report.dominant_aspect_ratio,  # type: ignore[arg-type]
         pacing_style="brisk" if template_id in ("viral-shorts", "high-energy-motion") else "balanced",
         director_provider="ai_unavailable",
@@ -539,7 +539,7 @@ def plan_creative_production(
         target_audience_insight=str(data.get("target_audience_insight") or "")[:260],
         creative_concept=str(data.get("creative_concept") or "Editorial sequence driven by audiovisual choreography."),
         narrative_arc=str(data.get("narrative_arc") or "Hook -> Development -> Climax -> Resolution."),
-        target_duration_s=round(sum(((s.out_ms - s.in_ms) / s.speed_factor - s.transition_ms) / 1000.0 for s in shots), 2),
+        target_duration_s=max(0.5, min(120.0, round(sum(((s.out_ms - s.in_ms) / s.speed_factor - s.transition_ms) / 1000.0 for s in shots), 2))),
         aspect_ratio=chosen_aspect,  # type: ignore[arg-type]
         pacing_style=data.get("pacing_style") if data.get("pacing_style") in ("measured", "balanced", "brisk") else "balanced",
         director_provider=res.provider,

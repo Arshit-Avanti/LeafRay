@@ -268,5 +268,47 @@ class ExpandedV2CompositionTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(max(rgb_badge), 30)
 
 
+class CapabilityAuditAndSecurityTests(unittest.TestCase):
+    def test_creative_programmer_blocks_unsafe_vectors_and_allows_valid_glsl_wgsl(self):
+        from leafray_stack.autonomous.creative_programmer import (
+            validate_generated_glsl,
+            validate_generated_html_js,
+            validate_generated_wgsl,
+        )
+
+        bad_html = '<html><body><div id="root" data-composition-id="root"></div><script>fetch("https://x.test"); localStorage.setItem("k","v");</script></body></html>'
+        ok, issues = validate_generated_html_js(bad_html)
+        self.assertFalse(ok)
+        self.assertTrue(any("network_client" in i for i in issues))
+        self.assertTrue(any("storage_or_cookie" in i for i in issues))
+
+        ok_g, _ = validate_generated_glsl("vec4 transition(vec2 uv) { return mix(getFromColor(uv), getToColor(uv), progress); }", mode="transition")
+        self.assertTrue(ok_g)
+        bad_g, issues_g = validate_generated_glsl("vec4 transition(vec2 uv) { return vec4(1.0); }", mode="transition")
+        self.assertFalse(bad_g)
+        self.assertIn("missing_from_or_to_color", issues_g)
+
+        bad_w, issues_w = validate_generated_wgsl("@compute @workgroup_size(8,8) fn main() { while(true){} }")
+        self.assertFalse(bad_w)
+        self.assertTrue(any("infinite_while" in i for i in issues_w))
+
+    def test_capability_audit_witnesses_and_no_inflation(self):
+        import json
+        repo_root = Path(__file__).resolve().parents[1]
+        caps_doc = json.loads((repo_root / "leafray_stack" / "manifests" / "production_capabilities.json").read_text(encoding="utf-8"))
+        tech_doc = json.loads((repo_root / "leafray_stack" / "manifests" / "production_technologies.json").read_text(encoding="utf-8"))
+        self.assertEqual(caps_doc["schema_version"], "3.0-audited")
+        self.assertEqual(len(caps_doc["capabilities"]), 1100)
+        self.assertEqual(tech_doc["schema_version"], "3.0-audited")
+        active = [
+            c for c in caps_doc["capabilities"]
+            if c["current_status"] in ("Validated in autonomous production", "Integrated into LeafRay", "Ready for Codex integration (Tested)")
+        ]
+        self.assertEqual(len(active), 195)
+        for cap in active:
+            rel = cap["implementation_file"].split(":", 1)[0]
+            self.assertTrue((repo_root / rel).is_file(), f"Missing file {rel} for {cap['capability_id']}")
+
+
 if __name__ == "__main__":
     unittest.main()

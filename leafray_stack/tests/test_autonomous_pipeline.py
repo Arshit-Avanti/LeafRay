@@ -397,3 +397,46 @@ def test_honest_editorial_calibration_structural_refinement_and_12panel_sheet():
         rep = evaluate_rendered_video(video_path=vid, plan=refined_plan, work_dir=tmp / "qc", ai_hub=None, beats_s=[0.5, 1.5, 2.5])
         assert rep.strict_decode_ok and pathlib.Path(rep.contact_sheet_path).is_file()
         assert rep.operator_authority_retained is True
+        assert rep.mediainfo_tracks >= 2
+
+
+def test_skin_delta_e_and_strict_capability_audit_manifests():
+    import json
+    import numpy as np
+    from leafray_stack.autonomous.multi_engine_executor import _build_wgpu_ocio_hald_and_proof
+    from leafray_stack.engines.python.color_science import skin_delta_e_itp_ok
+
+    base = np.array([[0.65, 0.48, 0.38]], dtype=np.float32)
+    near = np.array([[0.66, 0.49, 0.39]], dtype=np.float32)
+    far = np.array([[0.12, 0.85, 0.15]], dtype=np.float32)
+    rep_near = skin_delta_e_itp_ok(base, near)
+    rep_far = skin_delta_e_itp_ok(base, far)
+    assert rep_near["skin_safe"] and rep_near["mean_delta_e2000"] < 5.0
+    assert (not rep_far["skin_safe"]) and rep_far["mean_delta_e2000"] > 20.0
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        hald_p, _proof_p, rep = _build_wgpu_ocio_hald_and_proof(
+            work_dir=tmp,
+            exposure_stops=0.05,
+            warmth=0.04,
+        )
+        assert hald_p is not None and hald_p.is_file()
+        assert rep.get("ok") is True and "skin_de" in rep and rep.get("skin_safe") is True
+
+    caps_doc = json.loads((pathlib.Path(__file__).resolve().parents[1] / "manifests" / "production_capabilities.json").read_text(encoding="utf-8"))
+    tech_doc = json.loads((pathlib.Path(__file__).resolve().parents[1] / "manifests" / "production_technologies.json").read_text(encoding="utf-8"))
+    assert caps_doc["schema_version"] == "3.0-audited"
+    assert len(caps_doc["capabilities"]) == 1100
+    assert tech_doc["schema_version"] == "3.0-audited"
+    integrated_techs = [t for t in tech_doc["technologies"] if t["status"] == "Integrated into LeafRay"]
+    assert len(integrated_techs) == 28
+    # Confirm zero legacy catch-all paths remain in active statuses
+    for cap in caps_doc["capabilities"]:
+        if cap["current_status"] in ("Validated in autonomous production", "Integrated into LeafRay", "Ready for Codex integration (Tested)"):
+            assert "capability_families.py:execute_" not in cap["implementation_file"]
+            assert cap["implementation_file"] not in (
+                "leafray_stack/autonomous/composition_engine.py",
+                "leafray_stack/autonomous/research_director.py",
+                "leafray_stack/autonomous/custom_capability.py",
+            )

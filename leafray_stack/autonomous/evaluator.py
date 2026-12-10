@@ -59,6 +59,7 @@ class EvaluationReport:
     editorial_contribution: dict[str, Any] = field(default_factory=dict)
     calibration_applied: list[str] = field(default_factory=list)
     operator_authority_retained: bool = True
+    mediainfo_tracks: int = 0
 
 
 _TECH_AND_FILMSTRIP_SCRIPT = r'''
@@ -184,6 +185,14 @@ if beats_s and cut_times_s:
         beat_deltas_ms.append(round(abs(nearest - ct) * 1000.0, 1))
 
 black_frac = black_count / max(1, len(lumas))
+mi_tracks = 0
+try:
+    from leafray_stack.engines.python.interchange_otio import inspect_mediainfo
+    mi = inspect_mediainfo(mp4)
+    mi_tracks = len(mi.get("tracks") or [])
+except Exception:
+    mi_tracks = 0
+
 print(json.dumps({
     "strict_decode_ok": frame_count > 10,
     "frame_count": frame_count,
@@ -197,6 +206,7 @@ print(json.dumps({
     "frozen_gaps_count": int(frozen_gaps),
     "luma_samples_count": len(lumas),
     "avg_cut_beat_delta_ms": round(float(np.mean(beat_deltas_ms)), 1) if beat_deltas_ms else None,
+    "mediainfo_tracks": mi_tracks,
     "audio_preview_ready": audio_prev_out.is_file() and audio_prev_out.stat().st_size <= 1_800_000,
 }))
 '''
@@ -522,6 +532,7 @@ def evaluate_rendered_video(
         editorial_contribution=contrib,
         calibration_applied=cal_notes,
         operator_authority_retained=True,
+        mediainfo_tracks=int(tech.get("mediainfo_tracks", 0) or 0),
     )
 
 

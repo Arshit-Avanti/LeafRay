@@ -36,3 +36,7 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## CX-01 Assignment 04 · 2026-12-09
 
 **VERIFIED** The authoritative worker accepts V2 composition programs with bounded procedural graphics and exact project asset scope. Local policy 4 enforces the output frame grid and retains a valid baseline when creative comparison is incomplete. [Assignment 04 implementation](CX01_ASSIGNMENT_04.md)
+
+## Assignment 05 · 2026-12-10
+
+**VERIFIED** Upgraded AI intelligence pipeline (`ai_provider.py` 105s Gemini 3.8 Flash timeout, `thinkingConfig.thinkingLevel`, bounded audio/image multimodal with `multimodal_authorized` gate and quota conservation), expanded V2 `CompositionSpec`/`composition_render.py` (`cubic_bezier`/`spring_overshoot`, `SubComposition` DFS<=4, blend modes, GPU/FFmpeg effect stacks, multibus `sidechaincompress`), sandboxed `CreativeProgrammer` (HTML/GSAP/Three.js/SVG/GLSL/WGSL static validation, CDP probe/self-repair, SHA-256 cache), honest 12-panel/sync editorial `evaluator.py` retaining `operator_authority_retained`, and strict AST/witness audit (`CAPABILITY_AUDIT_REPORT_A05.md`: 103 Validated, 68 Integrated, 24 Ready across 195 distinct symbols; 28 Integrated technologies). Desktop end-to-end production of `LEAFRAY_V05.mp4` queued cleanly with V04 preserved pending operator acceptance.

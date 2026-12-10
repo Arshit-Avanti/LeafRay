@@ -254,7 +254,7 @@ import numpy as np
 from PIL import Image
 cfg = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 sys.path.insert(0, cfg["repo_root"])
-from leafray_stack.engines.python.color_science import apply_ocio_srgb_transform
+from leafray_stack.engines.python.color_science import apply_ocio_srgb_transform, skin_delta_e_itp_ok
 from leafray_stack.engines.web.shaders.wgpu_shader_pass import run_custom_wgsl_compute, run_wgsl_filmic_pass
 
 level = 5
@@ -302,6 +302,17 @@ hdr = f"P6\n{side} {side}\n65535\n".encode("ascii")
 pixels_u16 = np.clip(np.round(hald_final * 65535.0), 0, 65535).astype(">u2").tobytes()
 pathlib.Path(cfg["hald_out"]).write_bytes(hdr + pixels_u16)
 
+# Real colour-science CIELAB Delta-E skin preservation verification over transformed tone
+ri = min(grid - 1, round(0.74 * (grid - 1)))
+gi = min(grid - 1, round(0.57 * (grid - 1)))
+bi = min(grid - 1, round(0.47 * (grid - 1)))
+s_idx = ri + grid * (gi + grid * bi)
+before_skin = np.array([[ri / (grid - 1), gi / (grid - 1), bi / (grid - 1)]], dtype=np.float32)
+after_skin = np.array([hald_final.reshape(-1, 3)[s_idx]], dtype=np.float32)
+skin_rep = skin_delta_e_itp_ok(before_skin, after_skin)
+skin_ok = bool(skin_rep["skin_safe"])
+skin_de = float(skin_rep["mean_delta_e2000"])
+
 proof_ok = False
 pin = cfg.get("proof_in")
 pout = cfg.get("proof_out")
@@ -319,7 +330,7 @@ if pin and pout and pathlib.Path(pin).is_file():
     Image.fromarray(p_arr, mode="RGBA").save(pout)
     proof_ok = pathlib.Path(pout).is_file()
 
-pathlib.Path(cfg["rep_json"]).write_text(json.dumps({"ok": True, "proof_ok": proof_ok, "wgpu_info": info}), encoding="utf-8")
+pathlib.Path(cfg["rep_json"]).write_text(json.dumps({"ok": True, "proof_ok": proof_ok, "skin_safe": skin_ok, "skin_de": round(float(skin_de), 2), "wgpu_info": info}), encoding="utf-8")
 '''
     cfg_p = work_dir / "wgpu_hald_cfg.json"
     sc_p = work_dir / "wgpu_hald_run.py"
@@ -594,7 +605,7 @@ def execute_autonomous_plan(
         if hald_p is not None and hald_rep.get("ok"):
             wgpu_hald_png = hald_p
             ocio_active = True
-            engines.extend(["wgpu_vulkan_wgsl", "opencolorio_2.6"])
+            engines.extend(["wgpu_vulkan_wgsl", "opencolorio_2.6", "colour_science_skin_de"])
         if proof_p is not None and proof_p.is_file():
             wgpu_proof_png = proof_p
             engines.append("wgpu_vulkan_wgsl")
