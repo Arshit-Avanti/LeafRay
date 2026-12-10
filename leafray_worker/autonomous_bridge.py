@@ -74,15 +74,25 @@ def _ms_from_frames(frames: int) -> int:
 
 def build_ai_hub() -> AIProviderHub:
     """Create the policy-compliant AI provider hub (Antigravity preferred + Gemini 3.8 Flash only)."""
+    from leafray_stack.autonomous.ai_provider import GEMINI_CREDENTIAL_TARGET, GEMINI_CREDENTIAL_TARGETS
+
     offline_test = os.environ.get("LEAFRAY_TEST_OFFLINE_AI") == "1"
+    # The operator selects a specific, currently verified billing-disabled project per session.
+    confirmed_target = os.environ.get("LEAFRAY_GEMINI_BILLING_DISABLED_TARGET")
+    gemini_enabled = confirmed_target in GEMINI_CREDENTIAL_TARGETS and not offline_test
     return AIProviderHub(
         AIProviderConfig(
-            agy_timeout_seconds=125,
-            gemini_timeout_seconds=105,
-            gemini_max_retries=2,
-            max_requests_per_run=14,
+            gemini_credential_target=confirmed_target if gemini_enabled else GEMINI_CREDENTIAL_TARGET,
+            wall_budget_seconds=255,
+            agy_timeout_seconds=110,
+            gemini_timeout_seconds=90,
+            gemini_max_retries=1,
+            max_requests_per_run=8,
             allow_agy_subprocess=not offline_test,
-            allow_gemini_api=not offline_test,
+            allow_gemini_api=gemini_enabled,
+            allow_multimodal_attachments=(
+                not offline_test and os.environ.get("LEAFRAY_MEDIA_TRANSFER_AUTHORIZED") == "1"
+            ),
         )
     )
 

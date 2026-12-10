@@ -35,6 +35,7 @@ import urllib.request
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 GEMINI_CREDENTIAL_TARGET = "LeafRay/GeminiFree"
+GEMINI_CREDENTIAL_TARGETS = (GEMINI_CREDENTIAL_TARGET, "LeafRay/GeminiFree2")
 GEMINI_PERMITTED_MODEL = "gemini-3.8-flash"
 
 AGY_EXE_DEFAULT = Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe"
@@ -122,6 +123,8 @@ def _clean_agy_env() -> dict[str, str]:
 @dataclass(frozen=True)
 class AIProviderConfig:
     gemini_model: str = GEMINI_PERMITTED_MODEL
+    gemini_credential_target: str = GEMINI_CREDENTIAL_TARGET
+    wall_budget_seconds: int = 360
     prefer_antigravity_for_complex: bool = True
     agy_timeout_seconds: int = 240
     gemini_timeout_seconds: int = 105
@@ -135,6 +138,10 @@ class AIProviderConfig:
     agy_quota_preserve_threshold: float = 0.08
 
     def __post_init__(self) -> None:
+        if self.gemini_credential_target not in GEMINI_CREDENTIAL_TARGETS:
+            raise ValueError("Unsupported Gemini credential target")
+        if not 1 <= self.wall_budget_seconds <= 900 or not 1 <= self.max_requests_per_run <= 24:
+            raise ValueError("Invalid inference budget")
         if self.gemini_model != GEMINI_PERMITTED_MODEL:
             raise ValueError(f"Only {GEMINI_PERMITTED_MODEL!r} is permitted for Gemini tasks.")
 
@@ -172,6 +179,8 @@ class AIProviderHub:
     def __init__(self, config: AIProviderConfig | None = None):
         self.config = config or AIProviderConfig()
         self._requests_used = 0
+        self._deadline = time.monotonic() + self.config.wall_budget_seconds
+        self._gemini_disabled_reason: str | None = None
         self._agy_probe_cache: dict[str, Any] | None = None
         self._agy_conversation_id: str | None = None
         self._agy_disabled_reason: str | None = None
@@ -181,9 +190,12 @@ class AIProviderHub:
     def requests_remaining(self) -> int:
         return max(0, self.config.max_requests_per_run - self._requests_used)
 
+    def _remaining_seconds(self) -> float:
+        return max(0.0, self._deadline - time.monotonic())
+
     def probe_capabilities(self) -> dict[str, Any]:
         """Return safe non-secret diagnostic summary of permitted providers."""
-        key = read_gemini_credential()
+        key = read_gemini_credential(self.config.gemini_credential_target)
         agy_ok = False
         agy_detail = "not_found"
         if AGY_EXE_DEFAULT.is_file():
@@ -321,7 +333,13 @@ class AIProviderHub:
                 effort=eff,
                 error_detail="Multimodal media transfer blocked by authorization policy.",
             )
-        key = read_gemini_credential()
+        if self._gemini_disabled_reason:
+            return AIProviderResult(False, "ai_unavailable", GEMINI_PERMITTED_MODEL, task_kind,
+                                    error_detail=self._gemini_disabled_reason, effort=eff)
+        if self.requests_remaining <= 0 or self._remaining_seconds() < 1:
+            return AIProviderResult(False, "ai_unavailable", GEMINI_PERMITTED_MODEL, task_kind,
+                                    error_detail="Per-run inference budget reached.", effort=eff)
+        key = read_gemini_credential(self.config.gemini_credential_target)
         if not key:
             return AIProviderResult(
                 ok=False,
@@ -329,16 +347,7 @@ class AIProviderHub:
                 model=GEMINI_PERMITTED_MODEL,
                 task_kind=task_kind,
                 effort=eff,
-                error_detail="Missing Windows Generic Credential LeafRay/GeminiFree.",
-            )
-        if self.requests_remaining <= 0:
-            return AIProviderResult(
-                ok=False,
-                provider="ai_unavailable",
-                model=GEMINI_PERMITTED_MODEL,
-                task_kind=task_kind,
-                effort=eff,
-                error_detail="Per-run AI request budget reached.",
+                error_detail="Selected Gemini Windows Generic Credential missing.",
             )
 
         base_parts: list[dict[str, Any]] = [{"text": prompt}]
@@ -394,7 +403,6 @@ class AIProviderHub:
         active_parts = list(base_parts) + list(av_parts)
         thinking_level = GEMINI_THINKING_LEVELS.get(eff, "medium")
         gen_cfg: dict[str, Any] = {
-            "temperature": temperature,
             "maxOutputTokens": max_output_tokens,
             "responseMimeType": "application/json",
             "thinkingConfig": {"thinkingLevel": thinking_level},
@@ -410,7 +418,8 @@ class AIProviderHub:
         last_err = ""
         dropped_av = False
         for attempt in range(self.config.gemini_max_retries + 1):
-            if self.requests_remaining <= 0:
+            remaining = self._remaining_seconds()
+            if self.requests_remaining <= 0 or remaining < 1:
                 break
             body = json.dumps({"contents": [{"parts": active_parts}], "generationConfig": gen_cfg}).encode("utf-8")
             req = urllib.request.Request(
@@ -420,9 +429,9 @@ class AIProviderHub:
                 headers={"Content-Type": "application/json", "x-goog-api-key": key},
             )
             try:
-                with urllib.request.urlopen(req, timeout=req_timeout) as resp:
-                    raw_json = json.loads(resp.read().decode("utf-8"))
                 self._requests_used += 1
+                with urllib.request.urlopen(req, timeout=min(req_timeout, remaining)) as resp:
+                    raw_json = json.loads(resp.read(512 * 1024 + 1).decode("utf-8"))
                 cands = raw_json.get("candidates") or []
                 text_out = ""
                 if cands:
@@ -449,12 +458,10 @@ class AIProviderHub:
                     multimodal_kinds=used_kinds,
                 )
             except urllib.error.HTTPError as exc:
-                err_txt = ""
-                try:
-                    err_txt = exc.read().decode("utf-8", errors="ignore")[:220]
-                except Exception:
-                    pass
-                last_err = f"{GEMINI_PERMITTED_MODEL} HTTP {exc.code}: {err_txt}"
+                last_err = f"{GEMINI_PERMITTED_MODEL} HTTP {exc.code}"
+                if exc.code in (401, 403, 429):
+                    self._gemini_disabled_reason = last_err
+                    break
                 if exc.code == 400 and "responseJsonSchema" in gen_cfg:
                     gen_cfg.pop("responseJsonSchema", None)
                     continue
@@ -462,12 +469,12 @@ class AIProviderHub:
                     active_parts = list(base_parts)
                     dropped_av = True
                     continue
-                if exc.code in (429, 500, 502, 503, 504) and attempt < self.config.gemini_max_retries:
+                if exc.code in (500, 502, 503, 504) and attempt < self.config.gemini_max_retries and self._remaining_seconds() > 3:
                     time.sleep(1.5 * (attempt + 1))
                     continue
                 break
             except Exception as exc:
-                last_err = f"{GEMINI_PERMITTED_MODEL} {type(exc).__name__}: {str(exc)[:180]}"
+                last_err = f"{GEMINI_PERMITTED_MODEL} {type(exc).__name__}"
                 if av_parts and not dropped_av:
                     # Audio/video inline bytes can occasionally stall; degrade to filmstrips + text audio summary on retry
                     active_parts = list(base_parts)
@@ -502,7 +509,8 @@ class AIProviderHub:
         multimodal_authorized: bool = True,
     ) -> AIProviderResult | None:
         eff = _normalize_effort(effort)
-        if not self.config.allow_agy_subprocess or self._agy_disabled_reason:
+        if (not self.config.allow_agy_subprocess or self._agy_disabled_reason
+                or self.requests_remaining <= 0 or self._remaining_seconds() < 45):
             return None
         if (image_paths or audio_paths or video_paths) and (
             not multimodal_authorized or not self.config.allow_multimodal_attachments
@@ -623,7 +631,9 @@ class AIProviderHub:
                     ),
                     encoding="utf-8",
                 )
-                timeout_s = max(45, int(self.config.agy_timeout_seconds))
+                timeout_s = min(int(self.config.agy_timeout_seconds), int(self._remaining_seconds()) - 5)
+                if timeout_s < 30:
+                    return None
                 cmd = [
                     str(AGY_EXE_DEFAULT),
                     "--settings",
@@ -650,6 +660,7 @@ class AIProviderHub:
                         effective_prompt,
                     ]
                 )
+                self._requests_used += 1
                 proc = subprocess.run(
                     cmd,
                     cwd=td,
@@ -657,7 +668,7 @@ class AIProviderHub:
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
-                    timeout=timeout_s + 20,
+                    timeout=timeout_s + 5,
                 )
                 if proc.returncode != 0 or not proc.stdout.strip():
                     return AIProviderResult(
@@ -666,7 +677,7 @@ class AIProviderHub:
                         model=selected_model,
                         task_kind=task_kind,
                         latency_ms=round((time.monotonic() - t0) * 1000),
-                        error_detail=f"agy rc={proc.returncode}: {proc.stderr[:160]}",
+                        error_detail=f"agy rc={proc.returncode}",
                         effort=eff,
                         multimodal_kinds=mm_kinds,
                     )
@@ -698,7 +709,6 @@ class AIProviderHub:
                         effort=eff,
                         multimodal_kinds=mm_kinds,
                     )
-                self._requests_used += 1
                 return AIProviderResult(
                     ok=True,
                     provider="antigravity",

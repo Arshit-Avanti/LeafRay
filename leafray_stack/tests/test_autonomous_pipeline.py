@@ -148,7 +148,7 @@ def test_ai_provider_effort_thinking_level_and_multimodal_auth(monkeypatch):
             }
         )
 
-    monkeypatch.setattr(ai_provider, "read_gemini_credential", lambda: "AIzaFakeKeyForUnitTest12345")
+    monkeypatch.setattr(ai_provider, "read_gemini_credential", lambda target: "AIzaFakeKeyForUnitTest12345")
     monkeypatch.setattr(ai_provider.urllib.request, "urlopen", _fake_urlopen)
 
     with tempfile.TemporaryDirectory() as td:

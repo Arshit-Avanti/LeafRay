@@ -1,0 +1,51 @@
+"""Assignment 06 provider budget and production regression cases."""
+import json
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from leafray_stack.autonomous.ai_provider import AIProviderConfig, AIProviderHub, GEMINI_CREDENTIAL_TARGETS
+from leafray_worker.autonomous_bridge import build_ai_hub
+
+
+class ProviderBudgetTests(unittest.TestCase):
+    def test_operator_selects_one_billing_disabled_credential(self):
+        with patch.dict("os.environ", {"LEAFRAY_GEMINI_BILLING_DISABLED_TARGET": GEMINI_CREDENTIAL_TARGETS[1]}, clear=True):
+            hub = build_ai_hub()
+            self.assertTrue(hub.config.allow_gemini_api)
+            self.assertEqual(hub.config.gemini_credential_target, GEMINI_CREDENTIAL_TARGETS[1])
+            self.assertFalse(hub.config.allow_multimodal_attachments)
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertFalse(build_ai_hub().config.allow_gemini_api)
+        with self.assertRaises(ValueError):
+            AIProviderConfig(gemini_credential_target="arbitrary-target")
+
+    def test_quota_rejection_spends_attempt_and_holds_the_selected_account(self):
+        hub = AIProviderHub(AIProviderConfig(
+            allow_agy_subprocess=False, gemini_credential_target=GEMINI_CREDENTIAL_TARGETS[1],
+            max_requests_per_run=2,
+        ))
+        with patch("leafray_stack.autonomous.ai_provider.read_gemini_credential", return_value="fixture-key") as cred, patch(
+            "leafray_stack.autonomous.ai_provider.urllib.request.urlopen",
+            side_effect=HTTPError("https://fixture.invalid", 429, "", {}, None),
+        ) as infer:
+            for _ in range(2):
+                result = hub.request_structured(task_kind="test", prompt="Synthetic only", schema={})
+                self.assertFalse(result.ok)
+                self.assertIn("HTTP 429", result.error_detail)
+            infer.assert_called_once()
+            cred.assert_called_once_with(GEMINI_CREDENTIAL_TARGETS[1])
+            self.assertEqual(hub.requests_remaining, 1)
+            request = infer.call_args.args[0]
+            self.assertTrue(request.full_url.endswith("/gemini-3.8-flash:generateContent"))
+            self.assertNotIn("temperature", json.loads(request.data)["generationConfig"])
+
+    def test_expired_budget_does_not_read_credential_or_call_inference(self):
+        hub = AIProviderHub(AIProviderConfig(allow_agy_subprocess=False))
+        with patch.object(hub, "_remaining_seconds", return_value=0), patch(
+            "leafray_stack.autonomous.ai_provider.read_gemini_credential",
+        ) as cred:
+            result = hub.request_structured(task_kind="test", prompt="Synthetic only", schema={})
+            self.assertFalse(result.ok)
+            self.assertIn("budget", result.error_detail)
+            cred.assert_not_called()
