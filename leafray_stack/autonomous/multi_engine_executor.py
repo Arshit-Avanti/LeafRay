@@ -439,6 +439,7 @@ def execute_autonomous_plan(
     high_res: bool = True,
     ai_hub: AIProviderHub | None = None,
     compose_overlay_in_segments: bool = True,
+    reuse_plates: list[PreparedMotionPlate] | None = None,
 ) -> ExecutionArtifacts:
     """Execute full multi-engine video/audio/motion/shader production cleanly."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -543,6 +544,11 @@ def execute_autonomous_plan(
     if not raw_layers and plan.motion_graphics.enabled and plan.motion_graphics.headline.strip():
         raw_layers = [plan.motion_graphics]
 
+    reuse_by_key = {
+        (p.placement, p.style, p.headline, p.safe_zone): p
+        for p in (reuse_plates or [])
+        if p.webm_path.is_file()
+    }
     ai_authored_budget = 1
     for l_idx, layer_dec in enumerate(raw_layers[:3]):
         if layer_dec.shot_index is not None and 0 <= layer_dec.shot_index < len(plan.shots):
@@ -561,6 +567,26 @@ def execute_autonomous_plan(
         shot_safe_zone = target_clip.cleanest_overlay_zone or layer_dec.safe_zone
         target_anchor = tuple(target_clip.tracked_anchor_norm[0]) if target_clip.tracked_anchor_norm else None
         target_dur_s = max(1.6, min(4.2, aligned_durs_ms[target_idx] / 1000.0 - 0.12))
+        reused = reuse_by_key.get((layer_dec.placement, layer_dec.style, layer_dec.headline, shot_safe_zone))
+        if reused is not None:
+            plate_start = shot_starts_ms[target_idx] + (120 if l_idx == 0 else 80)
+            motion_plates.append(
+                PreparedMotionPlate(
+                    component_id=reused.component_id,
+                    webm_path=reused.webm_path,
+                    start_ms=plate_start,
+                    duration_ms=int(round(target_dur_s * 1000)),
+                    safe_zone=shot_safe_zone,
+                    headline=layer_dec.headline,
+                    style=layer_dec.style,
+                    engine=reused.engine,
+                    source_sha256=reused.source_sha256,
+                    ai_authored=reused.ai_authored,
+                    placement=layer_dec.placement,
+                )
+            )
+            engines.append(reused.engine)
+            continue
         style_map = {
             "threejs_accent": "threejs_scene",
             "svg_kinetic": "svg_motion",
@@ -822,7 +848,11 @@ def execute_autonomous_plan(
             "-t", f"{actual_out_ms / 1000.0:.4f}",
             str(seg_out),
         ]
-        subprocess.run(cmd, check=True, timeout=120, **SAFE_SUBPROCESS_KWARGS)
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120, **SAFE_SUBPROCESS_KWARGS)
+        except Exception as exc:
+            err_msg = getattr(exc, "stderr", "") or str(exc)
+            raise RuntimeError(f"Segment {idx} FFmpeg failed: {err_msg[:300]}") from exc
 
         t_in = shot.transition_in
         t_ms = shot.transition_ms
@@ -842,7 +872,7 @@ def execute_autonomous_plan(
                         width=w, height=h, fps=30, duration_s=0.45,
                     ),
                     work_dir / f"gl_auth_{idx}",
-                    ai_hub=ai_hub if (ai_hub is not None and ai_hub.requests_remaining > 2) else None,
+                    ai_hub=ai_hub if (ai_hub is not None and ai_hub.requests_remaining > 4 and ai_hub._remaining_seconds() > 240) else None,
                     probe_frame_a=fa,
                     probe_frame_b=fb,
                     render_final=True,

@@ -84,9 +84,9 @@ def build_ai_hub() -> AIProviderHub:
         AIProviderConfig(
             gemini_credential_target=confirmed_target if gemini_enabled else GEMINI_CREDENTIAL_TARGET,
             billing_disabled_confirmed=gemini_enabled,
-            wall_budget_seconds=500,
+            wall_budget_seconds=540,
             agy_timeout_seconds=145,
-            gemini_timeout_seconds=22,
+            gemini_timeout_seconds=14,
             gemini_max_retries=0,
             max_requests_per_run=10,
             allow_agy_subprocess=not offline_test,
@@ -167,6 +167,7 @@ async def _materialize_plan_timeline(
     evidence: dict[str, Any],
     mode: str,
     ai_hub: AIProviderHub | None = None,
+    reuse_plates: list[Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run multi-engine executors, import validated stems, and compile a rich V2 CompositionSpec & Program."""
     exec_dir = ctx.temp_dir / f"exec_{tag}"
@@ -179,6 +180,7 @@ async def _materialize_plan_timeline(
         high_res=(mode == "final"),
         ai_hub=ai_hub,
         compose_overlay_in_segments=False,
+        reuse_plates=reuse_plates,
     )
     _check_not_cancelled(ctx)
 
@@ -861,7 +863,7 @@ async def run_autonomous_production(
     cand_b_score: int | None = None
 
     plan_b, should_refine = apply_bounded_refinement(plan_a, eval_a, footage_report=intel)
-    if should_refine and (time.monotonic() - t0) < 440.0:
+    if should_refine and (time.monotonic() - t0) < 465.0:
         refined_attempted = True
         await ctx.report_progress(0.68, "refining_preview:re_edit")
         try:
@@ -878,6 +880,7 @@ async def run_autonomous_production(
                 evidence=evidence,
                 mode=mode,
                 ai_hub=ai_hub,
+                reuse_plates=bundle_a["artifacts"].motion_plates,
             )
             preview_b = await ctx.media_store.render_timeline(
                 replace(ctx, report_progress=preview_progress),
@@ -895,7 +898,7 @@ async def run_autonomous_production(
                 video_path=staged_b,
                 plan=plan_b,
                 work_dir=ctx.temp_dir / "eval_b",
-                ai_hub=ai_hub if (time.monotonic() - t0) < 485.0 and ai_hub.requests_remaining > 0 else None,
+                ai_hub=ai_hub if (time.monotonic() - t0) < 515.0 and ai_hub.requests_remaining > 0 else None,
                 beats_s=bundle_b["artifacts"].beats_used_s,
                 cut_times_s_override=[ms / 1000.0 for ms in (bundle_b["artifacts"].shot_starts_ms or [])],
             )

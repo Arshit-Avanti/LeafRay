@@ -7,14 +7,17 @@ from typing import Any
 
 
 def vfx_halation_film_glow(intensity: float = 0.26, blur_sigma: float = 14.0) -> str:
-    """35mm warm highlight halation via highlight threshold bleed and soft screen blend."""
+    """35mm warm highlight halation via downscaled highlight bleed and soft screen blend."""
     op = max(0.05, min(0.65, intensity))
-    sig = max(4.0, min(32.0, blur_sigma))
+    sig = max(2.0, min(16.0, blur_sigma * 0.5))
     return (
         f"split=2[h_base][h_hi];"
-        f"[h_hi]lutrgb=r='if(gt(val,185),val,0)':g='if(gt(val,205),val*0.65,0)':b='if(gt(val,225),val*0.25,0)',"
-        f"gblur=sigma={sig:.1f}[h_glow];"
-        f"[h_base][h_glow]blend=all_mode=screen:all_opacity={op:.3f}"
+        f"[h_hi]scale=w='max(64,trunc(iw/4)*2)':h='max(64,trunc(ih/4)*2)',format=rgb24,"
+        f"lutrgb=r='if(gt(val,185),val,0)':g='if(gt(val,205),val*0.65,0)':b='if(gt(val,225),val*0.25,0)',"
+        f"gblur=sigma={sig:.1f}[h_glow_sm];"
+        f"[h_glow_sm][h_base]scale2ref=flags=bilinear[h_glow][h_base_s];"
+        f"[h_base_s]format=rgb24[h_b24];"
+        f"[h_b24][h_glow]blend=all_mode=screen:all_opacity={op:.3f}"
     )
 
 
@@ -45,14 +48,17 @@ def vfx_optical_motion_blur(frames: int = 3) -> str:
 
 
 def vfx_light_leak_warm_flare(opacity: float = 0.24) -> str:
-    """Subtle sweeping warm off-axis organic light leak flare without distracting washout."""
+    """Subtle sweeping warm off-axis organic light leak flare rendered at fast flare resolution."""
     op = max(0.05, min(0.55, opacity))
     return (
         f"split=2[ll_base][ll_ref];"
-        f"[ll_ref]geq=r='clip(255*(1-X/W)*0.95*abs(sin(T*0.9+0.3)),0,255)':"
+        f"[ll_ref]scale=240:135,format=rgb24,"
+        f"geq=r='clip(255*(1-X/W)*0.95*abs(sin(T*0.9+0.3)),0,255)':"
         f"g='clip(165*(1-X/W)*abs(sin(T*0.9+0.3)),0,255)':"
-        f"b='clip(55*(1-Y/H)*abs(sin(T*0.9+0.3)),0,255)'[ll_flare];"
-        f"[ll_base][ll_flare]blend=all_mode=screen:all_opacity={op:.3f}"
+        f"b='clip(55*(1-Y/H)*abs(sin(T*0.9+0.3)),0,255)'[ll_flare_sm];"
+        f"[ll_flare_sm][ll_base]scale2ref=flags=bilinear[ll_flare][ll_base_s];"
+        f"[ll_base_s]format=rgb24[ll_b24];"
+        f"[ll_b24][ll_flare]blend=all_mode=screen:all_opacity={op:.3f}"
     )
 
 

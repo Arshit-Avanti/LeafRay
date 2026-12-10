@@ -409,7 +409,8 @@ def _ai_generate_source(
         "- Respect `spec.safe_zone` cleanly with soft translucent backdrop scrims (`rgba(10,12,16,0.68)` + subtle gradient mask) behind legible typography.\n"
         "- Pair fine SVG vector geometry/registration ticks or Three.js sculpted metallic/glass accent geometry & particles with crisp staggered GSAP `tl.fromTo`/`tl.to` entrance + hold + graceful fade-out ending 0.45s before `duration_s`.\n"
         "- When `anchor_xy` is supplied, subtly tether a slim SVG pointer/reticle or glow accent without covering the center action.\n"
-        "Security rules: NO external URLs (http/https/ws), NO eval/Function/fetch/require, ONLY ./vendor/* local assets (NO script defer/async; seek hook must work synchronously via window.__timelines.root.seek(sec)).\n"
+        "Security rules: NO external URLs (http/https/ws), NO eval/Function/fetch/require, ONLY ./vendor/* local assets.\n"
+        "Deterministic seek requirement: expose BOTH `window.__timelines = { root: { seek: (sec) => tl.seek(sec, false) } }; window.__hyperframesSeek = window.__timelines.root.seek;` and keep total element opacity >= 0.75 at midpoint (`duration_s * 0.5`). Keep code concise (<180 lines).\n"
         f"Spec: {json.dumps(spec.model_dump(mode='json'))}\n"
     )
     if repair_error:
@@ -431,9 +432,9 @@ def _ai_generate_source(
         prompt=prompt,
         schema=schema,
         prefer_antigravity=True,
-        effort="low" if spec.kind != "wgsl_compute" else "low",
+        effort="low",
         escalation_effort="low",
-        max_output_tokens=3600,
+        max_output_tokens=2800,
         temperature=0.3,
     )
     if not res.ok:
@@ -635,7 +636,7 @@ pathlib.Path({repr(str(probe_out_json))}).write_text(json.dumps({{"info": info, 
         if ok:
             return res
         # One bounded AI self-repair attempt when AI-authored code hits validation/compile/alpha defect
-        if ai_hub is not None and ai_hub.requests_remaining > 0:
+        if ai_hub is not None and ai_hub.requests_remaining > 2 and ai_hub._remaining_seconds() > 210:
             repaired_code, engine_tag = _ai_generate_source(spec, ai_hub, repair_error=res.error, previous_code=code)
             if repaired_code:
                 self_repaired = True
