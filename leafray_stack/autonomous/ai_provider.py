@@ -51,7 +51,11 @@ GEMINI_THINKING_LEVELS: dict[str, str] = {
     "high": "high",
     "xhigh": "high",
 }
-AGY_PINNED_SHA256 = "d9ed57ca40f41b2df6b063c47691c0bad0957f95b1cd8c633be6e463e90f6cd4"
+AGY_PINNED_SHA256 = "6d37dca0411c925695687eadc38aa414693fa4ac6f8d91db82b768c2dd600b02"
+AGY_PINNED_SHA256S = frozenset({
+    AGY_PINNED_SHA256,
+    "d9ed57ca40f41b2df6b063c47691c0bad0957f95b1cd8c633be6e463e90f6cd4",
+})
 
 
 def _normalize_effort(effort: str | None) -> str:
@@ -119,7 +123,7 @@ def _clean_agy_env() -> dict[str, str]:
 class AIProviderConfig:
     gemini_model: str = GEMINI_PERMITTED_MODEL
     prefer_antigravity_for_complex: bool = True
-    agy_timeout_seconds: int = 125
+    agy_timeout_seconds: int = 240
     gemini_timeout_seconds: int = 105
     gemini_max_retries: int = 2
     max_requests_per_run: int = 14
@@ -184,8 +188,8 @@ class AIProviderHub:
         agy_detail = "not_found"
         if AGY_EXE_DEFAULT.is_file():
             sha = hashlib.sha256(AGY_EXE_DEFAULT.read_bytes()).hexdigest().lower()
-            agy_detail = "sha_verified" if sha == AGY_PINNED_SHA256 else "sha_mismatch"
-            if sha == AGY_PINNED_SHA256:
+            agy_detail = "sha_verified" if sha in AGY_PINNED_SHA256S else "sha_mismatch"
+            if sha in AGY_PINNED_SHA256S:
                 quota = self._probe_agy_usage()
                 agy_ok = bool(quota.get("has_quota"))
                 if quota.get("detail"):
@@ -515,7 +519,7 @@ class AIProviderHub:
             self._agy_disabled_reason = "missing_binary"
             return None
         sha = hashlib.sha256(AGY_EXE_DEFAULT.read_bytes()).hexdigest().lower()
-        if sha != AGY_PINNED_SHA256:
+        if sha not in AGY_PINNED_SHA256S:
             self._agy_disabled_reason = "sha_mismatch"
             return None
         quota = self._probe_agy_usage()
@@ -653,7 +657,6 @@ class AIProviderHub:
                     timeout=timeout_s + 20,
                 )
                 if proc.returncode != 0 or not proc.stdout.strip():
-                    self._agy_disabled_reason = f"rc_{proc.returncode}"
                     return AIProviderResult(
                         ok=False,
                         provider="ai_unavailable",
@@ -706,7 +709,6 @@ class AIProviderHub:
                     multimodal_kinds=mm_kinds,
                 )
         except subprocess.TimeoutExpired:
-            self._agy_disabled_reason = "headless_print_timeout"
             return AIProviderResult(
                 ok=False,
                 provider="ai_unavailable",
