@@ -33,6 +33,8 @@ ALLOWED_REFINEMENTS = (
     "soften_vignette",
     "reposition_overlay_safe_zone",
     "tighten_pacing_and_recut",
+    "reorder_story_arc",
+    "upgrade_color_and_optical",
     "reposition_or_upgrade_graphics",
     "enhance_sfx_and_jl_bridges",
 )
@@ -375,6 +377,7 @@ def evaluate_rendered_video(
     work_dir: Path,
     ai_hub: AIProviderHub | None = None,
     beats_s: list[float] | None = None,
+    cut_times_s_override: list[float] | None = None,
     multimodal_authorized: bool = True,
 ) -> EvaluationReport:
     """Run strict technical verification + dense 12-panel filmstrip & audio-synced editorial critique."""
@@ -384,15 +387,18 @@ def evaluate_rendered_video(
     sheet = work_dir / f"{video_path.stem}_eval_sheet.jpg"
     audio_prev = work_dir / f"{video_path.stem}_eval_audio_prev.wav"
 
-    # Estimate cut timestamps cleanly from plan shots
-    cut_times_s: list[float] = [0.0]
-    t_acc = 0.0
-    for idx, sh in enumerate(getattr(plan, "shots", []) or []):
-        dur_s = max(0.6, (getattr(sh, "out_ms", 2500) - getattr(sh, "in_ms", 0)) / 1000.0 / max(0.25, getattr(sh, "speed_factor", 1.0)))
-        if idx > 0:
-            t_acc = max(0.0, t_acc - (getattr(sh, "transition_ms", 0) / 1000.0))
-            cut_times_s.append(round(t_acc, 3))
-        t_acc += dur_s
+    # Use exact rendered cut timestamps when supplied, otherwise derive from plan shots
+    if cut_times_s_override:
+        cut_times_s = [round(float(x), 3) for x in cut_times_s_override]
+    else:
+        cut_times_s = [0.0]
+        t_acc = 0.0
+        for idx, sh in enumerate(getattr(plan, "shots", []) or []):
+            dur_s = max(0.6, (getattr(sh, "out_ms", 2500) - getattr(sh, "in_ms", 0)) / 1000.0 / max(0.25, getattr(sh, "speed_factor", 1.0)))
+            if idx > 0:
+                t_acc = max(0.0, t_acc - (getattr(sh, "transition_ms", 0) / 1000.0))
+                cut_times_s.append(round(t_acc, 3))
+            t_acc += dur_s
 
     qc_cfg.write_text(
         json.dumps(
@@ -473,6 +479,7 @@ def evaluate_rendered_video(
             audio_paths=audio_list,
             prefer_antigravity=False,
             effort="medium",
+            escalation_effort="low",
             multimodal_authorized=multimodal_authorized,
             max_output_tokens=1600,
             temperature=0.2,
@@ -536,10 +543,15 @@ def evaluate_rendered_video(
     )
 
 
-def apply_bounded_refinement(plan: AutonomousProductionPlan, eval_report: EvaluationReport) -> tuple[AutonomousProductionPlan, bool]:
+def apply_bounded_refinement(
+    plan: AutonomousProductionPlan,
+    eval_report: EvaluationReport,
+    *,
+    footage_report: Any | None = None,
+) -> tuple[AutonomousProductionPlan, bool]:
     """Apply structural within-project editorial refinement (zero cross-project RSI)."""
     fix = eval_report.recommended_refinement
-    if fix == "none" and eval_report.overall_score >= 80 and eval_report.technical_passed:
+    if fix == "none" and eval_report.overall_score >= 88 and eval_report.technical_passed:
         return plan, False
 
     updated = plan.model_copy(deep=True)
@@ -549,6 +561,18 @@ def apply_bounded_refinement(plan: AutonomousProductionPlan, eval_report: Evalua
         for s in updated.shots:
             s.exposure_gain = min(0.18, s.exposure_gain + 0.06)
         updated.planning_notes.append("Refinement: lifted shot exposure and balanced LUT intensity.")
+        return updated, True
+
+    if fix == "upgrade_color_and_optical":
+        updated.color.lut_intensity = max(0.42, min(0.68, updated.color.lut_intensity + 0.08))
+        updated.color.warmth_shift = max(-0.12, min(0.14, updated.color.warmth_shift + 0.04))
+        updated.color.halation_strength = max(0.22, min(0.36, updated.color.halation_strength + 0.06))
+        for s in updated.shots:
+            if s.narrative_act in ("climax", "resolution") and "halation" not in s.effects:
+                s.effects = (s.effects + ["halation"])[:6]
+            if s.narrative_act == "climax" and "light_leak" not in s.effects:
+                s.effects = (s.effects + ["light_leak"])[:6]
+        updated.planning_notes.append("Refinement: upgraded highlight halation, warm color balance, and climax optical accents.")
         return updated, True
 
     if fix == "soften_vignette":
@@ -563,26 +587,74 @@ def apply_bounded_refinement(plan: AutonomousProductionPlan, eval_report: Evalua
         nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "top_left"
         updated.motion_graphics.safe_zone = nxt  # type: ignore[assignment]
         if updated.motion_layers:
-            for ml in updated.motion_layers:
+            seen_heads: set[str] = set()
+            for idx_ml, ml in enumerate(updated.motion_layers):
                 if ml.safe_zone == cur:
-                    ml.safe_zone = nxt  # type: ignore[assignment]
+                    ml.safe_zone = order[(order.index(cur) + 1 + idx_ml) % len(order)]  # type: ignore[assignment]
+                if ml.headline in seen_heads:
+                    ml.headline = f"{ml.eyebrow.title()} · {ml.placement.replace('_', ' ').title()}"[:64]
+                seen_heads.add(ml.headline)
+                if idx_ml == 0 and ml.style in ("editorial_callout", "kinetic_typography"):
+                    ml.style = "custom_authored"
         elif fix == "reposition_or_upgrade_graphics":
-            # Add an opening graphic lockup aligned to niche
             mg = MotionGraphicDecision(
                 enabled=True,
-                style="svg_kinetic",
+                style="custom_authored",
                 safe_zone=nxt,  # type: ignore[arg-type]
                 eyebrow=updated.niche[:32].upper(),
                 headline=updated.creative_concept.split(".")[0][:42],
                 subline=updated.narrative_arc[:56],
                 placement="opening_beat",
                 duration_ms=2600,
-                rationale="Refinement: added SVG kinetic chapter plate into clean zone.",
+                custom_brief="Minimal animated hairline accent and crisp staggered headline in clean corner zone.",
+                rationale="Refinement: added custom authored opening plate into clean zone.",
             )
             updated.motion_graphics = mg
             updated.motion_layers = [mg]
-        updated.planning_notes.append(f"Refinement: upgraded/repositioned graphics in safe zone {nxt}.")
+        updated.planning_notes.append(f"Refinement: upgraded/repositioned non-duplicate graphics into clean zone {nxt}.")
         return updated, True
+
+    if fix == "reorder_story_arc":
+        hint_order = list(getattr(footage_report, "story_order_hint", []) or [])
+        shots = list(updated.shots)
+        if len(shots) >= 3:
+            if hint_order:
+                rank_map = {aid: i for i, aid in enumerate(hint_order)}
+                shots.sort(key=lambda s: (rank_map.get(s.asset_id, 99), s.in_ms))
+            # Prevent identical back-to-back clip sources where multiple sources exist
+            arranged: list[ShotPlan] = []
+            pool = list(shots)
+            while pool:
+                prev_id = arranged[-1].asset_id if arranged else None
+                pick_i = next((i for i, cand in enumerate(pool) if cand.asset_id != prev_id), 0)
+                cand = pool.pop(pick_i)
+                arranged.append(cand)
+            acts = ["opening", "development", "climax", "resolution"]
+            roles = ["hook", "establish", "detail", "hero", "resolve"]
+            n_arr = len(arranged)
+            for i, s in enumerate(arranged):
+                act_idx = min(3, (i * 4) // max(1, n_arr))
+                s.narrative_act = acts[act_idx]  # type: ignore[arg-type]
+                if i == 0:
+                    s.role = "hook"
+                    s.transition_in = "hard_cut"
+                    s.transition_ms = 0
+                elif i == n_arr - 1:
+                    s.role = "resolve"
+                elif s.narrative_act == "climax":
+                    s.role = "hero"
+                else:
+                    s.role = roles[1 + (i % 2)]  # type: ignore[arg-type]
+                if i > 0 and s.transition_in == "hard_cut" and (s.out_ms - s.in_ms) >= 1900:
+                    s.transition_in = "smoothleft" if i % 2 == 1 else "DirectionalWarp"
+                    s.transition_ms = 280
+                if abs(s.push_in_zoom - 1.0) <= 0.015:
+                    s.push_in_zoom = 1.08 if i % 2 == 0 else 0.94
+                if s.audio_bridge == "none" and i > 0:
+                    s.audio_bridge = "j_cut" if i % 2 == 1 else "l_cut"
+            updated.shots = arranged
+            updated.planning_notes.append("Refinement: reordered shots along causal story progression with alternating cuts & camera motion.")
+            return updated, True
 
     if fix == "enhance_sfx_and_jl_bridges":
         updated.audio.use_contextual_foley = True
@@ -596,39 +668,43 @@ def apply_bounded_refinement(plan: AutonomousProductionPlan, eval_report: Evalua
         updated.planning_notes.append("Refinement: activated J/L audio bridges and transition SFX punctuation.")
         return updated, True
 
-    if fix == "tighten_pacing_and_recut" or (fix == "none" and eval_report.overall_score < 80):
+    if fix == "tighten_pacing_and_recut" or eval_report.overall_score < 88:
         new_shots: list[ShotPlan] = []
         changed = False
         for i, s in enumerate(updated.shots):
             span = s.out_ms - s.in_ms
-            if span >= 3400 and len(new_shots) + 1 < 12:
+            if span >= 3200 and len(new_shots) + 1 < 12:
                 mid = s.in_ms + span // 2
                 s1 = s.model_copy(
                     update={
-                        "out_ms": max(s.in_ms + 1400, mid - 120),
-                        "push_in_zoom": max(s.push_in_zoom, 1.07),
+                        "out_ms": max(s.in_ms + 1350, mid - 120),
+                        "push_in_zoom": max(s.push_in_zoom, 1.08),
                     }
                 )
                 s2 = s.model_copy(
                     update={
                         "in_ms": mid,
                         "role": "detail" if s.role in ("establish", "hook") else s.role,
-                        "push_in_zoom": min(1.16, max(1.09, s.push_in_zoom + 0.04)),
-                        "transition_in": "smoothleft" if i % 2 == 0 else "hard_cut",
-                        "transition_ms": 280 if i % 2 == 0 else 0,
+                        "push_in_zoom": min(1.16, max(1.10, s.push_in_zoom + 0.04)) if i % 2 == 0 else 0.94,
+                        "transition_in": "whip_pan_left" if i % 3 == 0 else ("smoothleft" if i % 2 == 0 else "hard_cut"),
+                        "transition_ms": 260 if (i % 3 == 0 or i % 2 == 0) else 0,
                         "sfx_cue": "whoosh" if i % 2 == 0 else "pop",
+                        "audio_bridge": "j_cut" if i % 2 == 1 else "l_cut",
                     }
                 )
                 new_shots.extend([s1, s2])
                 changed = True
             else:
-                if s.push_in_zoom <= 1.01:
-                    s.push_in_zoom = 1.06
+                if abs(s.push_in_zoom - 1.0) <= 0.015:
+                    s.push_in_zoom = 1.07 if i % 2 == 0 else 0.95
                     changed = True
-                if i > 0 and s.transition_in == "hard_cut" and span >= 2200:
+                if i > 0 and s.transition_in == "hard_cut" and span >= 2000:
                     s.transition_in = "smoothleft"
-                    s.transition_ms = 280
+                    s.transition_ms = 260
                     s.sfx_cue = "whoosh"
+                    changed = True
+                if i > 0 and s.audio_bridge == "none":
+                    s.audio_bridge = "j_cut" if i % 2 == 1 else "l_cut"
                     changed = True
                 new_shots.append(s)
         if changed:
@@ -640,7 +716,7 @@ def apply_bounded_refinement(plan: AutonomousProductionPlan, eval_report: Evalua
     if fix == "trim_tail_tighter":
         changed = False
         for s in updated.shots:
-            if s.out_ms - s.in_ms > 2600:
+            if s.out_ms - s.in_ms > 2400:
                 s.out_ms -= 400
                 changed = True
         if changed:

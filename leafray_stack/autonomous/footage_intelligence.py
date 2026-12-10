@@ -96,6 +96,8 @@ class FootageIntelligenceReport:
     audio_environment: str = ""
     recommended_global_safe_zone: str = "bottom_left"
     audio_waveform_sheet_path: str = ""
+    master_sheet_path: str = ""
+    story_order_hint: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     def to_compact_dict(self) -> dict[str, Any]:
@@ -111,6 +113,7 @@ class FootageIntelligenceReport:
             "story_potential": self.story_potential,
             "audio_environment": self.audio_environment,
             "recommended_global_safe_zone": self.recommended_global_safe_zone,
+            "story_order_hint": self.story_order_hint,
             "clips": [
                 {
                     "asset_id": c.asset_id,
@@ -171,6 +174,7 @@ out_dir = pathlib.Path(spec["frames_dir"])
 out_dir.mkdir(parents=True, exist_ok=True)
 results = []
 waveform_panels = []
+master_rows = []
 audio_preview_wav = None
 
 def extract_palette(bgr_img, k=4):
@@ -437,6 +441,20 @@ for item in spec["assets"]:
         grid_path = out_dir / f"{aid}_filmstrip.jpg"
         cv2.imwrite(str(grid_path), grid, [int(cv2.IMWRITE_JPEG_QUALITY), 86])
         info["filmstrip_grid_path"] = str(grid_path)
+        strip_1x4 = np.hstack(strip_tiles[:4])
+        band_h = 26
+        band = np.full((band_h, strip_1x4.shape[1], 3), (18, 22, 28), dtype=np.uint8)
+        cv2.putText(
+            band,
+            f"CLIP {len(master_rows)+1} id={aid} | dur={info['duration_ms']}ms | {info['camera_motion_class']}:{info['flow_direction']} | pk={info['peak_action_ms']}ms",
+            (10, 18),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.48,
+            (145, 225, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        master_rows.append(np.vstack([band, strip_1x4]))
 
     if mid_frame is not None:
         info["dominant_hex"] = extract_palette(mid_frame)
@@ -517,7 +535,20 @@ if waveform_panels:
     cv2.imwrite(str(wp), wgrid)
     wave_sheet_path = str(wp)
 
-print(json.dumps({"clips": results, "waveform_sheet_path": wave_sheet_path, "audio_preview_wav": audio_preview_wav}))
+master_sheet_path = ""
+if master_rows:
+    target_w = master_rows[0].shape[1]
+    norm_rows = []
+    for row in master_rows[:6]:
+        if row.shape[1] != target_w:
+            nh = max(2, int(round(row.shape[0] * target_w / row.shape[1])))
+            row = cv2.resize(row, (target_w, nh), interpolation=cv2.INTER_AREA)
+        norm_rows.append(row)
+    ms_path = out_dir / "master_clips_contact_sheet.jpg"
+    cv2.imwrite(str(ms_path), np.vstack(norm_rows), [int(cv2.IMWRITE_JPEG_QUALITY), 86])
+    master_sheet_path = str(ms_path)
+
+print(json.dumps({"clips": results, "waveform_sheet_path": wave_sheet_path, "master_sheet_path": master_sheet_path, "audio_preview_wav": audio_preview_wav}))
 '''
 
 
@@ -529,6 +560,7 @@ def _vision_schema() -> dict[str, Any]:
             "semantic_overview": {"type": "string"},
             "story_potential": {"type": "string"},
             "audio_environment": {"type": "string"},
+            "story_order_hint": {"type": "array", "items": {"type": "string"}},
             "clips": {
                 "type": "array",
                 "items": {
@@ -546,7 +578,7 @@ def _vision_schema() -> dict[str, Any]:
                 },
             },
         },
-        "required": ["detected_subject_domain", "semantic_overview", "clips"],
+        "required": ["detected_subject_domain", "semantic_overview", "story_order_hint", "clips"],
     }
 
 
@@ -664,23 +696,35 @@ def analyze_project_footage(
     ) or "Silent visual sources"
     notes: list[str] = []
     wave_sheet = str(raw_cv.get("waveform_sheet_path") or "")
+    master_sheet = str(raw_cv.get("master_sheet_path") or "")
     audio_prev = str(raw_cv.get("audio_preview_wav") or "")
+    story_order_hint: list[str] = []
 
     if ai_hub is not None:
         image_paths: list[Path] = []
         audio_paths: list[Path] = []
         frame_map_lines: list[str] = []
         visual_clips = [c for c in clips if c.asset_kind in ("video", "image")]
-        for vc in visual_clips:
-            chosen = Path(vc.filmstrip_grid_path) if vc.filmstrip_grid_path else (Path(vc.sample_frame_paths[0]) if vc.sample_frame_paths else None)
-            if chosen and chosen.is_file() and len(image_paths) < 7:
-                idx_img = len(image_paths)
-                image_paths.append(chosen)
+        if master_sheet and Path(master_sheet).is_file():
+            image_paths.append(Path(master_sheet))
+            frame_map_lines.append("image[0] = labeled chronological 1x4 filmstrips for ALL visual clips:")
+            for vc in visual_clips:
                 frame_map_lines.append(
-                    f"- asset_id={vc.asset_id}: chronological 2x2 filmstrip at image[{idx_img}], dur={vc.duration_ms}ms, "
+                    f"  * asset_id={vc.asset_id}: dur={vc.duration_ms}ms, "
                     f"motion={vc.camera_motion_class} ({vc.flow_direction}), peak_action={vc.peak_action_ms}ms, "
                     f"safe_zone={vc.cleanest_overlay_zone}, audio={vc.audio_telemetry.audio_character}"
                 )
+        else:
+            for vc in visual_clips:
+                chosen = Path(vc.filmstrip_grid_path) if vc.filmstrip_grid_path else (Path(vc.sample_frame_paths[0]) if vc.sample_frame_paths else None)
+                if chosen and chosen.is_file() and len(image_paths) < 7:
+                    idx_img = len(image_paths)
+                    image_paths.append(chosen)
+                    frame_map_lines.append(
+                        f"- asset_id={vc.asset_id}: chronological 2x2 filmstrip at image[{idx_img}], dur={vc.duration_ms}ms, "
+                        f"motion={vc.camera_motion_class} ({vc.flow_direction}), peak_action={vc.peak_action_ms}ms, "
+                        f"safe_zone={vc.cleanest_overlay_zone}, audio={vc.audio_telemetry.audio_character}"
+                    )
         if wave_sheet and Path(wave_sheet).is_file() and len(image_paths) < 8:
             image_paths.append(Path(wave_sheet))
             frame_map_lines.append(f"- audio_waveforms_and_onsets: image[{len(image_paths) - 1}]")
@@ -690,11 +734,11 @@ def analyze_project_footage(
         if image_paths:
             prompt = (
                 "You are LeafRay's Chief Multimodal & Temporal Footage Analyst.\n"
-                "Inspect the attached chronological 2x2 timestamped clip filmstrips (and audio waveform/snippet when present).\n"
+                "Inspect ALL labeled chronological strips in the attached contact sheet (plus audio waveform/snippet when present).\n"
                 f"Optional User Prompt: {user_prompt!r}\n"
                 "Media mapping:\n" + "\n".join(frame_map_lines) + "\n"
                 "Audio summary:\n" + audio_env + "\n"
-                "Describe accurately what happens across time inside each clip (subjects, actions, relationships, lighting mood, shot scale, audio context, and which moments work best as hook vs process vs climax vs resolve) without inventing unseen objects."
+                "Provide exact asset_ids in causal story_order_hint (setup/prep -> process -> climax action -> finished reveal) and describe real subjects, lighting mood, shot scale, temporal progression, and best narrative beats without inventing unseen objects."
             )
             vres = ai_hub.request_structured(
                 task_kind="multimodal_footage_understanding",
@@ -704,6 +748,7 @@ def analyze_project_footage(
                 audio_paths=audio_paths if audio_paths else None,
                 prefer_antigravity=False,
                 effort="medium",
+                escalation_effort="low",
                 multimodal_authorized=multimodal_authorized,
                 max_output_tokens=2200,
                 temperature=0.2,
@@ -715,6 +760,10 @@ def analyze_project_footage(
                 overview = str(vres.payload.get("semantic_overview") or overview)
                 story_potential = str(vres.payload.get("story_potential") or story_potential)
                 audio_env = str(vres.payload.get("audio_environment") or audio_env)
+                valid_ids = {vc.asset_id for vc in visual_clips}
+                story_order_hint = [
+                    str(x) for x in (vres.payload.get("story_order_hint") or []) if str(x) in valid_ids
+                ]
                 by_id = {str(item.get("asset_id")): item for item in vres.payload.get("clips", []) if isinstance(item, dict)}
                 for vc in visual_clips:
                     m = by_id.get(vc.asset_id)
@@ -742,5 +791,7 @@ def analyze_project_footage(
         audio_environment=audio_env,
         recommended_global_safe_zone=global_safe_zone,
         audio_waveform_sheet_path=wave_sheet,
+        master_sheet_path=master_sheet,
+        story_order_hint=story_order_hint,
         notes=notes,
     )

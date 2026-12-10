@@ -89,6 +89,7 @@ class CreativeAuthorSpec(_StrictModel):
     eyebrow: str = Field(default="", max_length=64)
     headline: str = Field(default="", max_length=80)
     subline: str = Field(default="", max_length=120)
+    anchor_xy: tuple[float, float] | None = None
     style_hints: list[str] = Field(default_factory=list, max_length=8)
 
 
@@ -402,9 +403,13 @@ def _ai_generate_source(
     }[spec.kind]
 
     prompt = (
-        f"Author a clean, self-contained {spec.kind} creative component for video production.\n"
+        f"Author an original, high-craft {spec.kind} creative component for cinema/editorial video production (no generic wireframe boxes!).\n"
         f"Requirements: {kind_guidance}\n"
-        f"Security rules: NO external URLs (http/https/ws), NO eval/Function/fetch/require, ONLY ./vendor/* local assets.\n"
+        "Craft guidelines:\n"
+        "- Respect `spec.safe_zone` cleanly with soft translucent backdrop scrims (`rgba(10,12,16,0.68)` + subtle gradient mask) behind legible typography.\n"
+        "- Pair fine SVG vector geometry/registration ticks or Three.js sculpted metallic/glass accent geometry & particles with crisp staggered GSAP `tl.fromTo`/`tl.to` entrance + hold + graceful fade-out ending 0.45s before `duration_s`.\n"
+        "- When `anchor_xy` is supplied, subtly tether a slim SVG pointer/reticle or glow accent without covering the center action.\n"
+        "Security rules: NO external URLs (http/https/ws), NO eval/Function/fetch/require, ONLY ./vendor/* local assets (NO script defer/async; seek hook must work synchronously via window.__timelines.root.seek(sec)).\n"
         f"Spec: {json.dumps(spec.model_dump(mode='json'))}\n"
     )
     if repair_error:
@@ -426,7 +431,8 @@ def _ai_generate_source(
         prompt=prompt,
         schema=schema,
         prefer_antigravity=True,
-        effort="high" if spec.kind in ("threejs_scene", "wgsl_compute") else "medium",
+        effort="medium",
+        escalation_effort="low",
         max_output_tokens=4096,
         temperature=0.3,
     )

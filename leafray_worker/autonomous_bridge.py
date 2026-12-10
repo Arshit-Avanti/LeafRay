@@ -345,6 +345,55 @@ async def _materialize_plan_timeline(
                 )
                 decisions.append(ClipPurpose(clip_id=pip_cid, purpose=f"Nested SubComposition PiP cutaway during {seg.role}"))
                 break
+        if seg.pip_mode in ("split_left", "split_right") and len(imported_clips) >= 2 and idx < len(base_clips):
+            alt_seg, alt_rec = imported_clips[(idx + 1) % len(imported_clips)]
+            alt_max = max(6, floor(float(alt_rec["duration_seconds"]) * FPS) - 1)
+            sp_dur = min(alt_max, max(12, base_clips[idx].frame_count - 4))
+            sc_id = f"split_panel_{idx}"
+            if sp_dur >= 12 and sc_id not in sub_comps:
+                accent_hex = (plan.motion_graphics.accent_hex or "#D4A359").lstrip("#")
+                div_x = 0.02 if seg.pip_mode == "split_right" else 0.98
+                sub_comps[sc_id] = SubComposition(
+                    comp_id=sc_id,
+                    width=max(128, (out_w // 2) // 2 * 2),
+                    height=out_h,
+                    clips=[
+                        VisualClip(
+                            clip_id=f"split-vid-{tag}-{idx}",
+                            asset_id=alt_rec["asset_id"],
+                            start_frame=0,
+                            source_frame=0,
+                            frame_count=sp_dur,
+                            transform=Transform(x=0.5, y=0.5, box_width=1.0, box_height=1.0, fit="fill"),
+                        ),
+                        VisualClip(
+                            clip_id=f"split-div-{tag}-{idx}",
+                            start_frame=0,
+                            frame_count=sp_dur,
+                            graphic=Graphic(shape="split_divider", fill=accent_hex),
+                            transform=Transform(x=div_x, y=0.5, box_width=0.02, box_height=1.0, opacity=0.9),
+                        ),
+                    ],
+                )
+                split_x = 0.25 if seg.pip_mode == "split_left" else 0.75
+                sp_cid = f"split-ai-{tag}-{idx}"
+                overlay_clips.append(
+                    VisualClip(
+                        clip_id=sp_cid,
+                        sub_composition_id=sc_id,
+                        start_frame=base_clips[idx].start_frame + 2,
+                        frame_count=sp_dur,
+                        transform=Transform(x=split_x, y=0.5, box_width=0.5, box_height=1.0),
+                        animation=Animation(
+                            opacity=[
+                                OpacityKey(frame=0, value=0.0, interpolation="ease_out"),
+                                OpacityKey(frame=min(8, sp_dur - 1), value=1.0),
+                            ]
+                        ),
+                    )
+                )
+                decisions.append(ClipPurpose(clip_id=sp_cid, purpose=f"Nested split-screen dual angle during {seg.role}"))
+                break
 
     # Audio Tracks (V2 Multibus: Dialogue + Ducked Music Bed + Discrete Synchronized SFX)
     dial_clips: list[SoundClip] = []
@@ -368,8 +417,9 @@ async def _materialize_plan_timeline(
                 cnt_smp = base_c.frame_count * _SAMPLES_PER_FRAME
                 src_smp = max(0, min(round(shot.in_ms * SAMPLE_RATE / 1000), max(0, max_src_samples - 12_000)))
                 # Subtle J-cut / L-cut audio bridge shift
-                j_lead = round(0.18 * SAMPLE_RATE) if seg.audio_bridge == "j_cut" and start_smp >= round(0.18 * SAMPLE_RATE) and src_smp >= round(0.18 * SAMPLE_RATE) else 0
-                l_tail = round(0.18 * SAMPLE_RATE) if seg.audio_bridge == "l_cut" else 0
+                bridge_smp = round(0.22 * SAMPLE_RATE)
+                j_lead = bridge_smp if seg.audio_bridge == "j_cut" and start_smp >= bridge_smp and src_smp >= bridge_smp else 0
+                l_tail = bridge_smp if seg.audio_bridge == "l_cut" else 0
                 start_smp -= j_lead
                 src_smp -= j_lead
                 cnt_smp = min(cnt_smp + j_lead + l_tail, max_src_samples - src_smp, total_samples - start_smp)
@@ -796,6 +846,7 @@ async def run_autonomous_production(
         work_dir=ctx.temp_dir / "eval_a",
         ai_hub=ai_hub,
         beats_s=bundle_a["artifacts"].beats_used_s,
+        cut_times_s_override=[ms / 1000.0 for ms in (bundle_a["artifacts"].shot_starts_ms or [])],
     )
     _check_not_cancelled(ctx)
 
@@ -809,8 +860,8 @@ async def run_autonomous_production(
     refined_selected = False
     cand_b_score: int | None = None
 
-    plan_b, should_refine = apply_bounded_refinement(plan_a, eval_a)
-    if should_refine and (time.monotonic() - t0) < 280.0:
+    plan_b, should_refine = apply_bounded_refinement(plan_a, eval_a, footage_report=intel)
+    if should_refine and (time.monotonic() - t0) < 420.0:
         refined_attempted = True
         await ctx.report_progress(0.68, "refining_preview:re_edit")
         try:
@@ -844,8 +895,9 @@ async def run_autonomous_production(
                 video_path=staged_b,
                 plan=plan_b,
                 work_dir=ctx.temp_dir / "eval_b",
-                ai_hub=ai_hub if (time.monotonic() - t0) < 380.0 and ai_hub.requests_remaining > 0 else None,
+                ai_hub=ai_hub if (time.monotonic() - t0) < 470.0 and ai_hub.requests_remaining > 0 else None,
                 beats_s=bundle_b["artifacts"].beats_used_s,
+                cut_times_s_override=[ms / 1000.0 for ms in (bundle_b["artifacts"].shot_starts_ms or [])],
             )
             cand_b_score = eval_b.overall_score
             select_b, refinement_evidence = compare_candidates_editorial(

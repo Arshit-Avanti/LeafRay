@@ -112,3 +112,132 @@ class CameraMotionTests(unittest.TestCase):
                 for time, red in ((0.1, early_visible), (1.85, not early_visible)):
                     rgb = _sample_rgb_pixel(path, time, 320, 180, 92, 90)
                     self.assertEqual(rgb[0] > rgb[2], red, (factor, time, rgb))
+
+
+class ProductionCraftAndRefinementTests(unittest.TestCase):
+    def test_vfx_hal_lightleak_tracked_zoom_and_refinement_paths(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from leafray_stack.autonomous.evaluator import EvaluationReport, apply_bounded_refinement
+        from leafray_stack.autonomous.footage_intelligence import analyze_project_footage
+        from leafray_stack.autonomous.multi_engine_executor import execute_autonomous_plan
+        from leafray_stack.autonomous.research_director import (
+            AutonomousProductionPlan,
+            ColorDirection,
+            MotionGraphicDecision,
+            ShotPlan,
+        )
+        from leafray_stack.autonomous.resource_catalog import ResourceCatalog
+        from leafray_worker.local_files import DATA_ROOT
+        from test_assignment01 import _probe_json, _run_ffmpeg
+
+        with TemporaryDirectory(dir=DATA_ROOT / "temp", prefix="a06-craft-") as td:
+            root = Path(td)
+            c1 = root / "clip1.mp4"
+            c2 = root / "clip2.mp4"
+            _run_ffmpeg(
+                "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(c1),
+            )
+            _run_ffmpeg(
+                "-f", "lavfi", "-i", "rgbtestsrc=s=640x360:r=30:d=3",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(c2),
+            )
+            a1 = "asset-00000000000000000000000000000001"
+            a2 = "asset-00000000000000000000000000000002"
+            intel = analyze_project_footage(
+                assets=[
+                    {"asset_id": a1, "path": str(c1), "asset_kind": "video", "duration_seconds": 3.0, "has_audio": False},
+                    {"asset_id": a2, "path": str(c2), "asset_kind": "video", "duration_seconds": 3.0, "has_audio": False},
+                ],
+                scratch_dir=root / "intel",
+                ai_hub=None,
+            )
+            self.assertTrue(Path(intel.master_sheet_path).is_file())
+            intel.story_order_hint = [a2, a1]
+
+            plan = AutonomousProductionPlan(
+                niche="craft_study",
+                sub_niche="visual_essay",
+                creative_concept="Tracked VFX & typography test",
+                narrative_arc="Hook -> Resolve",
+                target_duration_s=5.0,
+                aspect_ratio="16:9",
+                shots=[
+                    ShotPlan(
+                        asset_id=a1,
+                        role="hook",
+                        narrative_act="opening",
+                        in_ms=0,
+                        out_ms=2400,
+                        push_in_zoom=1.08,
+                        motion_curve="cubic_bezier",
+                        apply_lk_focus_nudge=True,
+                        effects=["halation", "chromatic_aberration"],
+                    ),
+                    ShotPlan(
+                        asset_id=a1,
+                        role="detail",
+                        narrative_act="development",
+                        in_ms=200,
+                        out_ms=2600,
+                        push_in_zoom=0.94,
+                        motion_curve="ease_in_out",
+                        transition_in="smoothleft",
+                        transition_ms=280,
+                        effects=["light_leak"],
+                    ),
+                    ShotPlan(
+                        asset_id=a2,
+                        role="resolve",
+                        narrative_act="resolution",
+                        in_ms=0,
+                        out_ms=2400,
+                        transition_in="hard_cut",
+                        transition_ms=0,
+                        effects=["sharpen"],
+                    ),
+                ],
+                color=ColorDirection(lut_intensity=0.45, halation_strength=0.22, warmth_shift=0.05),
+                motion_graphics=MotionGraphicDecision(
+                    enabled=True, style="svg_kinetic", headline="Craft Study", eyebrow="ACT I", safe_zone="bottom_left",
+                ),
+            )
+            arts = execute_autonomous_plan(
+                plan=plan,
+                report=intel,
+                catalog=ResourceCatalog(),
+                work_dir=root / "exec",
+                high_res=False,
+                ai_hub=None,
+                compose_overlay_in_segments=False,
+            )
+            self.assertEqual(len(arts.prepared_clips), 3)
+            self.assertEqual(len(arts.shot_starts_ms), 3)
+            self.assertIn("vfx:halation", arts.prepared_clips[0].effects_applied)
+            self.assertIn("vfx:chromatic_aberration", arts.prepared_clips[0].effects_applied)
+            self.assertIn("vfx:light_leak", arts.prepared_clips[1].effects_applied)
+            for pc in arts.prepared_clips:
+                self.assertGreater(int(_probe_json(pc.rendered_path)["streams"][0]["nb_read_frames"]), 20)
+
+            ev_order = EvaluationReport(
+                technical_passed=True, strict_decode_ok=True, duration_s=5.0,
+                integrated_lufs=-14.0, true_peak_dbtp=-2.0, black_frames_fraction=0.0, frozen_gaps_count=0,
+                overall_score=79, ai_artistic_critique_active=True, critique_summary="Back-to-back clip repeat",
+                recommended_refinement="reorder_story_arc",
+            )
+            reordered, changed = apply_bounded_refinement(plan, ev_order, footage_report=intel)
+            self.assertTrue(changed)
+            self.assertEqual(reordered.shots[0].asset_id, a2)
+            self.assertEqual(reordered.shots[1].asset_id, a1)
+
+            ev_color = EvaluationReport(
+                technical_passed=True, strict_decode_ok=True, duration_s=5.0,
+                integrated_lufs=-14.0, true_peak_dbtp=-2.0, black_frames_fraction=0.0, frozen_gaps_count=0,
+                overall_score=80, ai_artistic_critique_active=True, critique_summary="Grade flat",
+                recommended_refinement="upgrade_color_and_optical",
+            )
+            recolored, changed_c = apply_bounded_refinement(plan, ev_color)
+            self.assertTrue(changed_c)
+            self.assertGreater(recolored.color.lut_intensity, plan.color.lut_intensity)
