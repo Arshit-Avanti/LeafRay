@@ -106,3 +106,94 @@ def test_footage_intelligence_and_deterministic_director_on_synthetic_clips():
         refined, changed = apply_bounded_refinement(plan, ev)
         assert changed is True
         assert refined.shots[0].exposure_gain > plan.shots[0].exposure_gain
+
+
+def test_ai_provider_effort_thinking_level_and_multimodal_auth(monkeypatch):
+    import io
+    import json
+    from unittest import mock
+
+    from leafray_stack.autonomous import ai_provider
+
+    captured_requests: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, body: dict):
+            self._raw = json.dumps(body).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _fake_urlopen(req, timeout=0):
+        payload = json.loads(req.data.decode("utf-8"))
+        captured_requests.append({"payload": payload, "timeout": timeout, "url": req.full_url})
+        return _FakeResp(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "internal thought trace", "thought": True},
+                                {"text": json.dumps({"decision": "cut_on_beat", "ok": True})},
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(ai_provider, "read_gemini_credential", lambda: "AIzaFakeKeyForUnitTest12345")
+    monkeypatch.setattr(ai_provider.urllib.request, "urlopen", _fake_urlopen)
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        img = tmp / "strip.png"
+        aud = tmp / "clip.wav"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+        aud.write_bytes(b"RIFF" + b"\x00" * 40)
+
+        hub = AIProviderHub(AIProviderConfig(allow_agy_subprocess=False))
+        # Unauthorized transfer must fail closed without issuing HTTP calls
+        blocked = hub.request_structured(
+            task_kind="multimodal_test",
+            prompt="Analyze",
+            schema={"type": "object", "properties": {"ok": {"type": "boolean"}}},
+            image_paths=[img],
+            audio_paths=[aud],
+            effort="high",
+            multimodal_authorized=False,
+        )
+        assert not blocked.ok
+        assert "blocked" in blocked.error_detail.lower()
+        assert len(captured_requests) == 0
+
+        res = hub.request_structured(
+            task_kind="multimodal_test",
+            prompt="Analyze clip",
+            schema={"type": "object", "properties": {"decision": {"type": "string"}, "ok": {"type": "boolean"}}},
+            image_paths=[img],
+            audio_paths=[aud],
+            effort="high",
+            multimodal_authorized=True,
+        )
+        assert res.ok and res.is_real_ai
+        assert res.payload == {"decision": "cut_on_beat", "ok": True}
+        assert "audio" in res.multimodal_kinds and "image" in res.multimodal_kinds
+        req_sent = captured_requests[0]
+        assert "gemini-3.8-flash:generateContent" in req_sent["url"]
+        assert req_sent["payload"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "high"}
+        mimes = [p["inlineData"]["mimeType"] for p in req_sent["payload"]["contents"][0]["parts"] if "inlineData" in p]
+        assert mimes == ["image/png", "audio/wav"]
+
+    # Quota conservation keeps high tasks below xhigh model when weekly quota is low
+    q_hub = AIProviderHub(AIProviderConfig(agy_quota_preserve_threshold=0.08))
+    m_low, e_low = q_hub._select_agy_model_and_effort("xhigh", {"min_remaining_fraction": 0.05})
+    assert m_low == "gemini-4-hydrogen-medium" and e_low == "high"
+    m_full, e_full = q_hub._select_agy_model_and_effort("xhigh", {"min_remaining_fraction": 0.50})
+    assert m_full == "gemini-4-hydrogen-xhigh" and e_full == "xhigh"

@@ -894,10 +894,15 @@ class MediaStore:
         advanced = isinstance(spec, CompositionSpec)
 
         asset_ids: set[str] = set()
-        for vt in spec.video_tracks:
-            for vc in vt.clips:
+        if advanced:
+            for vc in spec.all_visual_clips():
                 if vc.asset_id is not None:
                     asset_ids.add(vc.asset_id)
+        else:
+            for vt in spec.video_tracks:
+                for vc in vt.clips:
+                    if vc.asset_id is not None:
+                        asset_ids.add(vc.asset_id)
         for at in spec.audio_tracks:
             for ac in at.clips:
                 asset_ids.add(ac.asset_id)
@@ -941,16 +946,34 @@ class MediaStore:
         self.reserve(project, self.policy.max_output_bytes)
         encoder = "h264_qsv" if spec.output.prefer_qsv else "libx264"
         master_gain_db = audio_mastering["applied_gain_db"] if audio_mastering else 0.0
-        color_look = spec.output.color_look if isinstance(spec, TimelineSpec) else None
+        color_look = spec.output.color_look if isinstance(spec, (TimelineSpec, CompositionSpec)) else None
+        if color_look is None and isinstance(spec, CompositionSpec):
+            for vc in spec.all_visual_clips():
+                for eff in vc.effects:
+                    if eff.kind == "lut3d" and isinstance(eff.params.get("look"), str):
+                        color_look = eff.params["look"]
+                        break
+                if color_look:
+                    break
         lut_path = None
         if color_look:
-            visual_assets = {c.asset_id for track in spec.video_tracks for c in track.clips}
-            if not compatible_rec709(asset_records[aid] for aid in visual_assets):
+            visual_clips_list = spec.all_visual_clips() if advanced else [
+                c for track in spec.video_tracks for c in track.clips
+            ]
+            visual_assets = {c.asset_id for c in visual_clips_list if c.asset_id is not None}
+            if visual_assets and not compatible_rec709(asset_records[aid] for aid in visual_assets):
                 raise WorkerError(WorkerFailure.INVALID_INPUT)
             lut_path, lut_receipt = await asyncio.to_thread(stage_hald, color_look, ctx.temp_dir)
             expected_ids[lut_path] = lut_receipt
-        exact_frame_grid = isinstance(spec, TimelineSpec) and (
-            spec.metadata.get("production_plan", {}).get("policy_version") in (FRAME_GRID_POLICY, AI_AUTONOMOUS_POLICY)
+        exact_frame_grid = (
+            (isinstance(spec, TimelineSpec) and spec.metadata.get("production_plan", {}).get("policy_version") in (FRAME_GRID_POLICY, AI_AUTONOMOUS_POLICY))
+            or (
+                isinstance(spec, CompositionSpec)
+                and (
+                    spec.metadata.get("production_plan", {}).get("policy_version") == AI_AUTONOMOUS_POLICY
+                    or (isinstance(production_execution, dict) and production_execution.get("policy_version") == AI_AUTONOMOUS_POLICY)
+                )
+            )
         )
         plan = compile_render_plan(
             spec, asset_records, mode=mode, encoder=encoder, master_gain_db=master_gain_db,
@@ -1066,6 +1089,15 @@ class MediaStore:
                     "intro_accent": spec.intro_accent,
                     "audio_finish": spec.output.audio_finish,
                 }
+            elif isinstance(spec, CompositionSpec) and "production_plan" in spec.metadata:
+                result["production_plan"] = spec.metadata["production_plan"]
+                result["applied_finishing"] = {
+                    "color_look": spec.output.color_look,
+                    "master_gain_db": spec.output.master_gain_db,
+                    "sub_compositions": len(spec.sub_compositions),
+                }
+            elif isinstance(production_execution, dict) and "production_plan" in production_execution:
+                result["production_plan"] = production_execution["production_plan"]
             if "production_plan" in result or production_execution is not None:
                 result["content_inspection"] = await inspect_export_content(dest, cancel=ctx.cancel_event)
                 result["validation"].append("strict_decode")

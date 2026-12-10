@@ -1,6 +1,6 @@
 """Validated creative programs lowered by the authoritative V2 renderer."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
@@ -13,9 +13,16 @@ class ClipPurpose(CompositionModel):
 
 
 class CompositionProgram(CompositionModel):
-    schema_version: Literal["1.0"] = "1.0"
+    schema_version: Literal["1.0", "2.0"] = "1.0"
     composition: CompositionSpec
-    decisions: list[ClipPurpose] = Field(min_length=1, max_length=48)
+    decisions: list[ClipPurpose] = Field(min_length=1, max_length=128)
+    creative_concept: str | None = Field(default=None, max_length=320, exclude_if=lambda value: value is None)
+    components_executed: list[dict[str, Any]] = Field(
+        default_factory=list, max_length=48, exclude_if=lambda value: not value
+    )
+    coordinated_events: list[dict[str, Any]] = Field(
+        default_factory=list, max_length=64, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def validate_program(self):
@@ -34,31 +41,53 @@ class CompositionProgram(CompositionModel):
         return self
 
     def asset_ids(self) -> set[str]:
-        return {
+        ids = {
             clip.asset_id
             for track in (*self.composition.video_tracks, *self.composition.audio_tracks)
             for clip in track.clips if clip.asset_id is not None
         }
+        for sub in self.composition.sub_compositions.values():
+            for clip in sub.clips:
+                if clip.asset_id is not None:
+                    ids.add(clip.asset_id)
+        return ids
 
     def execution_record(self) -> dict:
         purposes = {d.clip_id: d.purpose for d in self.decisions}
         operations = []
         for track in self.composition.video_tracks:
             for clip in track.clips:
+                op_name = (
+                    clip.graphic.shape if clip.graphic
+                    else (f"subcomp:{clip.sub_composition_id}" if clip.sub_composition_id else "visual_excerpt")
+                )
                 operations.append({
                     "clip_id": clip.clip_id, "track_id": track.track_id, "purpose": purposes[clip.clip_id],
-                    "operation": clip.graphic.shape if clip.graphic else "visual_excerpt",
+                    "operation": op_name,
                     "start_frame": clip.start_frame, "frame_count": clip.frame_count,
                     "keyframes": sum(len(keys) for keys in clip.animation.model_dump().values()),
+                    **({"blend_mode": clip.blend_mode} if clip.blend_mode != "normal" else {}),
+                    **({"effects": [e.kind for e in clip.effects]} if clip.effects else {}),
+                    **({"transition_in": clip.transition_in.kind} if clip.transition_in else {}),
                 })
         for track in self.composition.audio_tracks:
             for clip in track.clips:
                 operations.append({
                     "clip_id": clip.clip_id, "track_id": track.track_id, "purpose": purposes[clip.clip_id],
-                    "operation": "mix_audio", "sample_rate": SAMPLE_RATE,
+                    "operation": f"mix_audio:{clip.bus_role}" if clip.bus_role != "dialogue" else "mix_audio",
+                    "sample_rate": SAMPLE_RATE,
                     "start_sample": clip.start_sample, "sample_count": clip.sample_count,
                 })
-        return {"mode": "provided_program", "engine": "leafray-v2-ffmpeg", "operations": operations}
+        rec: dict[str, Any] = {"mode": "provided_program", "engine": "leafray-v2-ffmpeg", "operations": operations}
+        if self.creative_concept:
+            rec["creative_concept"] = self.creative_concept
+        if self.components_executed:
+            rec["components_executed"] = list(self.components_executed)
+        if self.coordinated_events:
+            rec["coordinated_events"] = list(self.coordinated_events)
+        if self.composition.sub_compositions:
+            rec["sub_compositions"] = sorted(self.composition.sub_compositions.keys())
+        return rec
 
 
 class ProductionAcceptance(CompositionModel):
@@ -67,3 +96,7 @@ class ProductionAcceptance(CompositionModel):
     technical: Literal["valid_preview", "valid_production"]
     intelligence: Literal["degraded_local", "provided_program", "ai_driven"]
     creative: Literal["pending", "passed"] = "pending"
+    operator_acceptance: Literal["pending_operator_review", "accepted", "rejected"] = Field(
+        default="pending_operator_review"
+    )
+    operator_authority_retained: bool = Field(default=True)

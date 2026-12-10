@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import secrets
-from math import floor
+from math import ceil, floor
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -369,22 +369,23 @@ class TimelineRepository:
             ).fetchall()
         }
         if isinstance(spec, CompositionSpec):
-            for track in spec.video_tracks:
-                for clip in track.clips:
-                    if clip.graphic is not None:
-                        continue
-                    asset = asset_rows.get(clip.asset_id)
-                    if asset is None or not asset["has_video"]:
+            for clip in spec.all_visual_clips():
+                if clip.graphic is not None or clip.sub_composition_id is not None:
+                    continue
+                asset = asset_rows.get(clip.asset_id)
+                if asset is None or not asset["has_video"]:
+                    raise WorkerError(WorkerFailure.INVALID_INPUT)
+                if asset["asset_kind"] != "image":
+                    source_frames_needed = ceil(clip.frame_count * float(clip.speed))
+                    source_end = clip.source_frame + source_frames_needed
+                    if source_end > floor(_stream_duration(asset, "video") * spec.output.frame_rate.value + 0.5):
                         raise WorkerError(WorkerFailure.INVALID_INPUT)
-                    if asset["asset_kind"] != "image":
-                        source_end = clip.source_frame + clip.frame_count
-                        if source_end > floor(_stream_duration(asset, "video") * spec.output.frame_rate.value + 0.5):
-                            raise WorkerError(WorkerFailure.INVALID_INPUT)
             for track in spec.audio_tracks:
                 for clip in track.clips:
                     asset = asset_rows.get(clip.asset_id)
+                    audio_needed = ceil(clip.sample_count * float(clip.tempo))
                     if (asset is None or not asset["has_audio"]
-                            or clip.source_sample + clip.sample_count > round(_stream_duration(asset, "audio") * SAMPLE_RATE)):
+                            or clip.source_sample + audio_needed > round(_stream_duration(asset, "audio") * SAMPLE_RATE)):
                         raise WorkerError(WorkerFailure.INVALID_INPUT)
             return
         for vt in spec.video_tracks:

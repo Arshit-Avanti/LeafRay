@@ -60,10 +60,10 @@ def build_ai_hub() -> AIProviderHub:
     offline_test = os.environ.get("LEAFRAY_TEST_OFFLINE_AI") == "1"
     return AIProviderHub(
         AIProviderConfig(
-            agy_timeout_seconds=115,
-            gemini_timeout_seconds=18,
-            gemini_max_retries=1,
-            max_requests_per_run=8,
+            agy_timeout_seconds=125,
+            gemini_timeout_seconds=105,
+            gemini_max_retries=2,
+            max_requests_per_run=14,
             allow_agy_subprocess=not offline_test,
             allow_gemini_api=not offline_test,
         )

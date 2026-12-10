@@ -9,8 +9,8 @@ from pydantic import Field, ValidationError
 from .analysis_store import AnalysisStore
 from .compiler import compile_render_plan
 from .composition import (
-    AssetId, CompositionModel, CompositionSpec, Frame, Identifier, Layer, MAX_SECONDS,
-    Sample, SoundClip, SoundTrack, SourceFrame, SourceSample, VisualClip,
+    AssetId, CompositionModel, CompositionSpec, EffectSpec, Frame, Identifier, Layer, MAX_SECONDS,
+    Sample, SoundClip, SoundTrack, SourceFrame, SourceSample, SubComposition, TransitionInSpec, VisualClip,
 )
 from .composition_render import MAX_ACTIVE_LAYERS, MAX_GRAPH_CHARS, MAX_INPUTS, MEMORY_BUDGET
 from .errors import WorkerError, WorkerFailure, audit_event
@@ -148,6 +148,23 @@ class MoveSound(CompositionModel):
     start_sample: Sample
 
 
+class SetEffects(CompositionModel):
+    op: Literal["set_effects"]
+    clip_id: Identifier
+    effects: list[EffectSpec] = Field(default_factory=list, max_length=12)
+
+
+class SetTransition(CompositionModel):
+    op: Literal["set_transition"]
+    clip_id: Identifier
+    transition_in: TransitionInSpec | None = None
+
+
+class PutSubComposition(CompositionModel):
+    op: Literal["put_sub_composition"]
+    sub_composition: SubComposition
+
+
 class RestoreRevision(CompositionModel):
     op: Literal["restore_revision"]
     revision: Annotated[int, Field(ge=1)]
@@ -155,12 +172,13 @@ class RestoreRevision(CompositionModel):
 
 EditOperation = Annotated[
     SetLayer | SetSoundTrack | PutVisual | PutSound | RemoveClip | SplitClip | TrimVisual
-    | MoveVisual | TrimSound | MoveSound | RestoreRevision,
+    | MoveVisual | TrimSound | MoveSound | SetEffects | SetTransition | PutSubComposition | RestoreRevision,
     Field(discriminator="op"),
 ]
 OPERATIONS = [
     "set_layer", "set_sound_track", "put_visual", "put_sound", "remove_clip", "split_clip",
-    "trim_visual", "move_visual", "trim_sound", "move_sound", "restore_revision",
+    "trim_visual", "move_visual", "trim_sound", "move_sound", "set_effects", "set_transition",
+    "put_sub_composition", "restore_revision",
 ]
 
 
@@ -200,6 +218,9 @@ def _find_clip(spec, clip_id):
 
 
 def _edit(spec: CompositionSpec, op: EditOperation) -> None:
+    if isinstance(op, PutSubComposition):
+        spec.sub_compositions[op.sub_composition.comp_id] = op.sub_composition
+        return
     if isinstance(op, (SetLayer, SetSoundTrack)):
         visual = isinstance(op, SetLayer)
         tracks = spec.video_tracks if visual else spec.audio_tracks
@@ -263,6 +284,10 @@ def _edit(spec: CompositionSpec, op: EditOperation) -> None:
         track.clips[index] = clip.model_copy(update={"source_sample": op.source_sample, "sample_count": op.sample_count})
     elif isinstance(op, MoveSound) and isinstance(clip, SoundClip):
         track.clips[index] = clip.model_copy(update={"start_sample": op.start_sample})
+    elif isinstance(op, SetEffects) and isinstance(clip, VisualClip):
+        track.clips[index] = clip.model_copy(update={"effects": op.effects})
+    elif isinstance(op, SetTransition) and isinstance(clip, VisualClip):
+        track.clips[index] = clip.model_copy(update={"transition_in": op.transition_in})
     else:
         raise WorkerError(WorkerFailure.INVALID_INPUT)
 
@@ -295,7 +320,7 @@ class EditService:
             return PlanningContext(
                 timeline=ref, current=CompositionSpec.model_validate(tl["spec"]), brief=brief, assets=assets,
                 evidence=checked, footage_analyses=analyses, capabilities=EditingCapabilities(
-                    operations=OPERATIONS, animated_properties=["position", "scale", "rotation", "opacity"],
+                    operations=OPERATIONS, animated_properties=["position", "scale", "rotation", "opacity", "blur", "exposure"],
                 ),
             )
         except ValidationError:

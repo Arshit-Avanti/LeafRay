@@ -9,13 +9,22 @@ from typing import Any
 from fontTools.ttLib import TTFont
 import pysubs2
 
-from creative_assets.typography.caption_engine import (
-    DEFAULT_DEVANAGARI_FONT_PATH,
-    WordCue,
-    build_ass_karaoke,
-    sanitize_word_cues,
-    verify_font_coverage,
-)
+try:
+    from ...creative_assets.typography.caption_engine import (
+        DEFAULT_DEVANAGARI_FONT_PATH,
+        WordCue,
+        build_ass_karaoke,
+        sanitize_word_cues,
+        verify_font_coverage,
+    )
+except ImportError:  # pragma: no cover - direct leafray_stack sys.path execution
+    from creative_assets.typography.caption_engine import (
+        DEFAULT_DEVANAGARI_FONT_PATH,
+        WordCue,
+        build_ass_karaoke,
+        sanitize_word_cues,
+        verify_font_coverage,
+    )
 
 
 def check_text_overflow_and_lines(text: str, *, max_chars_per_line: int = 34, max_lines: int = 2) -> dict[str, Any]:

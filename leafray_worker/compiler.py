@@ -132,7 +132,14 @@ def compile_render_plan(
     if isinstance(spec, CompositionSpec):
         from .composition_render import compile_composition
 
-        return compile_composition(spec, asset_records, mode=mode, encoder=encoder)
+        return compile_composition(
+            spec,
+            asset_records,
+            mode=mode,
+            encoder=encoder,
+            master_gain_db=master_gain_db,
+            lut_path=lut_path,
+        )
     total_ms = spec.total_duration_ms()
     if total_ms <= 0:
         raise WorkerError(WorkerFailure.INVALID_INPUT)
