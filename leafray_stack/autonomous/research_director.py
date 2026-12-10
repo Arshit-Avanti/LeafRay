@@ -1,8 +1,8 @@
-"""Autonomous Research Intelligence & Hierarchical Temporal AI Creative Director.
+"""Autonomous Research Intelligence & Hierarchical Temporal AI Choreography Director.
 
 Prefers Antigravity (`agy.exe`) for complex creative direction, research, and
-hierarchical timeline planning; strictly allows ONLY `gemini-3.8-flash` for Gemini
-fallback/routine duties; never disguises offline fallback as AI reasoning.
+multi-track audiovisual choreography; strictly permits ONLY `gemini-3.8-flash`
+for Gemini fallback/routine duties; never disguises offline fallback as AI reasoning.
 """
 
 from __future__ import annotations
@@ -27,14 +27,33 @@ class ShotPlan(StrictPlanModel):
     in_ms: int = Field(ge=0)
     out_ms: int = Field(gt=0)
     scale_mode: Literal["fit", "fill"] = "fill"
-    speed_factor: float = Field(default=1.0, ge=0.75, le=1.45)
-    push_in_zoom: float = Field(default=1.04, ge=1.0, le=1.18)
+    speed_factor: float = Field(default=1.0, ge=0.5, le=2.0)
+    push_in_zoom: float = Field(default=1.04, ge=0.92, le=1.22)
+    motion_curve: Literal["linear", "ease_in_out", "spring_overshoot", "cubic_bezier"] = "cubic_bezier"
     stabilize: bool = False
     exposure_gain: float = Field(default=0.0, ge=-0.25, le=0.25)
-    transition_in: Literal["hard_cut", "fade", "fadeblack", "smoothleft", "wipeleft", "CrossZoom", "DirectionalWarp"] = "hard_cut"
+    transition_in: Literal[
+        "hard_cut",
+        "fade",
+        "fadeblack",
+        "smoothleft",
+        "smoothright",
+        "wipeleft",
+        "wiperight",
+        "whip_pan_left",
+        "whip_pan_right",
+        "circlecrop",
+        "CrossZoom",
+        "DirectionalWarp",
+        "custom_glsl",
+    ] = "hard_cut"
     transition_ms: int = Field(default=0, ge=0, le=900)
     apply_lk_focus_nudge: bool = False
-    rationale: str = Field(default="", max_length=240)
+    effects: list[str] = Field(default_factory=list, max_length=6)
+    audio_bridge: Literal["none", "j_cut", "l_cut"] = "none"
+    sfx_cue: Literal["none", "whoosh", "sub_impact", "riser", "pop", "chime"] = "none"
+    pip_mode: Literal["none", "pip_top_right", "pip_bottom_right", "split_left", "split_right"] = "none"
+    rationale: str = Field(default="", max_length=260)
 
 
 class ColorDirection(StrictPlanModel):
@@ -49,25 +68,35 @@ class ColorDirection(StrictPlanModel):
 
 class AudioDirection(StrictPlanModel):
     use_licensed_music: bool = True
-    use_contextual_foley: bool = False
+    use_contextual_foley: bool = True
     mood_tags: list[str] = Field(default_factory=lambda: ["warm", "editorial"])
     preserve_original_audio: bool = True
     ambient_mix_gain: float = Field(default=0.35, ge=0.0, le=1.0)
     target_lufs: float = Field(default=-14.0, ge=-18.0, le=-12.0)
     beat_sync_cuts: bool = True
+    duck_music_under_dialogue_db: float = Field(default=-8.0, ge=-16.0, le=0.0)
 
 
 class MotionGraphicDecision(StrictPlanModel):
     enabled: bool = False
-    style: Literal["none", "editorial_callout", "threejs_accent"] = "none"
+    style: Literal[
+        "none",
+        "editorial_callout",
+        "threejs_accent",
+        "svg_kinetic",
+        "kinetic_typography",
+        "custom_authored",
+    ] = "none"
     safe_zone: Literal["bottom_left", "bottom_right", "top_left", "top_right", "center_lower"] = "bottom_left"
     eyebrow: str = Field(default="", max_length=48)
     headline: str = Field(default="", max_length=64)
     subline: str = Field(default="", max_length=96)
     accent_hex: str = Field(default="#D4A359", pattern=r"^#[0-9a-fA-F]{6}$")
-    placement: Literal["opening_beat", "closing_beat"] = "opening_beat"
-    duration_ms: int = Field(default=3200, ge=1500, le=5000)
-    rationale: str = Field(default="", max_length=200)
+    placement: Literal["opening_beat", "mid_callout", "climax_accent", "closing_beat"] = "opening_beat"
+    shot_index: int | None = Field(default=None, ge=0, le=24)
+    duration_ms: int = Field(default=3000, ge=1000, le=6000)
+    custom_brief: str = Field(default="", max_length=320)
+    rationale: str = Field(default="", max_length=220)
 
 
 class CustomOpticalSpecDecision(StrictPlanModel):
@@ -77,25 +106,29 @@ class CustomOpticalSpecDecision(StrictPlanModel):
     halation: float = Field(default=0.14, ge=0.0, le=0.4)
     grain: float = Field(default=0.024, ge=0.0, le=0.08)
     vignette: float = Field(default=0.16, ge=0.0, le=0.45)
+    wgsl_custom_brief: str = Field(default="", max_length=320)
+    glsl_custom_brief: str = Field(default="", max_length=320)
 
 
 class AutonomousProductionPlan(StrictPlanModel):
     niche: str
     sub_niche: str
     research_reference_principle: str = ""
+    target_audience_insight: str = ""
     creative_concept: str
     narrative_arc: str
     macro_narrative_acts: list[str] = Field(default_factory=lambda: ["opening_hook", "process_development", "hero_climax", "clean_resolve"])
-    target_duration_s: float = Field(ge=2.0, le=90.0)
+    target_duration_s: float = Field(ge=2.0, le=120.0)
     aspect_ratio: Literal["16:9", "9:16", "1:1"]
     pacing_style: Literal["measured", "balanced", "brisk"] = "balanced"
     director_provider: str = "ai_unavailable"
     director_model: str = "offline_deterministic"
     ai_reasoning_active: bool = False
-    shots: list[ShotPlan] = Field(min_length=1, max_length=16)
+    shots: list[ShotPlan] = Field(min_length=1, max_length=24)
     color: ColorDirection = Field(default_factory=ColorDirection)
     audio: AudioDirection = Field(default_factory=AudioDirection)
     motion_graphics: MotionGraphicDecision = Field(default_factory=MotionGraphicDecision)
+    motion_layers: list[MotionGraphicDecision] = Field(default_factory=list, max_length=4)
     custom_optical: CustomOpticalSpecDecision = Field(default_factory=CustomOpticalSpecDecision)
     planning_notes: list[str] = Field(default_factory=list)
 
@@ -107,6 +140,7 @@ def _director_schema() -> dict[str, Any]:
             "niche": {"type": "string"},
             "sub_niche": {"type": "string"},
             "research_reference_principle": {"type": "string"},
+            "target_audience_insight": {"type": "string"},
             "creative_concept": {"type": "string"},
             "narrative_arc": {"type": "string"},
             "pacing_style": {"type": "string", "enum": ["measured", "balanced", "brisk"]},
@@ -120,11 +154,24 @@ def _director_schema() -> dict[str, Any]:
                         "role": {"type": "string", "enum": ["hook", "establish", "detail", "hero", "resolve"]},
                         "narrative_act": {"type": "string", "enum": ["opening", "development", "climax", "resolution"]},
                         "duration_s": {"type": "number"},
-                        "start_bias": {"type": "string", "enum": ["recommended_window", "early", "middle", "late"]},
-                        "transition_in": {"type": "string", "enum": ["hard_cut", "fade", "fadeblack", "smoothleft", "wipeleft", "CrossZoom", "DirectionalWarp"]},
+                        "start_bias": {"type": "string", "enum": ["recommended_window", "early", "middle", "late", "peak_action", "detail"]},
+                        "explicit_in_ms": {"type": "integer"},
+                        "transition_in": {
+                            "type": "string",
+                            "enum": [
+                                "hard_cut", "fade", "fadeblack", "smoothleft", "smoothright",
+                                "wipeleft", "wiperight", "whip_pan_left", "whip_pan_right",
+                                "circlecrop", "CrossZoom", "DirectionalWarp", "custom_glsl",
+                            ],
+                        },
                         "transition_ms": {"type": "integer"},
                         "speed_factor": {"type": "number"},
                         "push_in_zoom": {"type": "number"},
+                        "motion_curve": {"type": "string", "enum": ["linear", "ease_in_out", "spring_overshoot", "cubic_bezier"]},
+                        "effects": {"type": "array", "items": {"type": "string"}},
+                        "audio_bridge": {"type": "string", "enum": ["none", "j_cut", "l_cut"]},
+                        "sfx_cue": {"type": "string", "enum": ["none", "whoosh", "sub_impact", "riser", "pop", "chime"]},
+                        "pip_mode": {"type": "string", "enum": ["none", "pip_top_right", "pip_bottom_right", "split_left", "split_right"]},
                         "rationale": {"type": "string"},
                     },
                     "required": ["asset_id", "role", "duration_s", "transition_in", "transition_ms", "rationale"],
@@ -139,14 +186,36 @@ def _director_schema() -> dict[str, Any]:
             "use_contextual_foley": {"type": "boolean"},
             "audio_mood_tags": {"type": "array", "items": {"type": "string"}},
             "enable_motion_graphic": {"type": "boolean"},
-            "motion_style": {"type": "string", "enum": ["none", "editorial_callout", "threejs_accent"]},
+            "motion_style": {"type": "string", "enum": ["none", "editorial_callout", "threejs_accent", "svg_kinetic", "kinetic_typography", "custom_authored"]},
             "motion_safe_zone": {"type": "string", "enum": ["bottom_left", "bottom_right", "top_left", "top_right", "center_lower"]},
             "motion_eyebrow": {"type": "string"},
             "motion_headline": {"type": "string"},
             "motion_subline": {"type": "string"},
             "motion_accent_hex": {"type": "string"},
-            "motion_placement": {"type": "string", "enum": ["opening_beat", "closing_beat"]},
+            "motion_placement": {"type": "string", "enum": ["opening_beat", "mid_callout", "climax_accent", "closing_beat"]},
             "motion_rationale": {"type": "string"},
+            "motion_layers": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "style": {"type": "string", "enum": ["editorial_callout", "threejs_accent", "svg_kinetic", "kinetic_typography", "custom_authored"]},
+                        "safe_zone": {"type": "string", "enum": ["bottom_left", "bottom_right", "top_left", "top_right", "center_lower"]},
+                        "eyebrow": {"type": "string"},
+                        "headline": {"type": "string"},
+                        "subline": {"type": "string"},
+                        "accent_hex": {"type": "string"},
+                        "placement": {"type": "string", "enum": ["opening_beat", "mid_callout", "climax_accent", "closing_beat"]},
+                        "shot_index": {"type": "integer"},
+                        "duration_ms": {"type": "integer"},
+                        "custom_brief": {"type": "string"},
+                        "rationale": {"type": "string"},
+                    },
+                    "required": ["style", "headline", "placement"],
+                },
+            },
+            "wgsl_custom_brief": {"type": "string"},
+            "glsl_custom_brief": {"type": "string"},
         },
         "required": [
             "niche", "sub_niche", "research_reference_principle", "creative_concept", "narrative_arc",
@@ -156,19 +225,35 @@ def _director_schema() -> dict[str, Any]:
     }
 
 
-def _clamp_window(clip: ClipIntelligence, desired_ms: int, start_bias: str = "recommended_window") -> tuple[int, int]:
+def _clamp_window(
+    clip: ClipIntelligence,
+    desired_ms: int,
+    start_bias: str = "recommended_window",
+    explicit_in_ms: int | None = None,
+) -> tuple[int, int]:
     dur = max(1200, clip.duration_ms)
-    span = max(1600, min(dur - 200 if dur > 2000 else dur, desired_ms))
+    span = max(1300, min(dur - 150 if dur > 1800 else dur, desired_ms))
+    if explicit_in_ms is not None and 0 <= explicit_in_ms <= max(0, dur - span):
+        return explicit_in_ms, min(dur, explicit_in_ms + span)
+
+    if start_bias == "peak_action" and clip.peak_action_ms > 0:
+        in_ms = max(0, min(dur - span, clip.peak_action_ms - span // 2))
+        return in_ms, min(dur, in_ms + span)
+    if start_bias == "detail" and len(clip.best_windows) >= 2:
+        win = clip.best_windows[min(1, len(clip.best_windows) - 1)]
+        center = (win.start_ms + win.end_ms) // 2
+        in_ms = max(0, min(dur - span, center - span // 2))
+        return in_ms, min(dur, in_ms + span)
     if start_bias == "recommended_window":
         rec_span = clip.recommended_out_ms - clip.recommended_in_ms
-        if rec_span >= 1500:
+        if rec_span >= 1400:
             center = (clip.recommended_in_ms + clip.recommended_out_ms) // 2
             in_ms = max(0, min(dur - span, center - span // 2))
-            return in_ms, in_ms + span
+            return in_ms, min(dur, in_ms + span)
     if start_bias == "early":
-        in_ms = min(250, max(0, dur - span))
+        in_ms = min(220, max(0, dur - span))
     elif start_bias == "late":
-        in_ms = max(0, dur - span - min(250, dur // 10))
+        in_ms = max(0, dur - span - min(220, dur // 12))
     else:
         in_ms = max(0, (dur - span) // 2)
     return in_ms, min(dur, in_ms + span)
@@ -191,17 +276,21 @@ def _offline_deterministic_plan(
     hook = ranked[0]
     others = [c for c in visuals if c.asset_id != hook.asset_id]
     ordered = [hook, *others]
-    desired_total = float(target_duration_s or max(14.0, min(24.0, len(ordered) * 4.0)))
+
+    # When multiple multi-window beats exist, slice secondary detail re-cuts cleanly across clips
+    sequence_entries: list[tuple[ClipIntelligence, str, int, str]] = []
+    desired_total = float(target_duration_s or max(14.0, min(22.0, len(ordered) * 3.8)))
+    for i, clip in enumerate(ordered):
+        in_ms, out_ms = _clamp_window(clip, int(round((desired_total * 1000.0) / max(1, len(ordered)))), "recommended_window")
+        sequence_entries.append((clip, "recommended_window", out_ms - in_ms, "hard_cut" if i == 0 else ("smoothleft" if i % 2 == 1 else "fade")))
 
     shots: list[ShotPlan] = []
     roles = ["hook", "establish", "detail", "hero", "resolve"]
     acts = ["opening", "development", "development", "climax", "resolution"]
-    n = len(ordered)
-    per_ms = int(round((desired_total * 1000.0) / n))
-
-    for i, clip in enumerate(ordered):
-        in_ms, out_ms = _clamp_window(clip, per_ms, "recommended_window")
-        t_kind = "fade" if (i > 0 and i % 2 == 1 and (out_ms - in_ms) >= 2400) else "hard_cut"
+    n = len(sequence_entries)
+    for i, (clip, bias, span_ms, trans) in enumerate(sequence_entries):
+        in_ms, out_ms = _clamp_window(clip, span_ms, bias)
+        t_kind = trans if (i > 0 and (out_ms - in_ms) >= 2200) else "hard_cut"
         t_ms = 320 if t_kind != "hard_cut" else 0
         shots.append(
             ShotPlan(
@@ -212,11 +301,15 @@ def _offline_deterministic_plan(
                 out_ms=out_ms,
                 scale_mode="fill",
                 speed_factor=1.0,
-                push_in_zoom=1.04 if clip.camera_motion_class == "static" else 1.0,
+                push_in_zoom=1.05 if clip.camera_motion_class == "static" else 1.0,
+                motion_curve="ease_in_out",
                 stabilize=clip.camera_shake_index > 0.35,
                 transition_in=t_kind,  # type: ignore[arg-type]
                 transition_ms=t_ms,
-                rationale="Deterministic classical fallback: sharpest motion/exposure window.",
+                effects=["grain", "sharpen"],
+                audio_bridge="j_cut" if i > 0 and clip.has_audio else "none",
+                sfx_cue="whoosh" if (i > 0 and t_kind != "hard_cut") else ("sub_impact" if i == max(1, n - 2) else "none"),
+                rationale="Deterministic classical fallback: sharpest temporal windows & continuity cuts.",
             )
         )
 
@@ -238,13 +331,14 @@ def _offline_deterministic_plan(
         ai_reasoning_active=False,
         shots=shots,
         color=ColorDirection(lut_filename=lut.filename if lut else "natural_cinematic_v1.cube", lut_intensity=0.45),
-        audio=AudioDirection(use_licensed_music=True, mood_tags=["warm", "editorial"], beat_sync_cuts=True),
+        audio=AudioDirection(use_licensed_music=True, use_contextual_foley=True, mood_tags=["warm", "editorial"], beat_sync_cuts=True),
         motion_graphics=MotionGraphicDecision(
             enabled=False,
             style="none",
             safe_zone=report.recommended_global_safe_zone,  # type: ignore[arg-type]
             rationale="Motion overlays omitted during offline fallback to avoid generic placeholders.",
         ),
+        motion_layers=[],
         planning_notes=[note, f"Prompt hint recorded: {user_prompt[:80]}"],
     )
 
@@ -259,7 +353,7 @@ def plan_creative_production(
     user_prompt: str = "",
     target_duration_s: int | None = None,
 ) -> AutonomousProductionPlan:
-    """Invoke Antigravity (preferred) or Gemini 3.8 Flash to author an executable hierarchical plan."""
+    """Invoke Antigravity (preferred, high effort) or Gemini 3.8 Flash to author an expressive ChoreographyPlan."""
     chosen_aspect = aspect_ratio if aspect_ratio in ("16:9", "9:16", "1:1") else report.dominant_aspect_ratio
     visuals = [c for c in report.clips if c.asset_kind in ("video", "image")]
     by_id = {c.asset_id: c for c in visuals}
@@ -268,17 +362,14 @@ def plan_creative_production(
         return _offline_deterministic_plan(report, catalog, chosen_aspect, template_id, user_prompt, target_duration_s, "ai_hub=None")
 
     prompt = (
-        "You are LeafRay's Chief AI Creative Director, Researcher & Film Architect.\n"
+        "You are LeafRay's Chief AI Creative Director, Audience Researcher, and Audiovisual Choreographer.\n"
         "Using ONLY verified project telemetry and creative principles:\n"
-        "1. Infer the true niche/sub-niche and cite a real editorial/commercial production principle.\n"
-        "2. Build a hierarchical 4-act temporal edit sequence (opening -> development -> climax -> resolution) "
-        "selecting strong shot windows (2.2s–4.8s per shot, coherent 14s–26s runtime unless specified). Do NOT keep static or repetitive tails.\n"
-        "3. Pick lut_filename STRICTLY from the available LUT catalog (matching subject warmth/mood & skin safety).\n"
-        "4. Select push_in_zoom (1.0 to 1.12) cleanly when camera_motion_class is static, or 1.0 when dynamic.\n"
-        "5. Enable restrained editorial typography/Three.js accent (enable_motion_graphic=true) ONLY when genuinely additive, "
-        "placing it into the measured cleanest safe_zone (or closing_beat) using poetic, non-generic subject-accurate words (zero fake claims, zero SaaS cards!).\n"
-        "6. Choose transition_in (hard_cut, fade, smoothleft, wipeleft, CrossZoom, DirectionalWarp) only where motivated by narrative shift or matching lighting.\n"
-        "Zero tools allowed. Output strictly valid JSON matching the provided schema.\n"
+        "1. Research the subject domain, audience expectations, mood, and articulate an original editorial reference principle & creative concept.\n"
+        "2. Do NOT build a 1-shot-per-file static slideshow! Build a rhythmic 5–10 shot hierarchical 4-act sequence (opening -> development -> climax -> resolution) using distinct temporal windows (`early`, `peak_action`, `detail`, `late` or `explicit_in_ms`), dynamic duration rhythm (e.g. crisp 1.5s–2.6s hook/action beats and 3.0s–4.4s hero/resolve holds), and intentional speed/zoom/curve choices (`cubic_bezier`, `spring_overshoot`).\n"
+        "3. Combine sound & picture deliberately: schedule J-cuts/L-cuts (`audio_bridge`), timed SFX accents (`sfx_cue`: `whoosh`, `riser`, `sub_impact`, `pop`, `chime`), and music bed alignment (`audio_mood_tags`).\n"
+        "4. Author 2–3 restrained, deeply fitting motion/3D/typography/SVG elements in `motion_layers` (opening hook crest/title, mid detail callout, closing lockup) placed inside clean measured `safe_zone`s — NEVER invent fake SaaS cards or irrelevant slogans. Use custom_brief when bespoke SVG/Three.js geometry adds craft.\n"
+        "5. Select verified `.cube` LUT (`lut_filename`), balanced intensity, and optical film craft (`halation`, `grain`, `color_balance`, custom WGSL/GLSL brief when fitting).\n"
+        "Zero tools allowed. Output strictly valid JSON matching schema.\n"
         f"Requested Aspect Ratio: {chosen_aspect}\n"
         f"Template Context: {template_id}\n"
         f"User Prompt: {user_prompt!r}\n"
@@ -286,13 +377,15 @@ def plan_creative_production(
         f"Footage Intelligence Report:\n{report.to_compact_dict()}\n"
         f"Verified Resource Catalog:\n{catalog.summary_for_director()}\n"
     )
+    effort_lvl = "high" if len(visuals) >= 2 else "medium"
     res = ai_hub.request_structured(
         task_kind="ai_creative_direction_and_research",
         prompt=prompt,
         schema=_director_schema(),
         prefer_antigravity=True,
-        max_output_tokens=2400,
-        temperature=0.32,
+        effort=effort_lvl,
+        max_output_tokens=3200,
+        temperature=0.35,
     )
     if not res.ok or not res.is_real_ai or not res.payload:
         return _offline_deterministic_plan(
@@ -302,31 +395,53 @@ def plan_creative_production(
     data = res.payload
     raw_shots = data.get("ordered_shots") or []
     shots: list[ShotPlan] = []
-    valid_transitions = ("hard_cut", "fade", "fadeblack", "smoothleft", "wipeleft", "CrossZoom", "DirectionalWarp")
+    valid_transitions = (
+        "hard_cut", "fade", "fadeblack", "smoothleft", "smoothright", "wipeleft", "wiperight",
+        "whip_pan_left", "whip_pan_right", "circlecrop", "CrossZoom", "DirectionalWarp", "custom_glsl",
+    )
 
-    for idx, rs in enumerate(raw_shots):
+    for idx, rs in enumerate(raw_shots[:24]):
         aid = str(rs.get("asset_id") or "")
         clip = by_id.get(aid)
         if clip is None:
             continue
-        dur_ms = int(round(max(1.8, min(7.0, float(rs.get("duration_s", 3.5)))) * 1000))
-        in_ms, out_ms = _clamp_window(clip, dur_ms, str(rs.get("start_bias") or "recommended_window"))
+        dur_ms = int(round(max(1.3, min(7.0, float(rs.get("duration_s", 3.0)))) * 1000))
+        exp_in = rs.get("explicit_in_ms")
+        in_ms, out_ms = _clamp_window(
+            clip,
+            dur_ms,
+            str(rs.get("start_bias") or "recommended_window"),
+            int(exp_in) if isinstance(exp_in, int) else None,
+        )
         t_in = str(rs.get("transition_in") or "hard_cut")
         if t_in not in valid_transitions:
             t_in = "hard_cut"
         t_ms = int(rs.get("transition_ms") or 0)
-        if idx == 0 or t_in == "hard_cut" or (out_ms - in_ms) < 2200:
+        if idx == 0 or t_in == "hard_cut" or (out_ms - in_ms) < 1800:
             t_in, t_ms = "hard_cut", 0
         else:
-            t_ms = max(220, min(650, t_ms or 340))
-        speed = max(0.82, min(1.30, float(rs.get("speed_factor") or 1.0)))
-        zoom = max(1.0, min(1.14, float(rs.get("push_in_zoom") or (1.05 if clip.camera_motion_class == "static" else 1.0))))
+            t_ms = max(200, min(650, t_ms or 340))
+        speed = max(0.65, min(1.65, float(rs.get("speed_factor") or 1.0)))
+        zoom = max(0.95, min(1.18, float(rs.get("push_in_zoom") or (1.05 if clip.camera_motion_class == "static" else 1.0))))
+        curve_kind = str(rs.get("motion_curve") or "cubic_bezier")
+        if curve_kind not in ("linear", "ease_in_out", "spring_overshoot", "cubic_bezier"):
+            curve_kind = "cubic_bezier"
         role = str(rs.get("role") or "establish")
         if role not in ("hook", "establish", "detail", "hero", "resolve"):
             role = "establish"
         act = str(rs.get("narrative_act") or "development")
         if act not in ("opening", "development", "climax", "resolution"):
             act = "development"
+        bridge = str(rs.get("audio_bridge") or "none")
+        if bridge not in ("none", "j_cut", "l_cut"):
+            bridge = "none"
+        sfx = str(rs.get("sfx_cue") or "none")
+        if sfx not in ("none", "whoosh", "sub_impact", "riser", "pop", "chime"):
+            sfx = "none"
+        pip = str(rs.get("pip_mode") or "none")
+        if pip not in ("none", "pip_top_right", "pip_bottom_right", "split_left", "split_right"):
+            pip = "none"
+        effs = [str(e) for e in (rs.get("effects") or [])[:6]]
         shots.append(
             ShotPlan(
                 asset_id=aid,
@@ -337,11 +452,16 @@ def plan_creative_production(
                 scale_mode="fill",
                 speed_factor=speed,
                 push_in_zoom=zoom,
+                motion_curve=curve_kind,  # type: ignore[arg-type]
                 stabilize=clip.camera_shake_index > 0.32,
                 transition_in=t_in,  # type: ignore[arg-type]
                 transition_ms=t_ms,
                 apply_lk_focus_nudge=bool(clip.tracked_anchor_norm) and role == "detail",
-                rationale=str(rs.get("rationale") or "")[:240],
+                effects=effs,
+                audio_bridge=bridge,  # type: ignore[arg-type]
+                sfx_cue=sfx,  # type: ignore[arg-type]
+                pip_mode=pip,  # type: ignore[arg-type]
+                rationale=str(rs.get("rationale") or "")[:260],
             )
         )
 
@@ -356,35 +476,68 @@ def plan_creative_production(
         chosen_lut = catalog.select_lut([str(data.get("niche") or ""), report.detected_subject_domain, template_id])
         lut_name = chosen_lut.filename if chosen_lut else "natural_cinematic_v1.cube"
 
-    accent_raw = str(data.get("motion_accent_hex") or "#D4A359").strip()
-    if len(accent_raw) != 7 or not accent_raw.startswith("#"):
-        accent_raw = "#D4A359"
+    def _clean_hex(raw_hex: Any) -> str:
+        val = str(raw_hex or "#D4A359").strip()
+        if len(val) == 7 and val.startswith("#") and all(ch in "0123456789abcdefABCDEF" for ch in val[1:]):
+            return val
+        return "#D4A359"
 
-    mg_enabled = bool(data.get("enable_motion_graphic", False))
-    mg_style = str(data.get("motion_style") or ("editorial_callout" if mg_enabled else "none"))
-    if mg_style not in ("none", "editorial_callout", "threejs_accent"):
-        mg_style = "editorial_callout" if mg_enabled else "none"
-    sz = str(data.get("motion_safe_zone") or report.recommended_global_safe_zone)
-    if sz not in ("bottom_left", "bottom_right", "top_left", "top_right", "center_lower"):
-        sz = report.recommended_global_safe_zone
+    def _parse_motion_dict(raw_m: dict[str, Any], *, force_enabled: bool = True) -> MotionGraphicDecision:
+        m_style = str(raw_m.get("style") or raw_m.get("motion_style") or ("editorial_callout" if force_enabled else "none"))
+        if m_style not in ("none", "editorial_callout", "threejs_accent", "svg_kinetic", "kinetic_typography", "custom_authored"):
+            m_style = "editorial_callout" if force_enabled else "none"
+        sz = str(raw_m.get("safe_zone") or raw_m.get("motion_safe_zone") or report.recommended_global_safe_zone)
+        if sz not in ("bottom_left", "bottom_right", "top_left", "top_right", "center_lower"):
+            sz = report.recommended_global_safe_zone
+        place = str(raw_m.get("placement") or raw_m.get("motion_placement") or "opening_beat")
+        if place not in ("opening_beat", "mid_callout", "climax_accent", "closing_beat"):
+            place = "opening_beat"
+        s_idx = raw_m.get("shot_index")
+        dur_m = int(raw_m.get("duration_ms") or 2800)
+        return MotionGraphicDecision(
+            enabled=force_enabled and m_style != "none" and bool(str(raw_m.get("headline") or raw_m.get("motion_headline") or "").strip()),
+            style=m_style if force_enabled else "none",  # type: ignore[arg-type]
+            safe_zone=sz,  # type: ignore[arg-type]
+            eyebrow=str(raw_m.get("eyebrow") or raw_m.get("motion_eyebrow") or "")[:48],
+            headline=str(raw_m.get("headline") or raw_m.get("motion_headline") or "")[:64],
+            subline=str(raw_m.get("subline") or raw_m.get("motion_subline") or "")[:96],
+            accent_hex=_clean_hex(raw_m.get("accent_hex") or raw_m.get("motion_accent_hex")),
+            placement=place,  # type: ignore[arg-type]
+            shot_index=int(s_idx) if isinstance(s_idx, int) and 0 <= s_idx < len(shots) else None,
+            duration_ms=max(1000, min(6000, dur_m)),
+            custom_brief=str(raw_m.get("custom_brief") or "")[:320],
+            rationale=str(raw_m.get("rationale") or raw_m.get("motion_rationale") or "")[:220],
+        )
 
-    mg = MotionGraphicDecision(
-        enabled=mg_enabled and mg_style != "none",
-        style=mg_style if mg_enabled else "none",  # type: ignore[arg-type]
-        safe_zone=sz,  # type: ignore[arg-type]
-        eyebrow=str(data.get("motion_eyebrow") or "")[:48],
-        headline=str(data.get("motion_headline") or "")[:64],
-        subline=str(data.get("motion_subline") or "")[:96],
-        accent_hex=accent_raw,
-        placement="closing_beat" if data.get("motion_placement") == "closing_beat" else "opening_beat",
-        rationale=str(data.get("motion_rationale") or "")[:200],
+    parsed_layers: list[MotionGraphicDecision] = []
+    for ml in (data.get("motion_layers") or [])[:4]:
+        if isinstance(ml, dict):
+            parsed = _parse_motion_dict(ml, force_enabled=True)
+            if parsed.enabled:
+                parsed_layers.append(parsed)
+
+    mg_top_enabled = bool(data.get("enable_motion_graphic", bool(parsed_layers)))
+    if not parsed_layers and mg_top_enabled:
+        single = _parse_motion_dict(data, force_enabled=True)
+        if single.enabled:
+            parsed_layers.append(single)
+
+    primary_mg = (
+        parsed_layers[0]
+        if parsed_layers
+        else MotionGraphicDecision(
+            enabled=False,
+            style="none",
+            safe_zone=report.recommended_global_safe_zone,  # type: ignore[arg-type]
+        )
     )
 
     return AutonomousProductionPlan(
         niche=str(data.get("niche") or report.detected_subject_domain or "Creative Production"),
         sub_niche=str(data.get("sub_niche") or template_id),
         research_reference_principle=str(data.get("research_reference_principle") or "")[:260],
-        creative_concept=str(data.get("creative_concept") or "Editorial sequence driven by visual rhythm."),
+        target_audience_insight=str(data.get("target_audience_insight") or "")[:260],
+        creative_concept=str(data.get("creative_concept") or "Editorial sequence driven by audiovisual choreography."),
         narrative_arc=str(data.get("narrative_arc") or "Hook -> Development -> Climax -> Resolution."),
         target_duration_s=round(sum(((s.out_ms - s.in_ms) / s.speed_factor - s.transition_ms) / 1000.0 for s in shots), 2),
         aspect_ratio=chosen_aspect,  # type: ignore[arg-type]
@@ -402,13 +555,19 @@ def plan_creative_production(
         ),
         audio=AudioDirection(
             use_licensed_music=bool(data.get("use_licensed_music", True)),
-            use_contextual_foley=bool(data.get("use_contextual_foley", False)),
+            use_contextual_foley=bool(data.get("use_contextual_foley", True)),
             mood_tags=[str(t) for t in (data.get("audio_mood_tags") or ["warm", "editorial"])][:6],
             preserve_original_audio=True,
             ambient_mix_gain=0.35,
             target_lufs=-14.0,
             beat_sync_cuts=True,
         ),
-        motion_graphics=mg,
-        planning_notes=[f"Planned by {res.provider} ({res.model}) in {res.latency_ms}ms."],
+        motion_graphics=primary_mg,
+        motion_layers=parsed_layers,
+        custom_optical=CustomOpticalSpecDecision(
+            enabled=True,
+            wgsl_custom_brief=str(data.get("wgsl_custom_brief") or "")[:320],
+            glsl_custom_brief=str(data.get("glsl_custom_brief") or "")[:320],
+        ),
+        planning_notes=[f"Planned by {res.provider} ({res.model}, effort={res.effort}) in {res.latency_ms}ms."],
     )

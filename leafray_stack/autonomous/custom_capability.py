@@ -18,7 +18,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS, resolve_ffprobe
 
+from .ai_provider import AIProviderHub
 from .composition_engine import CompositionProgram, KineticElement, render_programmable_element
+from .creative_programmer import (
+    CreativeArtifactResult,
+    CreativeAuthorSpec,
+    author_and_verify_component,
+)
 
 STACK_ROOT = Path(__file__).resolve().parents[1]
 CUSTOM_STORE_DIR = Path(r"D:\LeafRayData\ag02\acquired_resources\custom_components")
@@ -105,6 +111,17 @@ def execute_custom_kinetic(spec: CustomKineticSpec, work_dir: Path) -> CustomCap
         output_path=res.alpha_webm_path,
         metadata={"probe": res.metadata.get("probe"), "safe_zone": spec.safe_zone, "spec": spec.model_dump(mode="json")},
     )
+
+
+def execute_custom_authored(
+    spec: CreativeAuthorSpec,
+    work_dir: Path,
+    *,
+    ai_hub: AIProviderHub | None = None,
+    render_final: bool = True,
+) -> CreativeArtifactResult:
+    """Author, statically verify, sandbox-compile, inspect, and persist a custom component."""
+    return author_and_verify_component(spec, work_dir, ai_hub=ai_hub, render_final=render_final)
 
 
 def execute_custom_optical(

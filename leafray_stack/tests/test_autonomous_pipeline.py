@@ -197,3 +197,203 @@ def test_ai_provider_effort_thinking_level_and_multimodal_auth(monkeypatch):
     assert m_low == "gemini-4-hydrogen-medium" and e_low == "high"
     m_full, e_full = q_hub._select_agy_model_and_effort("xhigh", {"min_remaining_fraction": 0.50})
     assert m_full == "gemini-4-hydrogen-xhigh" and e_full == "xhigh"
+
+
+def test_creative_programmer_security_wgsl_glsl_and_self_repair():
+    from leafray_stack.autonomous.ai_provider import AIProviderResult
+    from leafray_stack.autonomous.creative_programmer import (
+        CreativeAuthorSpec,
+        author_and_verify_component,
+        validate_generated_glsl,
+        validate_generated_html_js,
+        validate_generated_wgsl,
+    )
+
+    ok_bad_url, issues_url = validate_generated_html_js(
+        '<html><body><div id="root" data-composition-id="root"></div><script src="https://evil.test/x.js"></script><script>fetch("http://x"); eval("1"); window.__timelines={};</script></body></html>'
+    )
+    assert not ok_bad_url
+    assert any("external_url" in i for i in issues_url)
+    assert any("eval_call" in i for i in issues_url)
+    assert any("network_client" in i for i in issues_url)
+
+    ok_bad_shader, issues_gl = validate_generated_glsl("void main(){ while(true){} }", mode="transition")
+    assert not ok_bad_shader and "missing_transition_entrypoint" in issues_gl
+    ok_bad_wgsl, issues_wg = validate_generated_wgsl("fn bad() { while(true){} }")
+    assert not ok_bad_wgsl and any("infinite_while" in i for i in issues_wg)
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+
+        # 1. Custom WGSL compute shader authoring (AI attempt #1 returns broken WGSL -> self-repair attempt #2 succeeds)
+        calls = {"n": 0}
+
+        class _MockHub:
+            requests_remaining = 4
+
+            def request_structured(self, *, task_kind, prompt, schema, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    return AIProviderResult(
+                        ok=True, provider="antigravity", model="mock", task_kind=task_kind, is_real_ai=True,
+                        payload={"source_code": "@compute @workgroup_size(16,16) fn main() { broken syntax! src_buf dst_buf }", "technique_summary": "broken"},
+                    )
+                return AIProviderResult(
+                    ok=True, provider="antigravity", model="mock", task_kind=task_kind, is_real_ai=True,
+                    payload={
+                        "source_code": """struct Params { width: u32, height: u32, p0: f32, p1: f32, p2: f32, p3: f32, time_s: f32, _pad: f32 };
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> src_buf: array<u32>;
+@group(0) @binding(2) var<storage, read_write> dst_buf: array<u32>;
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= params.width || gid.y >= params.height) { return; }
+  let i = gid.y * params.width + gid.x;
+  dst_buf[i] = src_buf[i];
+}""",
+                        "technique_summary": "repaired wgsl pass",
+                    },
+                )
+
+        wgsl_spec = CreativeAuthorSpec(
+            component_id="test_wgsl_grade",
+            kind="wgsl_compute",
+            creative_brief="Warm editorial vignette shader",
+        )
+        res_wgsl = author_and_verify_component(wgsl_spec, tmp / "wgsl", ai_hub=_MockHub(), render_final=False)
+        assert res_wgsl.ok and res_wgsl.ai_authored and res_wgsl.self_repaired and calls["n"] == 2
+        assert res_wgsl.inspection.get("std_rgb", 0.0) > 0.0
+
+        # 2. Custom SVG + GSAP Chromium CDP visual probe + VP9 render
+        svg_spec = CreativeAuthorSpec(
+            component_id="test_svg_badge",
+            kind="svg_motion",
+            creative_brief="Editorial chapter callout with animated accent stroke",
+            width=640,
+            height=360,
+            fps=24,
+            duration_s=1.0,
+            eyebrow="ACT 01",
+            headline="Custom SVG Motion",
+            subline="Verified headless Chromium CDP",
+        )
+        res_svg = author_and_verify_component(svg_spec, tmp / "svg", ai_hub=None, render_final=True)
+        assert res_svg.ok and res_svg.artifact_path is not None and res_svg.artifact_path.is_file()
+        assert res_svg.inspection["probe"]["midAlphaFraction"] > 0.005
+
+        # 3. Custom GLSL transition compiled via WebGL2 Chromium
+        glsl_spec = CreativeAuthorSpec(
+            component_id="test_glsl_wipe",
+            kind="glsl_transition",
+            creative_brief="Radial wave dissolve transition",
+            width=320,
+            height=180,
+            fps=24,
+            duration_s=0.5,
+        )
+        res_gl = author_and_verify_component(glsl_spec, tmp / "glsl", ai_hub=None, render_final=True)
+        assert res_gl.ok and res_gl.artifact_path is not None and res_gl.artifact_path.is_file()
+
+
+def test_honest_editorial_calibration_structural_refinement_and_12panel_sheet():
+    from leafray_stack.autonomous.evaluator import (
+        _calibrate_editorial_score,
+        _compute_editorial_contribution,
+        compare_candidates_editorial,
+        evaluate_rendered_video,
+    )
+    from leafray_stack.autonomous.research_director import AutonomousProductionPlan, ColorDirection, ShotPlan
+
+    # Build a flat 1:1 unedited slideshow plan (no transitions, no zoom, no SFX, no graphics)
+    flat_plan = AutonomousProductionPlan(
+        niche="General",
+        sub_niche="Slideshow",
+        creative_concept="Minimal 1:1 playback",
+        narrative_arc="Linear",
+        target_duration_s=8.0,
+        aspect_ratio="16:9",
+        shots=[
+            ShotPlan(asset_id="asset-1", role="hook", in_ms=0, out_ms=4000, push_in_zoom=1.0, transition_in="hard_cut"),
+            ShotPlan(asset_id="asset-2", role="resolve", in_ms=0, out_ms=4000, push_in_zoom=1.0, transition_in="hard_cut"),
+        ],
+        color=ColorDirection(lut_intensity=0.10),
+    )
+    contrib_flat = _compute_editorial_contribution(flat_plan, {"avg_cut_beat_delta_ms": None})
+    cal_score, cal_weak, cal_fix, cal_notes = _calibrate_editorial_score(
+        raw_score=95,
+        dim_scores={"narrative_and_hook_craft": 94, "pacing_and_rhythm_contribution": 65, "audiovisual_and_sfx_sync": 60},
+        observations=[],
+        weaknesses=[],
+        rec_fix="none",
+        contrib=contrib_flat,
+        tech={"strict_decode_ok": True, "black_frames_fraction": 0.0, "frozen_gaps_count": 0},
+    )
+    assert cal_score <= 72, f"Expected anti-rubber-stamp cap <=72, got {cal_score}"
+    assert cal_fix == "tighten_pacing_and_recut"
+    assert cal_weak and cal_notes
+
+    # Apply structural pacing refinement -> splits >=3.4s static clips & adds zoom/SFX/transitions
+    stub_eval_a = EvaluationReport(
+        technical_passed=True,
+        strict_decode_ok=True,
+        duration_s=8.0,
+        integrated_lufs=-14.0,
+        true_peak_dbtp=-1.5,
+        black_frames_fraction=0.0,
+        frozen_gaps_count=1,
+        overall_score=cal_score,
+        ai_artistic_critique_active=True,
+        critique_summary="Needs rhythmic cuts",
+        weaknesses=cal_weak,
+        recommended_refinement=cal_fix,
+        editorial_contribution=contrib_flat,
+    )
+    refined_plan, changed = apply_bounded_refinement(flat_plan, stub_eval_a)
+    assert changed and len(refined_plan.shots) >= 4
+    assert any(s.push_in_zoom > 1.04 for s in refined_plan.shots)
+    assert any(s.sfx_cue != "none" for s in refined_plan.shots)
+
+    contrib_b = _compute_editorial_contribution(refined_plan, {"avg_cut_beat_delta_ms": 110.0})
+    stub_eval_b = EvaluationReport(
+        technical_passed=True,
+        strict_decode_ok=True,
+        duration_s=7.6,
+        integrated_lufs=-14.0,
+        true_peak_dbtp=-1.5,
+        black_frames_fraction=0.0,
+        frozen_gaps_count=0,
+        overall_score=84,
+        ai_artistic_critique_active=True,
+        critique_summary="Improved rhythmic montage",
+        weaknesses=["Slight shadow density"],
+        recommended_refinement="none",
+        editorial_contribution=contrib_b,
+    )
+    sel_b, comp = compare_candidates_editorial(
+        eval_a=stub_eval_a,
+        eval_b=stub_eval_b,
+        original_timeline_id="tl-a",
+        alternative_timeline_id="tl-b",
+        original_sha="a" * 64,
+        alternative_sha="b" * 64,
+        trigger=cal_fix,
+    )
+    assert sel_b and comp["decision"] == "selected_refined_reedit" and comp["operator_authority_retained"] is True
+
+    # Real FFmpeg synthetic video -> inspect 12-panel chronological contact sheet + waveform bar output
+    ffmpeg = resolve_ffmpeg()
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        vid = tmp / "sample_edit.mp4"
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=3",
+                "-f", "lavfi", "-i", "sine=f=440:r=48000:d=3",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(vid),
+            ],
+            check=True,
+        )
+        rep = evaluate_rendered_video(video_path=vid, plan=refined_plan, work_dir=tmp / "qc", ai_hub=None, beats_s=[0.5, 1.5, 2.5])
+        assert rep.strict_decode_ok and pathlib.Path(rep.contact_sheet_path).is_file()
+        assert rep.operator_authority_retained is True

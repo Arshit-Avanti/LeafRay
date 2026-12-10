@@ -14,37 +14,54 @@ import time
 from types import SimpleNamespace
 from typing import Any
 
+from .composition import (
+    Animation,
+    Canvas,
+    CompositionSpec,
+    EffectSpec,
+    FrameRate,
+    Graphic,
+    Layer,
+    OpacityKey,
+    SAMPLE_RATE,
+    ScaleKey,
+    SoundClip,
+    SoundTrack,
+    SubComposition,
+    Transform,
+    TransitionInSpec,
+    VisualClip,
+)
 from .errors import WorkerError, WorkerFailure
 from .local_files import fingerprint, identity, locked_reader
-from .production_program import ProductionAcceptance
-from .timeline import (
-    AudioClip,
-    AudioTrack,
-    ClipTransform,
-    OutputProfile,
-    TIMELINE_SCHEMA_VERSION,
-    TRANSITION_KINDS,
-    TimelineSpec,
-    TransitionSpec,
-    VideoClip,
-    VideoTrack,
-    _stream_duration,
-)
+from .production_program import ClipPurpose, CompositionProgram, ProductionAcceptance
+from .timeline import _stream_duration
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from leafray_stack.autonomous.ai_provider import AIProviderConfig, AIProviderHub  # noqa: E402
-from leafray_stack.autonomous.evaluator import apply_bounded_refinement, evaluate_rendered_video  # noqa: E402
+from leafray_stack.autonomous.evaluator import (  # noqa: E402
+    apply_bounded_refinement,
+    compare_candidates_editorial,
+    evaluate_rendered_video,
+)
 from leafray_stack.autonomous.footage_intelligence import analyze_project_footage  # noqa: E402
 from leafray_stack.autonomous.multi_engine_executor import execute_autonomous_plan  # noqa: E402
 from leafray_stack.autonomous.research_director import plan_creative_production  # noqa: E402
 from leafray_stack.autonomous.resource_catalog import ResourceCatalog  # noqa: E402
+from leafray_stack.engines.python import aspect_size  # noqa: E402
 
 AI_AUTONOMOUS_POLICY = "ai-autonomous-5"
 FPS = 30
 _FRAME_MS = 1000 / FPS
+_SAMPLES_PER_FRAME = SAMPLE_RATE // FPS
+_V2_TRANSITIONS = frozenset({
+    "none", "fade", "fadeblack", "fadewhite", "wipeleft", "wiperight", "wipeup", "wipedown",
+    "slideleft", "slideright", "smoothleft", "smoothright", "circlecrop", "rectcrop",
+    "dissolve", "radial", "whip_pan_left", "whip_pan_right",
+})
 
 
 def _snap_frames(ms: int, *, minimum: int = 1) -> int:
@@ -138,8 +155,9 @@ async def _materialize_plan_timeline(
     source_assets: list[dict[str, Any]],
     evidence: dict[str, Any],
     mode: str,
+    ai_hub: AIProviderHub | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Run multi-engine executors, import validated stems, and build an immutable TimelineSpec."""
+    """Run multi-engine executors, import validated stems, and compile a rich V2 CompositionSpec & Program."""
     exec_dir = ctx.temp_dir / f"exec_{tag}"
     artifacts = await asyncio.to_thread(
         execute_autonomous_plan,
@@ -148,6 +166,8 @@ async def _materialize_plan_timeline(
         catalog=catalog,
         work_dir=exec_dir,
         high_res=(mode == "final"),
+        ai_hub=ai_hub,
+        compose_overlay_in_segments=False,
     )
     _check_not_cancelled(ctx)
 
@@ -166,137 +186,279 @@ async def _materialize_plan_timeline(
             ctx.project_id, artifacts.mastered_audio_path, internal_stem=True,
         )
 
-    clips: list[VideoClip] = []
-    cursor_ms = 0
+    plate_imports: list[tuple[Any, dict[str, Any]]] = []
+    for plate in artifacts.motion_plates[:3]:
+        if plate.webm_path.is_file():
+            prec = await ctx.media_store.import_file(ctx.project_id, plate.webm_path, internal_stem=True)
+            plate_imports.append((plate, prec))
+            _check_not_cancelled(ctx)
+
+    sfx_asset_cache: dict[str, dict[str, Any]] = {}
+    for cue in artifacts.sfx_cues[:6]:
+        p_str = str(cue.audio_path)
+        if p_str not in sfx_asset_cache and cue.audio_path.is_file():
+            sfx_asset_cache[p_str] = await ctx.media_store.import_file(ctx.project_id, cue.audio_path, internal_stem=True)
+            _check_not_cancelled(ctx)
+
+    base_clips: list[VisualClip] = []
+    decisions: list[ClipPurpose] = []
+    cursor_frame = 0
     for idx, (seg, rec) in enumerate(imported_clips):
         imported_frames = max(6, floor(float(rec["duration_seconds"]) * FPS) - 1)
         desired_frames = max(6, _snap_frames(seg.duration_ms, minimum=6))
         clip_frames = min(imported_frames, desired_frames)
-        duration_ms = _ms_from_frames(clip_frames)
 
-        trans_kind = seg.transition_in if seg.transition_in in TRANSITION_KINDS else "hard_cut"
-        trans_frames = _snap_frames(seg.transition_ms, minimum=6) if (idx > 0 and trans_kind != "hard_cut") else 0
-        if idx == 0 or trans_kind == "hard_cut" or not clips:
-            trans_kind, trans_ms = "hard_cut", 0
+        trans_kind = seg.transition_in if seg.transition_in in _V2_TRANSITIONS else "none"
+        trans_frames = _snap_frames(seg.transition_ms, minimum=2) if (idx > 0 and trans_kind != "none") else 0
+        if idx == 0 or trans_kind == "none" or not base_clips:
+            trans_kind, trans_frames = "none", 0
         else:
-            prev_duration_ms = clips[-1].duration_ms
-            trans_ms = _ms_from_frames(trans_frames)
-            if trans_ms >= min(duration_ms, prev_duration_ms) - 240:
-                trans_kind, trans_ms = "hard_cut", 0
+            prev_frames = base_clips[-1].frame_count
+            if trans_frames >= min(clip_frames, prev_frames) - 3 or trans_frames < 2:
+                trans_kind, trans_frames = "none", 0
 
-        start_ms = cursor_ms - trans_ms
-        clips.append(
-            VideoClip(
-                clip_id=f"clip-ai-{tag}-{idx}",
-                asset_id=rec["asset_id"],
-                start_ms=start_ms,
-                in_ms=0,
-                out_ms=duration_ms,
-                muted=True,
-                fade_in_ms=0,
-                fade_out_ms=0,
-                transform=ClipTransform(scale_mode="fill"),
-                transition_in=TransitionSpec(kind=trans_kind, duration_ms=trans_ms),
-                exposure_correction="none",
-                metadata={"role": seg.role, "effects": seg.effects_applied, "source_asset_id": seg.asset_id},
-            )
+        start_frame = max(0, cursor_frame - trans_frames)
+        effs: list[EffectSpec] = []
+        if "halation" in (seg.shot_effects or []) and plan.color.halation_strength > 0.04:
+            effs.append(EffectSpec(kind="halation", intensity=min(0.4, plan.color.halation_strength)))
+        if "sharpen" in (seg.shot_effects or []):
+            effs.append(EffectSpec(kind="sharpen", intensity=0.25))
+
+        vclip = VisualClip(
+            clip_id=f"clip-ai-{tag}-{idx}",
+            asset_id=rec["asset_id"],
+            start_frame=start_frame,
+            source_frame=0,
+            frame_count=clip_frames,
+            transform=Transform(fit="fill"),
+            effects=effs,
+            transition_in=(TransitionInSpec(kind=trans_kind, duration_frames=trans_frames) if trans_kind != "none" else None),
         )
-        cursor_ms = start_ms + duration_ms
+        base_clips.append(vclip)
+        decisions.append(ClipPurpose(clip_id=vclip.clip_id, purpose=f"Shot {idx}: {seg.role} visual cut ({', '.join(seg.effects_applied[:3])})"[:175]))
+        cursor_frame = start_frame + clip_frames
 
-    total_frames = _snap_frames(cursor_ms, minimum=6)
-    # Align total 30fps samples relative to 1024-sample AAC frames so encoder priming never exceeds 33.4ms frame-grid tolerance.
-    while total_frames > 12 and (0 < (total_frames * (48000 // FPS)) % 1024 < 512):
-        last = clips[-1]
-        if last.duration_ms <= _ms_from_frames(7) or (last.transition_in.kind != "hard_cut" and last.duration_ms <= last.transition_in.duration_ms + _ms_from_frames(2)):
+    total_frames = max(12, cursor_frame)
+    # Align total 30fps samples cleanly with 1024-sample AAC priming tolerance
+    while total_frames > 12 and (0 < (total_frames * _SAMPLES_PER_FRAME) % 1024 < 512):
+        last = base_clips[-1]
+        min_keep = (last.transition_in.duration_frames + 4) if last.transition_in else 7
+        if last.frame_count <= min_keep:
             break
-        new_dur = _ms_from_frames(_snap_frames(last.duration_ms, minimum=7) - 1)
-        clips[-1] = last.model_copy(update={"out_ms": last.in_ms + new_dur})
-        cursor_ms = clips[-1].start_ms + clips[-1].duration_ms
-        total_frames = _snap_frames(cursor_ms, minimum=6)
+        base_clips[-1] = last.model_copy(update={"frame_count": last.frame_count - 1})
+        total_frames = base_clips[-1].start_frame + base_clips[-1].frame_count
     total_ms = _ms_from_frames(total_frames)
+    total_samples = total_frames * _SAMPLES_PER_FRAME
 
-    audio_tracks: list[AudioTrack] = []
+    # Layer 2: Multi-layer transparent VP9 Alpha graphics / 3D / SVG plates + optional PiP bezel SubComposition
+    overlay_clips: list[VisualClip] = []
+    sub_comps: dict[str, SubComposition] = {}
+    components_exec_log: list[dict[str, Any]] = []
+
+    for g_idx, (plate, prec) in enumerate(plate_imports):
+        p_imported_frames = max(6, floor(float(prec["duration_seconds"]) * FPS) - 1)
+        s_frame = min(max(0, total_frames - 8), max(0, _snap_frames(plate.start_ms, minimum=0)))
+        avail_frames = max(1, total_frames - s_frame)
+        use_frames = min(p_imported_frames, avail_frames, max(6, _snap_frames(plate.duration_ms, minimum=6)))
+        if use_frames >= 6:
+            cid = f"gfx-ai-{tag}-{g_idx}"
+            fade_f = min(8, max(2, use_frames // 5))
+            gclip = VisualClip(
+                clip_id=cid,
+                asset_id=prec["asset_id"],
+                start_frame=s_frame,
+                source_frame=0,
+                frame_count=use_frames,
+                transform=Transform(x=0.5, y=0.5, box_width=1.0, box_height=1.0, fit="stretch"),
+                animation=Animation(
+                    opacity=[
+                        OpacityKey(frame=0, value=0.0, interpolation="cubic_bezier", bezier=(0.22, 1.0, 0.36, 1.0)),
+                        OpacityKey(frame=fade_f, value=1.0, interpolation="hold"),
+                        OpacityKey(frame=max(fade_f + 1, use_frames - fade_f), value=1.0, interpolation="ease_in"),
+                        OpacityKey(frame=max(fade_f + 2, use_frames - 1), value=0.0),
+                    ]
+                ),
+            )
+            overlay_clips.append(gclip)
+            decisions.append(ClipPurpose(clip_id=cid, purpose=f"Motion plate ({plate.placement}/{plate.style}): {plate.headline[:80]}"[:175]))
+            components_exec_log.append({
+                "component_id": plate.component_id,
+                "style": plate.style,
+                "engine": plate.engine,
+                "safe_zone": plate.safe_zone,
+                "source_sha256": plate.source_sha256,
+                "ai_authored": plate.ai_authored,
+                "start_frame": s_frame,
+                "frame_count": use_frames,
+            })
+
+    # Optional dynamic split/PiP cutaway when directed (using secondary visual clip inside nested rounded bezel)
+    for idx, (seg, rec) in enumerate(imported_clips):
+        if seg.pip_mode in ("pip_top_right", "pip_bottom_right") and len(imported_clips) >= 2 and idx < len(base_clips):
+            alt_seg, alt_rec = imported_clips[(idx + 1) % len(imported_clips)]
+            alt_max = max(6, floor(float(alt_rec["duration_seconds"]) * FPS) - 1)
+            pip_dur = min(alt_max, max(12, base_clips[idx].frame_count - 6))
+            if pip_dur >= 12 and f"pip_bezel_{idx}" not in sub_comps:
+                sc_id = f"pip_bezel_{idx}"
+                sub_comps[sc_id] = SubComposition(
+                    comp_id=sc_id,
+                    width=480,
+                    height=270,
+                    clips=[
+                        VisualClip(
+                            clip_id=f"pip-bg-{tag}-{idx}",
+                            start_frame=0,
+                            frame_count=pip_dur,
+                            graphic=Graphic(shape="rounded_rect", fill="d4a359", corner_radius=0.08),
+                            transform=Transform(x=0.5, y=0.5, box_width=1.0, box_height=1.0, opacity=0.92),
+                        ),
+                        VisualClip(
+                            clip_id=f"pip-vid-{tag}-{idx}",
+                            asset_id=alt_rec["asset_id"],
+                            start_frame=0,
+                            source_frame=0,
+                            frame_count=pip_dur,
+                            transform=Transform(x=0.5, y=0.5, box_width=0.95, box_height=0.92, fit="fill"),
+                        ),
+                    ],
+                )
+                y_pos = 0.22 if seg.pip_mode == "pip_top_right" else 0.76
+                pip_cid = f"pip-ai-{tag}-{idx}"
+                overlay_clips.append(
+                    VisualClip(
+                        clip_id=pip_cid,
+                        sub_composition_id=sc_id,
+                        start_frame=base_clips[idx].start_frame + 3,
+                        frame_count=pip_dur,
+                        transform=Transform(x=0.80, y=y_pos, box_width=0.28, box_height=0.28),
+                        animation=Animation(
+                            scale=[
+                                ScaleKey(frame=0, value=0.65, interpolation="spring_overshoot"),
+                                ScaleKey(frame=min(12, pip_dur - 1), value=1.0),
+                            ]
+                        ),
+                    )
+                )
+                decisions.append(ClipPurpose(clip_id=pip_cid, purpose=f"Nested SubComposition PiP cutaway during {seg.role}"))
+                break
+
+    # Audio Tracks (V2 Multibus: Dialogue + Ducked Music Bed + Discrete Synchronized SFX)
+    dial_clips: list[SoundClip] = []
     preserve_dialog = bool(intel.has_embedded_dialogue_or_audio and plan.audio.preserve_original_audio)
     source_by_id = {a["asset_id"]: a for a in source_assets}
     intel_by_id = {c.asset_id: c for c in intel.clips}
-
     master_lufs = float((artifacts.audio_lufs_report or {}).get("final_lufs", -70.0))
     has_active_bed = master_rec is not None and master_lufs > -60.0
 
-    source_audio_clips: list[AudioClip] = []
     if preserve_dialog:
-        audio_cursor_ms = 0
         for idx, (seg, _rec) in enumerate(imported_clips):
-            if idx >= len(plan.shots):
-                break
-            shot = plan.shots[idx]
+            if seg.shot_index >= len(plan.shots) or idx >= len(base_clips):
+                continue
+            shot = plan.shots[seg.shot_index]
             src_asset = source_by_id.get(shot.asset_id)
             if src_asset and src_asset["has_audio"]:
                 src_clip = intel_by_id.get(shot.asset_id)
-                clip_dur_ms = clips[idx].duration_ms if idx < len(clips) else (shot.out_ms - shot.in_ms)
-                max_src_ms = floor(_stream_duration(src_asset, "audio") * 1000) - 40
-                in_ms = max(0, min(shot.in_ms, max(0, max_src_ms - 300)))
-                out_ms = min(max_src_ms, in_ms + clip_dur_ms)
-                if out_ms - in_ms >= 200 and (src_clip is None or src_clip.has_audio):
+                max_src_samples = floor(_stream_duration(src_asset, "audio") * SAMPLE_RATE) - 1920
+                base_c = base_clips[idx]
+                start_smp = base_c.start_frame * _SAMPLES_PER_FRAME
+                cnt_smp = base_c.frame_count * _SAMPLES_PER_FRAME
+                src_smp = max(0, min(round(shot.in_ms * SAMPLE_RATE / 1000), max(0, max_src_samples - 12_000)))
+                # Subtle J-cut / L-cut audio bridge shift
+                j_lead = round(0.18 * SAMPLE_RATE) if seg.audio_bridge == "j_cut" and start_smp >= round(0.18 * SAMPLE_RATE) and src_smp >= round(0.18 * SAMPLE_RATE) else 0
+                l_tail = round(0.18 * SAMPLE_RATE) if seg.audio_bridge == "l_cut" else 0
+                start_smp -= j_lead
+                src_smp -= j_lead
+                cnt_smp = min(cnt_smp + j_lead + l_tail, max_src_samples - src_smp, total_samples - start_smp)
+                if cnt_smp >= 9600 and (src_clip is None or src_clip.has_audio):
                     ev = evidence.get(shot.asset_id)
                     rms = getattr(getattr(ev, "audio", None), "rms_dbfs", None)
                     peak = getattr(getattr(ev, "audio", None), "peak_dbfs", None)
-                    target_db = -19.0 if has_active_bed else -14.5
+                    target_db = -18.5 if has_active_bed else -14.5
                     if rms is not None and rms > -55.0:
                         cap_db = (-2.0 - peak) if peak is not None else 12.0
                         db = max(-10.0, min(14.0, target_db - rms, cap_db))
                         vol = round(min(4.0, 10 ** (db / 20)), 4)
                     else:
                         vol = 0.72
-                    fade = min(80, (out_ms - in_ms) // 4)
-                    source_audio_clips.append(
-                        AudioClip(
-                            clip_id=f"clip-ai-{tag}-srca-{idx}",
+                    fade = min(85, int((cnt_smp * 1000 / SAMPLE_RATE) // 4))
+                    sc_id = f"aud-ai-{tag}-dial-{idx}"
+                    dial_clips.append(
+                        SoundClip(
+                            clip_id=sc_id,
                             asset_id=shot.asset_id,
-                            start_ms=clips[idx].start_ms,
-                            in_ms=in_ms,
-                            out_ms=out_ms,
+                            start_sample=start_smp,
+                            source_sample=src_smp,
+                            sample_count=cnt_smp,
                             volume=vol,
+                            bus_role="dialogue",
+                            highpass_hz=85,
                             fade_in_ms=fade,
                             fade_out_ms=fade,
                         )
                     )
-            audio_cursor_ms = clips[idx].start_ms + clips[idx].duration_ms if idx < len(clips) else audio_cursor_ms
+                    decisions.append(ClipPurpose(clip_id=sc_id, purpose=f"Dialogue stem for shot {idx} (bridge={seg.audio_bridge})"))
 
-    bed_clips: list[AudioClip] = []
-    if has_active_bed:
-        max_audio_ms = floor(float(master_rec["duration_seconds"]) * 1000) - 20
-        audio_out_ms = min(total_ms, max_audio_ms)
-        if audio_out_ms >= 250:
+    bed_clips: list[SoundClip] = []
+    if has_active_bed and master_rec is not None:
+        max_audio_smp = floor(float(master_rec["duration_seconds"]) * SAMPLE_RATE) - 960
+        audio_smp = min(total_samples, max_audio_smp)
+        if audio_smp >= 12_000:
+            bed_cid = f"aud-ai-{tag}-master"
             bed_clips.append(
-                AudioClip(
-                    clip_id=f"clip-ai-{tag}-master",
+                SoundClip(
+                    clip_id=bed_cid,
                     asset_id=master_rec["asset_id"],
-                    start_ms=0,
-                    in_ms=0,
-                    out_ms=audio_out_ms,
-                    volume=0.58 if source_audio_clips else 1.0,
-                    fade_in_ms=0,
-                    fade_out_ms=min(120, audio_out_ms // 5),
+                    start_sample=0,
+                    source_sample=0,
+                    sample_count=audio_smp,
+                    volume=0.62 if dial_clips else 1.0,
+                    bus_role="music",
+                    duck_under_dialogue_db=plan.audio.duck_music_under_dialogue_db if dial_clips else 0.0,
+                    fade_out_ms=min(220, int((audio_smp * 1000 / SAMPLE_RATE) // 5)),
                 )
             )
-    audio_tracks.append(AudioTrack(track_id="a1", clips=bed_clips))
-    if source_audio_clips:
-        audio_tracks.append(AudioTrack(track_id="source-audio", clips=source_audio_clips))
+            decisions.append(ClipPurpose(clip_id=bed_cid, purpose="Mastered -14 LUFS music/ambience bed (dialogue sidechain ducked)"))
+
+    sfx_clips: list[SoundClip] = []
+    for c_idx, cue in enumerate(artifacts.sfx_cues[:6]):
+        srec = sfx_asset_cache.get(str(cue.audio_path))
+        if not srec:
+            continue
+        max_sfx_smp = floor(float(srec["duration_seconds"]) * SAMPLE_RATE) - 240
+        s_smp = max(0, min(total_samples - 4800, round(cue.start_ms * SAMPLE_RATE / 1000)))
+        avail_tl = total_samples - s_smp
+        take_smp = min(max_sfx_smp, avail_tl, round(cue.duration_ms * SAMPLE_RATE / 1000))
+        if take_smp >= 4800:
+            sfx_cid = f"aud-ai-{tag}-sfx-{c_idx}"
+            sfx_clips.append(
+                SoundClip(
+                    clip_id=sfx_cid,
+                    asset_id=srec["asset_id"],
+                    start_sample=s_smp,
+                    source_sample=0,
+                    sample_count=take_smp,
+                    volume=cue.gain,
+                    bus_role="sfx",
+                    fade_in_ms=20,
+                    fade_out_ms=65,
+                )
+            )
+            decisions.append(ClipPurpose(clip_id=sfx_cid, purpose=cue.rationale[:175]))
+
+    audio_tracks: list[SoundTrack] = []
+    if bed_clips:
+        audio_tracks.append(SoundTrack(track_id="music_bed", clips=bed_clips))
+    if dial_clips:
+        audio_tracks.append(SoundTrack(track_id="dialogue", clips=dial_clips))
+    if sfx_clips:
+        audio_tracks.append(SoundTrack(track_id="sfx_stems", clips=sfx_clips))
+
+    video_tracks: list[Layer] = [Layer(track_id="base", clips=base_clips)]
+    if overlay_clips:
+        video_tracks.append(Layer(track_id="graphics_overlays", clips=overlay_clips))
 
     intent = payload.intent
-    profiles = {"preview": ("5M", "128k"), "standard": ("6M", "160k"), "high": ("10M", "192k")}
-    v_bitrate, a_bitrate = profiles[intent.render_quality_preset]
-    output = OutputProfile(
-        aspect_ratio=intent.aspect_ratio,
-        fps=FPS,
-        video_bitrate=v_bitrate,
-        audio_bitrate=a_bitrate,
-        prefer_qsv=payload.prefer_qsv,
-        audio_finish=False,
-        color_look=None,
-    )
-
+    out_w, out_h = aspect_size(intent.aspect_ratio, high_res=True)
     prod_meta = {
         "policy_version": AI_AUTONOMOUS_POLICY,
         "template_id": intent.template_id,
@@ -306,29 +468,56 @@ async def _materialize_plan_timeline(
         "concept": plan.creative_concept,
         "narrative_arc": plan.narrative_arc,
         "research_reference_principle": plan.research_reference_principle,
+        "target_audience_insight": plan.target_audience_insight,
         "director_provider": plan.director_provider,
         "director_model": plan.director_model,
         "ai_reasoning_active": plan.ai_reasoning_active,
         "vision_provider": intel.vision_provider,
         "vision_model": intel.vision_model,
         "engines_executed": artifacts.engines_executed,
+        "ocio_active": artifacts.ocio_active,
         "color_lut": plan.color.lut_filename,
         "audio_lufs": artifacts.audio_lufs_report,
         "audio_license_note": artifacts.audio_license_note,
         "motion_graphics": plan.motion_graphics.model_dump(mode="json"),
+        "components_executed": components_exec_log,
+        "sfx_cues": [c.cue_id for c in artifacts.sfx_cues],
         "storyboard": [s.model_dump(mode="json") for s in plan.shots],
     }
-    spec = TimelineSpec(
-        schema_version=TIMELINE_SCHEMA_VERSION,
-        output=output,
-        video_tracks=[VideoTrack(track_id="v1", clips=clips)],
+
+    spec = CompositionSpec(
+        schema_version="2.0",
+        output=Canvas(
+            width=out_w,
+            height=out_h,
+            frame_rate=FrameRate(numerator=FPS, denominator=1),
+            prefer_qsv=payload.prefer_qsv,
+        ),
+        video_tracks=video_tracks,
         audio_tracks=audio_tracks,
+        sub_compositions=sub_comps,
         metadata={"production_plan": prod_meta, "template_id": intent.template_id},
     )
+    comp_program = CompositionProgram(
+        schema_version="2.0",
+        composition=spec,
+        decisions=decisions,
+        creative_concept=plan.creative_concept[:320],
+        components_executed=components_exec_log,
+        coordinated_events=[
+            {"event": "sfx", "id": c.cue_id, "start_ms": c.start_ms} for c in artifacts.sfx_cues
+        ],
+    )
+    execution_rec = comp_program.execution_record() | {
+        "policy_version": AI_AUTONOMOUS_POLICY,
+        "production_plan": prod_meta,
+        "engines_executed": artifacts.engines_executed,
+    }
+
     timeline = timelines.create_timeline(
         project_id=ctx.project_id,
         name=f"AI Director — {plan.niche[:48]}",
-        sequence=spec,
+        composition=spec,
         timeline_id=timeline_id,
         actor=AI_AUTONOMOUS_POLICY,
     )
@@ -336,6 +525,7 @@ async def _materialize_plan_timeline(
         "artifacts": artifacts,
         "timeline": timeline,
         "total_ms": total_ms,
+        "execution_record": execution_rec,
     }
     return timeline, meta_bundle
 
@@ -358,10 +548,17 @@ def _build_acceptance_and_eval(
         technical="valid_production" if mode == "final" else "valid_preview",
         intelligence="ai_driven" if ai_ok else "degraded_local",
         creative="passed" if (ai_ok and critic_ok) else "pending",
+        operator_acceptance="pending_operator_review",
+        operator_authority_retained=True,
     ).model_dump(mode="json")
     creative_eval = {
         "state": "evaluated" if eval_report.ai_artistic_critique_active else "incomplete",
         "overall_score": eval_report.overall_score,
+        "dimension_scores": eval_report.dimension_scores,
+        "observations": eval_report.observations,
+        "editorial_contribution": eval_report.editorial_contribution,
+        "calibration_applied": eval_report.calibration_applied,
+        "operator_authority_retained": True,
         "evaluator_provider": eval_report.evaluator_provider,
         "critique_summary": eval_report.critique_summary,
         "weaknesses": eval_report.weaknesses,
@@ -378,7 +575,8 @@ def _build_acceptance_and_eval(
         "evidence": [
             "technical_render_inspection",
             "rendered_visual_change_times",
-            *(["multimodal_contact_sheet_critique"] if eval_report.ai_artistic_critique_active else []),
+            "editorial_execution_diff",
+            *(["multimodal_12panel_waveform_critique"] if eval_report.ai_artistic_critique_active else []),
         ],
         "missing": [] if eval_report.ai_artistic_critique_active else ["multimodal_creative_review"],
     }
@@ -485,6 +683,7 @@ async def _recover_existing_timeline(
         publish=True,
         preview_evidence=preview_a if mode == "final" else None,
         audio_mastering=audio_mastering,
+        production_execution={"policy_version": AI_AUTONOMOUS_POLICY, "production_plan": prod_meta},
         refinement_evidence=None,
         ai_acceptance=acceptance,
         ai_creative_evaluation=creative_eval,
@@ -566,6 +765,7 @@ async def run_autonomous_production(
         source_assets=verified_inputs,
         evidence=evidence,
         mode=mode,
+        ai_hub=ai_hub,
     )
 
     async def preview_progress(value: float, stage: str) -> None:
@@ -578,6 +778,7 @@ async def run_autonomous_production(
         spec_sha256=tl_a["spec_sha256"],
         mode="preview",
         publish=False,
+        production_execution=bundle_a.get("execution_record"),
         return_staged_path=True,
     )
     staged_a = Path(preview_a.pop("staged_path"))
@@ -590,6 +791,7 @@ async def run_autonomous_production(
         plan=plan_a,
         work_dir=ctx.temp_dir / "eval_a",
         ai_hub=ai_hub,
+        beats_s=bundle_a["artifacts"].beats_used_s,
     )
     _check_not_cancelled(ctx)
 
@@ -620,6 +822,7 @@ async def run_autonomous_production(
                 source_assets=verified_inputs,
                 evidence=evidence,
                 mode=mode,
+                ai_hub=ai_hub,
             )
             preview_b = await ctx.media_store.render_timeline(
                 replace(ctx, report_progress=preview_progress),
@@ -628,6 +831,7 @@ async def run_autonomous_production(
                 spec_sha256=tl_b["spec_sha256"],
                 mode="preview",
                 publish=False,
+                production_execution=bundle_b.get("execution_record"),
                 return_staged_path=True,
             )
             staged_b = Path(preview_b.pop("staged_path"))
@@ -637,40 +841,25 @@ async def run_autonomous_production(
                 plan=plan_b,
                 work_dir=ctx.temp_dir / "eval_b",
                 ai_hub=ai_hub if (time.monotonic() - t0) < 380.0 and ai_hub.requests_remaining > 0 else None,
+                beats_s=bundle_b["artifacts"].beats_used_s,
             )
             cand_b_score = eval_b.overall_score
-            # Accept Candidate B strictly when it is technically valid and avoids regressions.
-            no_regression = (
-                eval_b.technical_passed
-                and eval_b.black_frames_fraction <= eval_a.black_frames_fraction + 0.01
-                and eval_b.frozen_gaps_count <= eval_a.frozen_gaps_count + 1
+            select_b, refinement_evidence = compare_candidates_editorial(
+                eval_a=eval_a,
+                eval_b=eval_b,
+                original_timeline_id=original_timeline_id,
+                alternative_timeline_id=alternative_timeline_id,
+                original_sha=preview_a["sha256"],
+                alternative_sha=preview_b["sha256"],
+                trigger=eval_a.recommended_refinement,
             )
-            measurably_better = (
-                (not eval_a.technical_passed and eval_b.technical_passed)
-                or eval_b.overall_score > eval_a.overall_score
-                or (eval_b.overall_score == eval_a.overall_score and eval_b.black_frames_fraction < eval_a.black_frames_fraction)
-            )
-            if no_regression and measurably_better:
+            if select_b:
                 refined_selected = True
                 selected_tl = tl_b
                 selected_plan = plan_b
                 selected_bundle = bundle_b
                 selected_eval = eval_b
                 selected_preview = preview_b
-                decision = "selected_refined_reedit"
-            else:
-                decision = "preserved_original_no_improvement"
-
-            refinement_evidence = {
-                "original_timeline_id": original_timeline_id,
-                "alternative_timeline_id": alternative_timeline_id,
-                "selected_timeline_id": selected_tl["timeline_id"],
-                "original_preview_sha256": preview_a["sha256"],
-                "alternative_preview_sha256": preview_b["sha256"],
-                "decision": decision,
-                "refinement_trigger": eval_a.recommended_refinement,
-                "scores": {"original": eval_a.overall_score, "refined": eval_b.overall_score},
-            }
         except WorkerError:
             refinement_evidence = None
 
@@ -716,6 +905,7 @@ async def run_autonomous_production(
         publish=True,
         preview_evidence=selected_preview if mode == "final" else None,
         audio_mastering=audio_mastering,
+        production_execution=selected_bundle.get("execution_record"),
         refinement_evidence=refinement_evidence,
         ai_acceptance=acceptance,
         ai_creative_evaluation=creative_eval,

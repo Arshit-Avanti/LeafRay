@@ -248,6 +248,8 @@ class AutonomousRunCoordinator(QObject):
                 decisions.append(
                     f"Creative evaluation passed ({score}/100)" if isinstance(score, int) else "Creative evaluation passed"
                 )
+            if acceptance.get("operator_acceptance") == "pending_operator_review":
+                decisions.append("Pending operator creative acceptance")
             if acceptance.get("intelligence") == "ai_driven" and isinstance(result.get("production_plan"), dict):
                 niche = result["production_plan"].get("niche")
                 if niche:

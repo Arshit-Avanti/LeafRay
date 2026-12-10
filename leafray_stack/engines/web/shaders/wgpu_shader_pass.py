@@ -94,14 +94,29 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 """
 
 
-def run_wgsl_filmic_pass(
+def run_custom_wgsl_compute(
+    rgba_uint8: np.ndarray,
+    wgsl_code: str,
+    *,
+    p0: float = 0.25,
+    p1: float = 0.25,
+    p2: float = 0.25,
+    p3: float = 0.25,
+    time_s: float = 0.5,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Compile and execute an arbitrary validated WGSL compute shader on Vulkan/WebGPU."""
+    return _dispatch_wgsl_kernel(
+        rgba_uint8,
+        wgsl_code=wgsl_code,
+        param_bytes=struct.pack("<IIfffff4x", rgba_uint8.shape[1], rgba_uint8.shape[0], p0, p1, p2, p3, time_s),
+    )
+
+
+def _dispatch_wgsl_kernel(
     rgba_uint8: np.ndarray,
     *,
-    grain_amp: float = 0.035,
-    aberration_px: float = 2.0,
-    halation_strength: float = 0.28,
-    vignette_strength: float = 0.22,
-    time_s: float = 0.5,
+    wgsl_code: str,
+    param_bytes: bytes,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Execute WGSL compute shader on GPU/software adapter over RGBA uint8 image."""
     h, w, c = rgba_uint8.shape
@@ -113,13 +128,12 @@ def run_wgsl_filmic_pass(
     flat_u32 = np.ascontiguousarray(rgba_uint8).view(np.uint32).reshape(-1)
     n_bytes = flat_u32.nbytes
 
-    param_bytes = struct.pack("<IIfffff4x", w, h, grain_amp, aberration_px, halation_strength, vignette_strength, time_s)
     buf_params = device.create_buffer_with_data(data=param_bytes, usage=wgpu.BufferUsage.UNIFORM)
     buf_src = device.create_buffer_with_data(data=flat_u32, usage=wgpu.BufferUsage.STORAGE)
     buf_dst = device.create_buffer(size=n_bytes, usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
     buf_read = device.create_buffer(size=n_bytes, usage=wgpu.BufferUsage.MAP_READ | wgpu.BufferUsage.COPY_DST)
 
-    shader = device.create_shader_module(code=WGSL_FILMIC_POST)
+    shader = device.create_shader_module(code=wgsl_code)
     bgl = device.create_bind_group_layout(entries=[
         {"binding": 0, "visibility": wgpu.ShaderStage.COMPUTE, "buffer": {"type": wgpu.BufferBindingType.uniform}},
         {"binding": 1, "visibility": wgpu.ShaderStage.COMPUTE, "buffer": {"type": wgpu.BufferBindingType.read_only_storage}},
@@ -148,3 +162,18 @@ def run_wgsl_filmic_pass(
     buf_read.unmap()
     info = dict(adapter.info)
     return out, {"adapter": info.get("device", "unknown"), "backend": info.get("backend_type", "wgpu")}
+
+
+def run_wgsl_filmic_pass(
+    rgba_uint8: np.ndarray,
+    *,
+    grain_amp: float = 0.035,
+    aberration_px: float = 2.0,
+    halation_strength: float = 0.28,
+    vignette_strength: float = 0.22,
+    time_s: float = 0.5,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Execute WGSL compute filmic optical pass on Vulkan/WebGPU adapter."""
+    h, w, _ = rgba_uint8.shape
+    param_bytes = struct.pack("<IIfffff4x", w, h, grain_amp, aberration_px, halation_strength, vignette_strength, time_s)
+    return _dispatch_wgsl_kernel(rgba_uint8, wgsl_code=WGSL_FILMIC_POST, param_bytes=param_bytes)

@@ -1,8 +1,13 @@
-"""Technical QC + Multimodal Creative Quality Evaluator & Bounded Refiner.
+"""Honest Editorial Quality Evaluator, Reference Critic & Structural Refiner.
 
-Strictly uses Gemini 3.8 Flash for multimodal contact-sheet inspection (escalating to
-Antigravity CLI if unavailable); honestly distinguishes classical technical verification
-from artistic AI critique when both AI providers are unavailable.
+Measures actual *editorial contribution* (pacing compression, temporal re-cuts, camera choreography,
+OCIO/WGSL/LUT color transformation, sound/SFX/dialogue mixing, and graphic craft) against raw
+source footage rather than source beauty or clean encoding alone.
+
+Enforces dense 12-panel labeled chronological filmstrips + audio waveform/cut plots, structured
+6-dimension rubrics, mandatory time-coded observations, anti-rubber-stamp caps preventing
+unearned 90+ ratings, meaningful Candidate A vs B structural comparisons, and explicit preservation
+of final operator creative acceptance authority.
 """
 
 from __future__ import annotations
@@ -10,15 +15,27 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+import statistics
 import subprocess
 from typing import Any
 
 from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg
 
 from .ai_provider import AIProviderHub
-from .research_director import AutonomousProductionPlan
+from .research_director import AutonomousProductionPlan, MotionGraphicDecision, ShotPlan
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+
+ALLOWED_REFINEMENTS = (
+    "none",
+    "lift_exposure_and_lut",
+    "trim_tail_tighter",
+    "soften_vignette",
+    "reposition_overlay_safe_zone",
+    "tighten_pacing_and_recut",
+    "reposition_or_upgrade_graphics",
+    "enhance_sfx_and_jl_bridges",
+)
 
 
 @dataclass
@@ -30,31 +47,43 @@ class EvaluationReport:
     true_peak_dbtp: float
     black_frames_fraction: float
     frozen_gaps_count: int
-    overall_score: int  # 0-100
+    overall_score: int  # 0-100 calibrated editorial contribution score
     ai_artistic_critique_active: bool
     critique_summary: str
     weaknesses: list[str] = field(default_factory=list)
-    recommended_refinement: str = "none"  # "none" | "lift_exposure_and_lut" | "trim_tail_tighter" | "soften_vignette" | "reposition_overlay_safe_zone"
+    recommended_refinement: str = "none"
     evaluator_provider: str = "classical_technical_only"
     contact_sheet_path: str = ""
+    dimension_scores: dict[str, int] = field(default_factory=dict)
+    observations: list[dict[str, Any]] = field(default_factory=list)
+    editorial_contribution: dict[str, Any] = field(default_factory=dict)
+    calibration_applied: list[str] = field(default_factory=list)
+    operator_authority_retained: bool = True
 
 
-_TECH_QC_SCRIPT = r'''
-import json, pathlib, sys
-import av, cv2, numpy as np, pyloudnorm as pyln, soundfile as sf
+_TECH_AND_FILMSTRIP_SCRIPT = r'''
+import json, pathlib, subprocess, sys
+import av, cv2, librosa, numpy as np, pyloudnorm as pyln, soundfile as sf
 sys.path.insert(0, sys.argv[2])
-from leafray_stack.engines.python import resolve_ffmpeg
+from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg
 
-mp4 = pathlib.Path(sys.argv[1])
-wav_tmp = mp4.with_suffix(".eval_audio.wav")
+cfg = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+mp4 = pathlib.Path(cfg["video_path"])
+sheet_out = pathlib.Path(cfg["sheet_path"])
+audio_prev_out = pathlib.Path(cfg["audio_preview_wav"])
+cut_times_s = [float(x) for x in cfg.get("cut_times_s", [])]
+beats_s = [float(x) for x in cfg.get("beats_s", [])]
 ffmpeg = resolve_ffmpeg()
 
+wav_tmp = mp4.with_suffix(".eval_audio.wav")
 lufs = -70.0
 peak_dbtp = -70.0
+onsets_s = []
+wave_vals = None
 try:
-    ok = __import__("subprocess").run(
+    ok = subprocess.run(
         [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(mp4), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(wav_tmp)],
-        capture_output=True
+        capture_output=True, **SAFE_SUBPROCESS_KWARGS
     ).returncode == 0
     if ok and wav_tmp.is_file():
         y, sr = sf.read(str(wav_tmp), dtype="float32", always_2d=True)
@@ -62,6 +91,15 @@ try:
             meter = pyln.Meter(sr)
             lufs = float(meter.integrated_loudness(y))
             peak_dbtp = float(20.0 * np.log10(max(1e-7, float(np.max(np.abs(y))))))
+            mono = y.mean(axis=1)
+            wave_vals = mono
+            on_f = librosa.onset.onset_detect(y=mono[::3], sr=sr // 3)
+            onsets_s = [round(float(t), 3) for t in librosa.frames_to_time(on_f, sr=sr // 3)[:32]]
+        # Export compact <= 1MB audio snippet for AI multimodal review
+        subprocess.run(
+            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-t", "8.0", "-i", str(wav_tmp), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(audio_prev_out)],
+            capture_output=True, **SAFE_SUBPROCESS_KWARGS
+        )
 finally:
     wav_tmp.unlink(missing_ok=True)
 
@@ -72,23 +110,78 @@ black_count = 0
 frozen_gaps = 0
 prev_small = None
 lumas = []
+flow_energy = []
+sampled_for_grid = {}
+total_est = int(vstream.frames or 0)
+if total_est <= 0 and container.duration:
+    total_est = max(12, int(round(float(container.duration / av.time_base) * float(vstream.average_rate or 30))))
+
+# Capture 12 chronological frames evenly spaced across duration
+target_indices = sorted({min(max(0, total_est - 1), int(round(i * max(1, total_est - 1) / 11))) for i in range(12)})
+
 for frame in container.decode(video=0):
+    arr_bgr = frame.to_ndarray(format="bgr24")
+    if frame_count in target_indices or (len(sampled_for_grid) < 12 and frame_count % max(1, total_est // 12) == 0):
+        ts_s = float(frame.pts * vstream.time_base) if frame.pts is not None else (frame_count / float(vstream.average_rate or 30))
+        tile = cv2.resize(arr_bgr, (360, max(2, int(round(arr_bgr.shape[0] * 360 / arr_bgr.shape[1])))), interpolation=cv2.INTER_AREA)
+        cv2.rectangle(tile, (0, 0), (360, 22), (10, 12, 16), -1)
+        near_cut = any(abs(ts_s - ct) <= 0.35 for ct in cut_times_s)
+        tag = " [CUT]" if near_cut else ""
+        cv2.putText(tile, f"t={ts_s:.2f}s{tag}", (8, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (95, 220, 160) if near_cut else (238, 240, 245), 1, cv2.LINE_AA)
+        sampled_for_grid[frame_count] = tile
+    if frame_count % 4 == 0:
+        gray = cv2.cvtColor(arr_bgr, cv2.COLOR_BGR2GRAY)
+        small = cv2.resize(gray, (96, 54), interpolation=cv2.INTER_AREA)
+        m = float(small.mean() / 255.0)
+        lumas.append(m)
+        if m < 0.04:
+            black_count += 1
+        if prev_small is not None:
+            diff = float(np.mean(np.abs(small.astype(np.float32) - prev_small.astype(np.float32))))
+            flow_energy.append(diff)
+            if diff < 0.14:
+                frozen_gaps += 1
+        prev_small = small
     frame_count += 1
-    if frame_count % 4 != 0:
-        continue
-    arr = frame.to_ndarray(format="gray")
-    small = cv2.resize(arr, (96, 54), interpolation=cv2.INTER_AREA)
-    m = float(small.mean() / 255.0)
-    lumas.append(m)
-    if m < 0.04:
-        black_count += 1
-    if prev_small is not None:
-        diff = float(np.mean(np.abs(small.astype(np.float32) - prev_small.astype(np.float32))))
-        if diff < 0.15:
-            frozen_gaps += 1
-    prev_small = small
+
 dur_s = float(container.duration / av.time_base) if container.duration else (frame_count / float(vstream.average_rate or 30))
 container.close()
+
+# Assemble crisp 4x3 contact sheet + bottom audio/cut timeline bar
+tiles = [sampled_for_grid[k] for k in sorted(sampled_for_grid.keys())][:12]
+if tiles:
+    th, tw = tiles[0].shape[:2]
+    while len(tiles) < 12:
+        tiles.append(np.full((th, tw, 3), (12, 14, 18), dtype=np.uint8))
+    rows = [np.hstack(tiles[r*4:(r+1)*4]) for r in range(3)]
+    grid_img = np.vstack(rows)
+    gw = grid_img.shape[1]
+    bar_h = 110
+    bar = np.full((bar_h, gw, 3), (16, 19, 25), dtype=np.uint8)
+    if wave_vals is not None and len(wave_vals) > gw:
+        step = max(1, len(wave_vals) // gw)
+        for x in range(gw):
+            seg = wave_vals[x*step:(x+1)*step]
+            if len(seg) > 0:
+                amp = min(1.0, float(np.max(np.abs(seg))) * 1.8)
+                hb = max(1, int(amp * (bar_h // 2 - 16)))
+                cv2.line(bar, (x, bar_h//2 - hb), (x, bar_h//2 + hb), (105, 185, 240), 1)
+    for bs in beats_s:
+        bx = int((bs / max(0.5, dur_s)) * gw)
+        if 0 <= bx < gw:
+            cv2.line(bar, (bx, bar_h - 18), (bx, bar_h), (80, 140, 95), 1)
+    for ct in cut_times_s:
+        cx = int((ct / max(0.5, dur_s)) * gw)
+        if 0 <= cx < gw:
+            cv2.line(bar, (cx, 18), (cx, bar_h - 4), (45, 220, 145), 2)
+    cv2.putText(bar, f"AUDIO & CUT SYNC | dur={dur_s:.2f}s | LUFS={lufs:.1f} | cuts={len(cut_times_s)} | onsets={len(onsets_s)}", (10, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (230, 236, 244), 1, cv2.LINE_AA)
+    cv2.imwrite(str(sheet_out), np.vstack([grid_img, bar]), [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+
+beat_deltas_ms = []
+if beats_s and cut_times_s:
+    for ct in cut_times_s[1:]:
+        nearest = min(beats_s, key=lambda b: abs(b - ct))
+        beat_deltas_ms.append(round(abs(nearest - ct) * 1000.0, 1))
 
 black_frac = black_count / max(1, len(lumas))
 print(json.dumps({
@@ -96,10 +189,15 @@ print(json.dumps({
     "frame_count": frame_count,
     "duration_s": round(dur_s, 3),
     "mean_luma": round(float(np.mean(lumas)) if lumas else 0.0, 3),
+    "luma_std": round(float(np.std(lumas)) if lumas else 0.0, 3),
+    "avg_frame_motion_diff": round(float(np.mean(flow_energy)) if flow_energy else 0.0, 3),
     "integrated_lufs": round(lufs, 2),
     "true_peak_dbtp": round(peak_dbtp, 2),
     "black_frames_fraction": round(black_frac, 4),
     "frozen_gaps_count": int(frozen_gaps),
+    "luma_samples_count": len(lumas),
+    "avg_cut_beat_delta_ms": round(float(np.mean(beat_deltas_ms)), 1) if beat_deltas_ms else None,
+    "audio_preview_ready": audio_prev_out.is_file() and audio_prev_out.stat().st_size <= 1_800_000,
 }))
 '''
 
@@ -109,15 +207,155 @@ def _eval_schema() -> dict[str, Any]:
         "type": "object",
         "properties": {
             "overall_score": {"type": "integer"},
+            "dimension_scores": {
+                "type": "object",
+                "properties": {
+                    "narrative_and_hook_craft": {"type": "integer"},
+                    "pacing_and_rhythm_contribution": {"type": "integer"},
+                    "editorial_visual_craft": {"type": "integer"},
+                    "typography_and_graphic_integration": {"type": "integer"},
+                    "audiovisual_and_sfx_sync": {"type": "integer"},
+                    "concept_and_reference_alignment": {"type": "integer"},
+                },
+            },
+            "observations": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "timestamp_s": {"type": "number"},
+                        "area": {"type": "string"},
+                        "finding": {"type": "string"},
+                    },
+                    "required": ["timestamp_s", "area", "finding"],
+                },
+            },
             "critique_summary": {"type": "string"},
             "weaknesses": {"type": "array", "items": {"type": "string"}},
-            "recommended_refinement": {
-                "type": "string",
-                "enum": ["none", "lift_exposure_and_lut", "trim_tail_tighter", "soften_vignette", "reposition_overlay_safe_zone"],
-            },
+            "recommended_refinement": {"type": "string", "enum": list(ALLOWED_REFINEMENTS)},
         },
         "required": ["overall_score", "critique_summary", "weaknesses", "recommended_refinement"],
     }
+
+
+def _compute_editorial_contribution(plan: AutonomousProductionPlan, tech: dict[str, Any]) -> dict[str, Any]:
+    shots = getattr(plan, "shots", []) or []
+    source_assets = {getattr(s, "asset_id", i) for i, s in enumerate(shots)}
+    raw_source_count = max(1, len(source_assets))
+    edit_shot_count = len(shots)
+    durs_s = [
+        max(0.5, (getattr(s, "out_ms", 2500) - getattr(s, "in_ms", 0)) / 1000.0 / max(0.25, getattr(s, "speed_factor", 1.0)))
+        for s in shots
+    ]
+    avg_dur = round(sum(durs_s) / max(1, len(durs_s)), 2)
+    dur_std = round(statistics.pstdev(durs_s), 2) if len(durs_s) >= 2 else 0.0
+    non_hard_transitions = sum(1 for s in shots[1:] if getattr(s, "transition_in", "hard_cut") != "hard_cut")
+    zoom_or_speed = sum(
+        1
+        for s in shots
+        if abs(getattr(s, "push_in_zoom", 1.0) - 1.0) > 0.015 or abs(getattr(s, "speed_factor", 1.0) - 1.0) > 0.05
+    )
+    sfx_count = sum(1 for s in shots if getattr(s, "sfx_cue", "none") != "none")
+    bridge_count = sum(1 for s in shots if getattr(s, "audio_bridge", "none") != "none")
+    motion_layers = getattr(plan, "motion_layers", None) or (
+        [plan.motion_graphics] if getattr(getattr(plan, "motion_graphics", None), "enabled", False) else []
+    )
+    motion_plate_count = sum(1 for ml in motion_layers if getattr(ml, "enabled", False))
+    lut_intensity = float(getattr(getattr(plan, "color", None), "lut_intensity", 0.0))
+
+    techniques_used = 0
+    if edit_shot_count > raw_source_count or (avg_dur <= 3.6 and edit_shot_count >= 2):
+        techniques_used += 1
+    if non_hard_transitions >= 1:
+        techniques_used += 1
+    if zoom_or_speed >= 1:
+        techniques_used += 1
+    if motion_plate_count >= 1:
+        techniques_used += 1
+    if sfx_count >= 1 or bridge_count >= 1:
+        techniques_used += 1
+    if lut_intensity >= 0.20:
+        techniques_used += 1
+
+    return {
+        "unique_visual_sources": raw_source_count,
+        "edit_shot_count": edit_shot_count,
+        "avg_shot_duration_s": avg_dur,
+        "shot_duration_variety_std_s": dur_std,
+        "non_hard_transitions": non_hard_transitions,
+        "dynamic_zoom_or_speed_shots": zoom_or_speed,
+        "motion_plates_active": motion_plate_count,
+        "sfx_cues_scheduled": sfx_count,
+        "audio_jl_bridges": bridge_count,
+        "lut_intensity": round(lut_intensity, 2),
+        "editorial_techniques_count": techniques_used,
+        "avg_cut_beat_delta_ms": tech.get("avg_cut_beat_delta_ms"),
+    }
+
+
+def _calibrate_editorial_score(
+    *,
+    raw_score: int,
+    dim_scores: dict[str, int],
+    observations: list[dict[str, Any]],
+    weaknesses: list[str],
+    rec_fix: str,
+    contrib: dict[str, Any],
+    tech: dict[str, Any],
+) -> tuple[int, list[str], str, list[str]]:
+    """Prevent unsupported 90+ scores and measure real editorial contribution vs raw playback."""
+    score = max(0, min(100, int(raw_score)))
+    cal_notes: list[str] = []
+    out_weak = list(weaknesses)
+    out_fix = rec_fix
+
+    if dim_scores:
+        weighted = round(sum(max(0, min(100, v)) for v in dim_scores.values()) / max(1, len(dim_scores)))
+        if score > weighted + 6:
+            score = weighted + 4
+            cal_notes.append(f"Clamped inflated overall score ({raw_score}) near dimension mean ({weighted}).")
+        low_dims = [k for k, v in dim_scores.items() if v < 74]
+        if len(low_dims) >= 2 and score > 82:
+            score = 82
+            cal_notes.append(f"Capped <=82 because {len(low_dims)} rubric dimensions scored <74: {', '.join(low_dims)}.")
+
+    # Anti-rubber-stamp check against minimal 1:1 raw slideshow playback
+    if (
+        contrib["edit_shot_count"] <= contrib["unique_visual_sources"]
+        and contrib["motion_plates_active"] == 0
+        and contrib["sfx_cues_scheduled"] == 0
+        and contrib["dynamic_zoom_or_speed_shots"] == 0
+    ):
+        if score > 72:
+            score = 72
+            cal_notes.append("Anti-rubber-stamp cap (<=72): 1:1 static assembly with minimal editorial intervention.")
+        msg = "Minimal editorial contribution: 1-cut-per-source playback lacks multi-beat pacing, graphics, and sound design."
+        if msg not in out_weak:
+            out_weak.append(msg)
+        if out_fix == "none":
+            out_fix = "tighten_pacing_and_recut"
+
+    # Guard against unsupported 90+ claims lacking high multi-technique craft or concrete observations
+    if score >= 90 and (contrib["editorial_techniques_count"] < 4 or not observations):
+        score = min(score, 84)
+        cal_notes.append("Capped <90: exceptional rating requires >=4 active editorial techniques and time-coded observations.")
+
+    luma_count = int(tech.get("luma_samples_count", 0) or 0)
+    frozen_cnt = int(tech.get("frozen_gaps_count", 0) or 0)
+    frozen_ratio = (frozen_cnt / max(1, luma_count)) if luma_count > 0 else 0.0
+    if (frozen_cnt > 18 or frozen_ratio > 0.68) and score > 78:
+        score = 78
+        cal_notes.append(f"Capped <=78 due to sustained static/frozen playback ({frozen_cnt} gaps, ratio={frozen_ratio:.2f}).")
+        if "Near-static visual intervals linger too long without cutting or framing motion." not in out_weak:
+            out_weak.append("Near-static visual intervals linger too long without cutting or framing motion.")
+        if out_fix == "none":
+            out_fix = "tighten_pacing_and_recut"
+
+    if not tech.get("strict_decode_ok", True) or tech.get("black_frames_fraction", 0.0) >= 0.08:
+        score = min(score, 52)
+        cal_notes.append("Hard technical cap <=52 due to decode or black-frame fault.")
+
+    return score, out_weak[:6], out_fix, cal_notes
 
 
 def evaluate_rendered_video(
@@ -126,29 +364,46 @@ def evaluate_rendered_video(
     plan: AutonomousProductionPlan,
     work_dir: Path,
     ai_hub: AIProviderHub | None = None,
+    beats_s: list[float] | None = None,
+    multimodal_authorized: bool = True,
 ) -> EvaluationReport:
-    """Run strict technical verification + AI creative quality evaluation."""
+    """Run strict technical verification + dense 12-panel filmstrip & audio-synced editorial critique."""
     work_dir.mkdir(parents=True, exist_ok=True)
     qc_script = work_dir / "eval_qc.py"
-    qc_script.write_text(_TECH_QC_SCRIPT, encoding="utf-8")
-    proc = subprocess.run([str(PY_ENV_PYTHON), "-B", str(qc_script), str(video_path), str(_REPO_ROOT)], capture_output=True, text=True, timeout=90, **SAFE_SUBPROCESS_KWARGS)
+    qc_cfg = work_dir / "eval_qc_cfg.json"
+    sheet = work_dir / f"{video_path.stem}_eval_sheet.jpg"
+    audio_prev = work_dir / f"{video_path.stem}_eval_audio_prev.wav"
+
+    # Estimate cut timestamps cleanly from plan shots
+    cut_times_s: list[float] = [0.0]
+    t_acc = 0.0
+    for idx, sh in enumerate(getattr(plan, "shots", []) or []):
+        dur_s = max(0.6, (getattr(sh, "out_ms", 2500) - getattr(sh, "in_ms", 0)) / 1000.0 / max(0.25, getattr(sh, "speed_factor", 1.0)))
+        if idx > 0:
+            t_acc = max(0.0, t_acc - (getattr(sh, "transition_ms", 0) / 1000.0))
+            cut_times_s.append(round(t_acc, 3))
+        t_acc += dur_s
+
+    qc_cfg.write_text(
+        json.dumps(
+            {
+                "video_path": str(video_path),
+                "sheet_path": str(sheet),
+                "audio_preview_wav": str(audio_prev),
+                "cut_times_s": cut_times_s,
+                "beats_s": beats_s or [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    qc_script.write_text(_TECH_AND_FILMSTRIP_SCRIPT, encoding="utf-8")
+    proc = subprocess.run(
+        [str(PY_ENV_PYTHON), "-B", str(qc_script), str(qc_cfg), str(_REPO_ROOT)],
+        capture_output=True, text=True, timeout=90, **SAFE_SUBPROCESS_KWARGS,
+    )
     if proc.returncode != 0:
         raise RuntimeError(f"Technical QC failed: {proc.stderr[:300]}")
     tech = json.loads(proc.stdout)
-
-    sheet = work_dir / f"{video_path.stem}_eval_sheet.png"
-    dur = max(2.0, float(tech["duration_s"]))
-    subprocess.run(
-        [
-            resolve_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
-            "-i", str(video_path),
-            "-vf", f"fps=6/{dur:.3f},scale=480:-1,tile=3x2",
-            "-frames:v", "1", "-update", "1", str(sheet),
-        ],
-        check=True,
-        timeout=30,
-        **SAFE_SUBPROCESS_KWARGS,
-    )
 
     tech_ok = (
         tech["strict_decode_ok"]
@@ -157,52 +412,93 @@ def evaluate_rendered_video(
         and tech["true_peak_dbtp"] <= -0.5
     )
 
-    score = 78 if tech_ok else 45
+    contrib = _compute_editorial_contribution(plan, tech)
+    # Deterministic honest base score reflecting editorial techniques rather than raw clip beauty
+    base_score = 54 + min(24, contrib["editorial_techniques_count"] * 4) if tech_ok else 44
     summary = (
         f"Technical verification {'PASSED' if tech_ok else 'FAILED'} "
-        f"({tech['duration_s']}s, {tech['integrated_lufs']} LUFS, {tech['true_peak_dbtp']} dBTP, luma={tech['mean_luma']}); "
-        "AI artistic visual review unavailable."
+        f"({tech['duration_s']}s, {tech['integrated_lufs']} LUFS, {tech['true_peak_dbtp']} dBTP, "
+        f"techniques={contrib['editorial_techniques_count']}/6); AI editorial critique unavailable."
     )
     weaknesses: list[str] = []
     if tech["mean_luma"] < 0.24:
-        weaknesses.append("Rendered frames appear slightly dark.")
+        weaknesses.append("Rendered frames appear underexposed.")
     if tech["black_frames_fraction"] >= 0.08:
         weaknesses.append("Excessive near-black frames detected.")
     if tech["frozen_gaps_count"] > 4:
-        weaknesses.append("Static/frozen low-motion segments detected.")
+        weaknesses.append("Static low-motion intervals detected.")
+    if contrib["edit_shot_count"] <= contrib["unique_visual_sources"] and contrib["unique_visual_sources"] >= 2:
+        weaknesses.append("Sequential 1-shot-per-source pacing underutilizes secondary moments.")
 
-    rec_fix = "lift_exposure_and_lut" if tech["mean_luma"] < 0.22 else "none"
+    rec_fix = (
+        "lift_exposure_and_lut" if tech["mean_luma"] < 0.22
+        else ("tighten_pacing_and_recut" if weaknesses and contrib["editorial_techniques_count"] < 3 else "none")
+    )
     provider = "classical_technical_only"
     ai_active = False
+    dim_scores: dict[str, int] = {}
+    observations: list[dict[str, Any]] = []
+    cal_notes: list[str] = []
 
     if ai_hub is not None and sheet.is_file():
         prompt = (
-            "You are LeafRay's Chief Film & Motion Quality Critic.\n"
-            "Inspect the attached 3x2 chronological contact sheet from the rendered edit.\n"
+            "You are LeafRay's Hostile Senior Post-Production Supervisor & Quality Critic.\n"
+            "Do NOT praise source footage beauty or basic H.264/AAC encoding! Score ONLY actual EDITORIAL CONTRIBUTION vs raw clips.\n"
+            "Inspect the attached 12-panel 4x3 chronological contact sheet ([CUT] labels mark cut frames, bottom bar shows audio waveform, cut lines, and music beats) and compressed audio mix when present.\n"
             f"Concept: {plan.creative_concept}\n"
+            f"Reference Principle: {getattr(plan, 'research_reference_principle', '')}\n"
             f"Motion Overlay Safe Zone: {plan.motion_graphics.safe_zone}, Headline: {plan.motion_graphics.headline!r}\n"
-            f"Measured Technical Telemetry: duration={tech['duration_s']}s, luma={tech['mean_luma']}, "
-            f"LUFS={tech['integrated_lufs']}, peak={tech['true_peak_dbtp']} dBTP, black={tech['black_frames_fraction']}.\n"
-            "Evaluate temporal visual progression across the 6 panels, framing, color/lighting cohesion, typography placement/contrast, and recommend at most ONE actionable fix if needed."
+            f"Measured Editorial Contribution vs Raw Sources:\n{json.dumps(contrib)}\n"
+            f"Measured QC Telemetry: duration={tech['duration_s']}s, luma={tech['mean_luma']}, "
+            f"avg_motion={tech.get('avg_frame_motion_diff')}, LUFS={tech['integrated_lufs']}, peak={tech['true_peak_dbtp']} dBTP, frozen_gaps={tech['frozen_gaps_count']}.\n"
+            "You MUST provide specific time-coded observations and honest actionable weaknesses/refinements if pacing, graphics, color, audio sync, or transitions lag.\n"
+            "Do NOT hand out 90+ scores lightly; only genuine broadcast-grade multi-layer storytelling earns 86+."
         )
+        audio_list = [audio_prev] if tech.get("audio_preview_ready") and audio_prev.is_file() else None
         res = ai_hub.request_structured(
             task_kind="multimodal_creative_evaluation",
             prompt=prompt,
             schema=_eval_schema(),
             image_paths=[sheet],
+            audio_paths=audio_list,
             prefer_antigravity=False,
-            max_output_tokens=900,
+            effort="medium",
+            multimodal_authorized=multimodal_authorized,
+            max_output_tokens=1600,
             temperature=0.2,
         )
         if res.ok and res.is_real_ai and res.payload:
             ai_active = True
             provider = f"{res.provider} ({res.model})"
-            score = max(0, min(100, int(res.payload.get("overall_score", score))))
+            raw_score = int(res.payload.get("overall_score", base_score))
             summary = str(res.payload.get("critique_summary") or summary)
             weaknesses = [str(w) for w in (res.payload.get("weaknesses") or weaknesses)][:6]
             cand_fix = str(res.payload.get("recommended_refinement") or "none")
-            if cand_fix in ("none", "lift_exposure_and_lut", "trim_tail_tighter", "soften_vignette", "reposition_overlay_safe_zone"):
+            if cand_fix in ALLOWED_REFINEMENTS:
                 rec_fix = cand_fix
+            raw_dims = res.payload.get("dimension_scores") or {}
+            if isinstance(raw_dims, dict):
+                dim_scores = {
+                    str(k): max(0, min(100, int(v)))
+                    for k, v in raw_dims.items()
+                    if isinstance(v, (int, float))
+                }
+            for obs in (res.payload.get("observations") or [])[:8]:
+                if isinstance(obs, dict) and "finding" in obs:
+                    observations.append({
+                        "timestamp_s": round(float(obs.get("timestamp_s", 0.0)), 2),
+                        "area": str(obs.get("area") or "editorial")[:48],
+                        "finding": str(obs.get("finding") or "")[:200],
+                    })
+            base_score, weaknesses, rec_fix, cal_notes = _calibrate_editorial_score(
+                raw_score=raw_score,
+                dim_scores=dim_scores,
+                observations=observations,
+                weaknesses=weaknesses,
+                rec_fix=rec_fix,
+                contrib=contrib,
+                tech=tech,
+            )
         else:
             weaknesses.append(f"AI visual critic unavailable ({res.error_detail[:100]}).")
 
@@ -214,48 +510,177 @@ def evaluate_rendered_video(
         true_peak_dbtp=tech["true_peak_dbtp"],
         black_frames_fraction=tech["black_frames_fraction"],
         frozen_gaps_count=tech["frozen_gaps_count"],
-        overall_score=score,
+        overall_score=base_score,
         ai_artistic_critique_active=ai_active,
         critique_summary=summary,
         weaknesses=weaknesses,
         recommended_refinement=rec_fix,
         evaluator_provider=provider,
         contact_sheet_path=str(sheet),
+        dimension_scores=dim_scores,
+        observations=observations,
+        editorial_contribution=contrib,
+        calibration_applied=cal_notes,
+        operator_authority_retained=True,
     )
 
 
 def apply_bounded_refinement(plan: AutonomousProductionPlan, eval_report: EvaluationReport) -> tuple[AutonomousProductionPlan, bool]:
-    """Apply at most one bounded within-project refinement step (zero cross-project RSI)."""
+    """Apply structural within-project editorial refinement (zero cross-project RSI)."""
     fix = eval_report.recommended_refinement
-    if fix == "none" and eval_report.overall_score >= 74 and eval_report.technical_passed:
+    if fix == "none" and eval_report.overall_score >= 80 and eval_report.technical_passed:
         return plan, False
+
     updated = plan.model_copy(deep=True)
     if fix == "lift_exposure_and_lut":
         updated.color.lut_intensity = max(0.28, updated.color.lut_intensity - 0.12)
         updated.color.contrast_boost = max(1.00, updated.color.contrast_boost - 0.02)
         for s in updated.shots:
             s.exposure_gain = min(0.18, s.exposure_gain + 0.06)
-        updated.planning_notes.append("Bounded refinement: lifted shot exposure and balanced LUT intensity.")
+        updated.planning_notes.append("Refinement: lifted shot exposure and balanced LUT intensity.")
         return updated, True
+
     if fix == "soften_vignette":
         updated.color.vignette_strength = max(0.06, updated.color.vignette_strength * 0.5)
         updated.color.grain_strength = max(2.0, updated.color.grain_strength * 0.7)
-        updated.planning_notes.append("Bounded refinement: softened edge vignette and grain.")
+        updated.planning_notes.append("Refinement: softened edge vignette and optical grain.")
         return updated, True
-    if fix == "reposition_overlay_safe_zone":
+
+    if fix in ("reposition_overlay_safe_zone", "reposition_or_upgrade_graphics"):
         order = ["bottom_left", "bottom_right", "top_left", "top_right"]
         cur = updated.motion_graphics.safe_zone
         nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "top_left"
         updated.motion_graphics.safe_zone = nxt  # type: ignore[assignment]
-        updated.planning_notes.append(f"Bounded refinement: repositioned motion overlay safe zone to {nxt}.")
+        if updated.motion_layers:
+            for ml in updated.motion_layers:
+                if ml.safe_zone == cur:
+                    ml.safe_zone = nxt  # type: ignore[assignment]
+        elif fix == "reposition_or_upgrade_graphics":
+            # Add an opening graphic lockup aligned to niche
+            mg = MotionGraphicDecision(
+                enabled=True,
+                style="svg_kinetic",
+                safe_zone=nxt,  # type: ignore[arg-type]
+                eyebrow=updated.niche[:32].upper(),
+                headline=updated.creative_concept.split(".")[0][:42],
+                subline=updated.narrative_arc[:56],
+                placement="opening_beat",
+                duration_ms=2600,
+                rationale="Refinement: added SVG kinetic chapter plate into clean zone.",
+            )
+            updated.motion_graphics = mg
+            updated.motion_layers = [mg]
+        updated.planning_notes.append(f"Refinement: upgraded/repositioned graphics in safe zone {nxt}.")
         return updated, True
+
+    if fix == "enhance_sfx_and_jl_bridges":
+        updated.audio.use_contextual_foley = True
+        updated.audio.beat_sync_cuts = True
+        for i, s in enumerate(updated.shots):
+            if i > 0:
+                if s.sfx_cue == "none":
+                    s.sfx_cue = "whoosh" if s.transition_in != "hard_cut" else ("sub_impact" if s.narrative_act == "climax" else "pop")
+                if s.audio_bridge == "none":
+                    s.audio_bridge = "j_cut" if i % 2 == 1 else "l_cut"
+        updated.planning_notes.append("Refinement: activated J/L audio bridges and transition SFX punctuation.")
+        return updated, True
+
+    if fix == "tighten_pacing_and_recut" or (fix == "none" and eval_report.overall_score < 80):
+        new_shots: list[ShotPlan] = []
+        changed = False
+        for i, s in enumerate(updated.shots):
+            span = s.out_ms - s.in_ms
+            if span >= 3400 and len(new_shots) + 1 < 12:
+                mid = s.in_ms + span // 2
+                s1 = s.model_copy(
+                    update={
+                        "out_ms": max(s.in_ms + 1400, mid - 120),
+                        "push_in_zoom": max(s.push_in_zoom, 1.07),
+                    }
+                )
+                s2 = s.model_copy(
+                    update={
+                        "in_ms": mid,
+                        "role": "detail" if s.role in ("establish", "hook") else s.role,
+                        "push_in_zoom": min(1.16, max(1.09, s.push_in_zoom + 0.04)),
+                        "transition_in": "smoothleft" if i % 2 == 0 else "hard_cut",
+                        "transition_ms": 280 if i % 2 == 0 else 0,
+                        "sfx_cue": "whoosh" if i % 2 == 0 else "pop",
+                    }
+                )
+                new_shots.extend([s1, s2])
+                changed = True
+            else:
+                if s.push_in_zoom <= 1.01:
+                    s.push_in_zoom = 1.06
+                    changed = True
+                if i > 0 and s.transition_in == "hard_cut" and span >= 2200:
+                    s.transition_in = "smoothleft"
+                    s.transition_ms = 280
+                    s.sfx_cue = "whoosh"
+                    changed = True
+                new_shots.append(s)
+        if changed:
+            updated.shots = new_shots[:14]
+            updated.audio.use_contextual_foley = True
+            updated.planning_notes.append(f"Refinement: tightened pacing into {len(updated.shots)} rhythmic cuts + camera motion + SFX.")
+            return updated, True
+
     if fix == "trim_tail_tighter":
         changed = False
         for s in updated.shots:
-            if s.out_ms - s.in_ms > 2800:
+            if s.out_ms - s.in_ms > 2600:
                 s.out_ms -= 400
                 changed = True
         if changed:
-            updated.planning_notes.append("Bounded refinement: tightened long shot tails.")
+            updated.planning_notes.append("Refinement: tightened long shot tails.")
             return updated, True
+
     return plan, False
+
+
+def compare_candidates_editorial(
+    *,
+    eval_a: EvaluationReport,
+    eval_b: EvaluationReport,
+    original_timeline_id: str,
+    alternative_timeline_id: str,
+    original_sha: str,
+    alternative_sha: str,
+    trigger: str,
+) -> tuple[bool, dict[str, Any]]:
+    """Honest Candidate A vs Candidate B selection checking both technical QC & editorial contribution."""
+    no_regression = (
+        eval_b.technical_passed
+        and eval_b.black_frames_fraction <= eval_a.black_frames_fraction + 0.01
+        and eval_b.frozen_gaps_count <= eval_a.frozen_gaps_count + 1
+    )
+    contrib_a = eval_a.editorial_contribution.get("editorial_techniques_count", 0)
+    contrib_b = eval_b.editorial_contribution.get("editorial_techniques_count", 0)
+    measurably_better = (
+        (not eval_a.technical_passed and eval_b.technical_passed)
+        or eval_b.overall_score > eval_a.overall_score
+        or (
+            eval_b.overall_score == eval_a.overall_score
+            and (contrib_b > contrib_a or eval_b.black_frames_fraction < eval_a.black_frames_fraction)
+        )
+    )
+    select_b = bool(no_regression and measurably_better)
+    decision = "selected_refined_reedit" if select_b else "preserved_original_no_improvement"
+    evidence = {
+        "original_timeline_id": original_timeline_id,
+        "alternative_timeline_id": alternative_timeline_id,
+        "selected_timeline_id": alternative_timeline_id if select_b else original_timeline_id,
+        "original_preview_sha256": original_sha,
+        "alternative_preview_sha256": alternative_sha,
+        "decision": decision,
+        "refinement_trigger": trigger,
+        "scores": {"original": eval_a.overall_score, "refined": eval_b.overall_score},
+        "dimension_comparison": {"original": eval_a.dimension_scores, "refined": eval_b.dimension_scores},
+        "editorial_contribution_comparison": {
+            "original": eval_a.editorial_contribution,
+            "refined": eval_b.editorial_contribution,
+        },
+        "operator_authority_retained": True,
+    }
+    return select_b, evidence

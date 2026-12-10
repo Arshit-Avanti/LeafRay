@@ -237,6 +237,7 @@ def run_autonomous_production(
         plan=plan,
         work_dir=scratch / "pass_0_qc",
         ai_hub=ai_hub,
+        beats_s=exec_art.beats_used_s,
     )
     decisions.append(
         f"QC Pass 1 ({eval_rep.evaluator_provider}): score={eval_rep.overall_score}/100, "
@@ -268,6 +269,7 @@ def run_autonomous_production(
             plan=refined_plan,
             work_dir=scratch / "pass_1_qc",
             ai_hub=ai_hub,
+            beats_s=exec_art2.beats_used_s,
         )
         if eval_rep2.technical_passed and (eval_rep2.overall_score >= eval_rep.overall_score or not eval_rep.technical_passed):
             plan, exec_art, tl_id, tl_rev, art, art_path, eval_rep = (
