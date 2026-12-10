@@ -231,6 +231,30 @@ def _snap_durations_to_beats(plan: AutonomousProductionPlan, beats_s: list[float
     return snapped
 
 
+def _camera_motion_filter(
+    width: int, height: int, frame_count: int, factor: float, curve: str, x: float, y: float,
+) -> str:
+    """Produce a frame-varying focal zoom on the normalized shot canvas."""
+    progress = f"min(1,on/{max(1, frame_count - 1)})"
+    if curve == "ease_in_out":
+        motion = f"({progress})*({progress})*(3-2*({progress}))"
+    elif curve == "cubic_bezier":
+        motion = f"1-pow(1-({progress}),3)"
+    elif curve == "spring_overshoot":
+        motion = f"min(1,1-exp(-6*({progress}))*cos(9*({progress})))"
+    else:
+        motion = progress
+    if factor < 1:
+        motion = f"1-({motion})"
+        factor = 1 / factor
+    ax, ay = (max(0.0, min(1.0, value)) for value in (x, y))
+    return (
+        f"zoompan=z='1+{factor - 1:.6f}*({motion})':"
+        f"x='{ax:.5f}*(iw-iw/zoom)':y='{ay:.5f}*(ih-ih/zoom)':"
+        f"d=1:s={width}x{height}:fps=30,settb=1/30"
+    )
+
+
 def _ffmpeg_filter_escape(p: Path) -> str:
     return p.as_posix().replace(":", r"\:")
 
@@ -642,17 +666,13 @@ def execute_autonomous_plan(
         anchor_x = clip.tracked_anchor_norm[0][0] if (shot.apply_lk_focus_nudge and clip.tracked_anchor_norm) else 0.5
         anchor_y = clip.tracked_anchor_norm[0][1] if (shot.apply_lk_focus_nudge and clip.tracked_anchor_norm) else 0.5
         if shot.scale_mode == "fill":
-            if shot.push_in_zoom > 1.015:
-                over_w = int(round(w * shot.push_in_zoom)) // 2 * 2
-                over_h = int(round(h * shot.push_in_zoom)) // 2 * 2
-                frames_n = max(30, int(round(actual_out_ms / 1000.0 * 30)))
-                cx_px = f"({anchor_x:.3f}*(iw-{w}))"
-                cy_px = f"({anchor_y:.3f}*(ih-{h}))"
-                chain.append(f"scale={over_w}:{over_h}:force_original_aspect_ratio=increase")
-                chain.append(f"crop={w}:{h}:x='({cx_px})*(0.3+0.7*min(1\\,n/{frames_n}))':y='({cy_px})*(0.3+0.7*min(1\\,n/{frames_n}))',setsar=1")
-                applied.append(f"keyframed_push_in:{shot.push_in_zoom:.2f}")
-            else:
-                chain.append(f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1")
+            chain.append(f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1")
+            if abs(shot.push_in_zoom - 1.0) > 0.015:
+                frames_n = max(2, round(actual_out_ms * 30 / 1000))
+                chain.append(_camera_motion_filter(
+                    w, h, frames_n, shot.push_in_zoom, shot.motion_curve, anchor_x, anchor_y,
+                ))
+                applied.append(f"camera_zoom:{shot.push_in_zoom:.3f}:{shot.motion_curve}")
         else:
             chain.append(f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1")
 

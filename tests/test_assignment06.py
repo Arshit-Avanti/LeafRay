@@ -49,3 +49,27 @@ class ProviderBudgetTests(unittest.TestCase):
             self.assertFalse(result.ok)
             self.assertIn("budget", result.error_detail)
             cred.assert_not_called()
+
+
+class CameraMotionTests(unittest.TestCase):
+    def test_rendered_push_and_pull_change_subject_scale(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from leafray_stack.autonomous.multi_engine_executor import _camera_motion_filter
+        from leafray_worker.local_files import DATA_ROOT
+        from test_assignment01 import _probe_json, _run_ffmpeg, _sample_rgb_pixel
+
+        with TemporaryDirectory(dir=DATA_ROOT / "temp", prefix="a06-camera-") as directory:
+            for factor, early_visible in ((1.20, False), (0.83, True)):
+                path = Path(directory) / f"camera-{factor}.mp4"
+                motion = _camera_motion_filter(320, 180, 60, factor, "ease_in_out", 0.5, 0.5)
+                _run_ffmpeg(
+                    "-f", "lavfi", "-i", "color=blue:s=320x180:r=30:d=2",
+                    "-vf", f"drawbox=x=100:y=40:w=120:h=100:color=red:t=fill,{motion}",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path),
+                )
+                self.assertEqual(int(_probe_json(path)["streams"][0]["nb_read_frames"]), 60)
+                for time, red in ((0.1, early_visible), (1.85, not early_visible)):
+                    rgb = _sample_rgb_pixel(path, time, 320, 180, 92, 90)
+                    self.assertEqual(rgb[0] > rgb[2], red, (factor, time, rgb))
