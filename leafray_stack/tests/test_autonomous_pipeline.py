@@ -121,7 +121,7 @@ def test_ai_provider_effort_thinking_level_and_multimodal_auth(monkeypatch):
         def __init__(self, body: dict):
             self._raw = json.dumps(body).encode("utf-8")
 
-        def read(self) -> bytes:
+        def read(self, limit: int = -1) -> bytes:
             return self._raw
 
         def __enter__(self):

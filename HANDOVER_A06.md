@@ -18,3 +18,11 @@ Next implement and test actual per-frame camera motion, then create the V06 desk
 **VERIFIED** Shot preparation now applies real per-frame focal zoom with linear, eased, cubic and spring timing. A synthetic FFmpeg test verified subject scale changes for both push and pull at the correct times and preserved all 60 frames. Four Assignment 06 tests passed. Changed leafray_stack/autonomous/multi_engine_executor.py and tests/test_assignment06.py.
 
 Next run the locked V06 desktop benchmark and the repository regression suite. Benchmark uses the standard 1080p profile, only the supplied brief, and requires matching source and prior-export digests. Artistic improvement remains **UNVERIFIED** pending operator review.
+
+## Provider test compatibility
+
+**VERIFIED** Updated the existing mock transport for bounded response reads. The AG-02 multimodal effort and authorization test passed in its isolated environment. Worker pip check passed. V06 is running from 891bd8c with neither Gemini billing attestation nor project media transfer enabled.
+
+    & 'D:\LeafRayData\ag02\py_env\Scripts\python.exe' -B -m pytest leafray_stack/tests/test_autonomous_pipeline.py -q -k effort
+
+Check D:\LeafRayData\temp\cx06-v06-desktop-acceptance.log and wait for its terminal state. Run the full worker regression after the benchmark to avoid competing heavy codec processes.
