@@ -182,6 +182,7 @@ class AIProviderHub:
         self._requests_used = 0
         self._deadline = time.monotonic() + self.config.wall_budget_seconds
         self._gemini_disabled_reason: str | None = None
+        self._gemini_timeouts: int = 0
         self._agy_probe_cache: dict[str, Any] | None = None
         self._agy_conversation_id: str | None = None
         self._agy_disabled_reason: str | None = None
@@ -416,9 +417,9 @@ class AIProviderHub:
         if response_schema is not None:
             gen_cfg["responseJsonSchema"] = response_schema
 
-        req_timeout = int(self.config.gemini_timeout_seconds)
-        if eff in ("high", "xhigh") or av_parts:
-            req_timeout = max(req_timeout, 120)
+        req_timeout = max(8, int(self.config.gemini_timeout_seconds))
+        if eff in ("high", "xhigh") and req_timeout < 45:
+            req_timeout = 45
 
         url = f"{GEMINI_API_BASE}/{GEMINI_PERMITTED_MODEL}:generateContent"
         last_err = ""
@@ -481,12 +482,17 @@ class AIProviderHub:
                 break
             except Exception as exc:
                 last_err = f"{GEMINI_PERMITTED_MODEL} {type(exc).__name__}"
-                if av_parts and not dropped_av:
+                if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
+                    self._gemini_timeouts += 1
+                    if self._gemini_timeouts >= 2 or not self.config.gemini_max_retries:
+                        self._gemini_disabled_reason = last_err
+                        break
+                if av_parts and not dropped_av and self._remaining_seconds() > 35:
                     # Audio/video inline bytes can occasionally stall; degrade to filmstrips + text audio summary on retry
                     active_parts = list(base_parts)
                     dropped_av = True
                     continue
-                if attempt < self.config.gemini_max_retries:
+                if attempt < self.config.gemini_max_retries and self._remaining_seconds() > 25:
                     time.sleep(1.0)
                     continue
                 break

@@ -431,9 +431,9 @@ def _ai_generate_source(
         prompt=prompt,
         schema=schema,
         prefer_antigravity=True,
-        effort="medium",
+        effort="low" if spec.kind != "wgsl_compute" else "low",
         escalation_effort="low",
-        max_output_tokens=4096,
+        max_output_tokens=3600,
         temperature=0.3,
     )
     if not res.ok:

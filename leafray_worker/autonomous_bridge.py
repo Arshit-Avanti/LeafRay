@@ -84,10 +84,10 @@ def build_ai_hub() -> AIProviderHub:
         AIProviderConfig(
             gemini_credential_target=confirmed_target if gemini_enabled else GEMINI_CREDENTIAL_TARGET,
             billing_disabled_confirmed=gemini_enabled,
-            wall_budget_seconds=440,
-            agy_timeout_seconds=120,
-            gemini_timeout_seconds=45,
-            gemini_max_retries=1,
+            wall_budget_seconds=500,
+            agy_timeout_seconds=145,
+            gemini_timeout_seconds=22,
+            gemini_max_retries=0,
             max_requests_per_run=10,
             allow_agy_subprocess=not offline_test,
             allow_gemini_api=gemini_enabled,
@@ -861,7 +861,7 @@ async def run_autonomous_production(
     cand_b_score: int | None = None
 
     plan_b, should_refine = apply_bounded_refinement(plan_a, eval_a, footage_report=intel)
-    if should_refine and (time.monotonic() - t0) < 420.0:
+    if should_refine and (time.monotonic() - t0) < 440.0:
         refined_attempted = True
         await ctx.report_progress(0.68, "refining_preview:re_edit")
         try:
@@ -895,7 +895,7 @@ async def run_autonomous_production(
                 video_path=staged_b,
                 plan=plan_b,
                 work_dir=ctx.temp_dir / "eval_b",
-                ai_hub=ai_hub if (time.monotonic() - t0) < 470.0 and ai_hub.requests_remaining > 0 else None,
+                ai_hub=ai_hub if (time.monotonic() - t0) < 485.0 and ai_hub.requests_remaining > 0 else None,
                 beats_s=bundle_b["artifacts"].beats_used_s,
                 cut_times_s_override=[ms / 1000.0 for ms in (bundle_b["artifacts"].shot_starts_ms or [])],
             )

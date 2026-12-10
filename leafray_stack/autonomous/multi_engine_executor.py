@@ -543,7 +543,7 @@ def execute_autonomous_plan(
     if not raw_layers and plan.motion_graphics.enabled and plan.motion_graphics.headline.strip():
         raw_layers = [plan.motion_graphics]
 
-    ai_authored_budget = 2
+    ai_authored_budget = 1
     for l_idx, layer_dec in enumerate(raw_layers[:3]):
         if layer_dec.shot_index is not None and 0 <= layer_dec.shot_index < len(plan.shots):
             target_idx = layer_dec.shot_index
@@ -650,7 +650,7 @@ def execute_autonomous_plan(
             vignette_strength=plan.custom_optical.vignette,
         )
         custom_wgsl_src: str | None = None
-        if plan.custom_optical.wgsl_custom_brief.strip() and ai_hub is not None and ai_hub.requests_remaining > 2:
+        if plan.custom_optical.wgsl_custom_brief.strip() and ai_hub is not None and ai_hub.requests_remaining > 4 and ai_hub._remaining_seconds() > 210:
             wres = author_and_verify_component(
                 CreativeAuthorSpec(
                     component_id="wgsl_optical_look",

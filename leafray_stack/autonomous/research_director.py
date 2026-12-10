@@ -377,7 +377,7 @@ def plan_creative_production(
         f"Footage Intelligence Report:\n{report.to_compact_dict()}\n"
         f"Verified Resource Catalog:\n{catalog.summary_for_director()}\n"
     )
-    effort_lvl = "high" if len(visuals) >= 2 else "medium"
+    effort_lvl = "medium"
     res = ai_hub.request_structured(
         task_kind="ai_creative_direction_and_research",
         prompt=prompt,
@@ -385,7 +385,7 @@ def plan_creative_production(
         prefer_antigravity=True,
         effort=effort_lvl,
         escalation_effort="medium",
-        max_output_tokens=3400,
+        max_output_tokens=3000,
         temperature=0.35,
     )
     if not res.ok or not res.is_real_ai or not res.payload:
