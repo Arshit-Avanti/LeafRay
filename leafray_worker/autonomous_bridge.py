@@ -263,6 +263,8 @@ async def _materialize_plan_timeline(
     total_ms = _ms_from_frames(total_frames)
     total_samples = total_frames * _SAMPLES_PER_FRAME
 
+    intent = payload.intent
+    out_w, out_h = aspect_size(intent.aspect_ratio, high_res=True)
     # Layer 2: Multi-layer transparent VP9 Alpha graphics / 3D / SVG plates + optional PiP bezel SubComposition
     overlay_clips: list[VisualClip] = []
     sub_comps: dict[str, SubComposition] = {}
@@ -373,7 +375,7 @@ async def _materialize_plan_timeline(
                             start_frame=0,
                             frame_count=sp_dur,
                             graphic=Graphic(shape="split_divider", fill=accent_hex),
-                            transform=Transform(x=div_x, y=0.5, box_width=0.02, box_height=1.0, opacity=0.9),
+                            transform=Transform(x=div_x, y=0.5, box_width=0.05, box_height=1.0, opacity=0.9),
                         ),
                     ],
                 )
@@ -513,8 +515,6 @@ async def _materialize_plan_timeline(
     if overlay_clips:
         video_tracks.append(Layer(track_id="graphics_overlays", clips=overlay_clips))
 
-    intent = payload.intent
-    out_w, out_h = aspect_size(intent.aspect_ratio, high_res=True)
     prod_meta = {
         "policy_version": AI_AUTONOMOUS_POLICY,
         "template_id": intent.template_id,
