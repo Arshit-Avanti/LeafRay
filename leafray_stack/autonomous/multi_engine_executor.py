@@ -566,7 +566,7 @@ def execute_autonomous_plan(
         target_clip = by_id[target_shot.asset_id]
         shot_safe_zone = target_clip.cleanest_overlay_zone or layer_dec.safe_zone
         target_anchor = tuple(target_clip.tracked_anchor_norm[0]) if target_clip.tracked_anchor_norm else None
-        target_dur_s = max(1.6, min(4.2, aligned_durs_ms[target_idx] / 1000.0 - 0.12))
+        target_dur_s = max(1.6, min(2.6, aligned_durs_ms[target_idx] / 1000.0 - 0.12))
         reused = reuse_by_key.get((layer_dec.placement, layer_dec.style, layer_dec.headline, shot_safe_zone))
         if reused is not None:
             plate_start = shot_starts_ms[target_idx] + (120 if l_idx == 0 else 80)
@@ -682,8 +682,8 @@ def execute_autonomous_plan(
                     component_id="wgsl_optical_look",
                     kind="wgsl_compute",
                     creative_brief=plan.custom_optical.wgsl_custom_brief[:380],
-                    width=125,
-                    height=125,
+                    width=128,
+                    height=128,
                 ),
                 work_dir / "wgsl_custom",
                 ai_hub=ai_hub,
@@ -869,7 +869,7 @@ def execute_autonomous_plan(
                         component_id=f"glsl_bridge_{idx}",
                         kind="glsl_transition",
                         creative_brief=plan.custom_optical.glsl_custom_brief or f"Fluid editorial transition entering {shot.role}",
-                        width=w, height=h, fps=30, duration_s=0.45,
+                        width=w, height=h, fps=30, duration_s=0.5,
                     ),
                     work_dir / f"gl_auth_{idx}",
                     ai_hub=ai_hub if (ai_hub is not None and ai_hub.requests_remaining > 4 and ai_hub._remaining_seconds() > 240) else None,
@@ -887,7 +887,7 @@ def execute_autonomous_plan(
                 engines.append("webgl2_gl_transitions")
                 prepared.append(
                     PreparedClipArtifact(
-                        asset_id=shot.asset_id, role="detail", rendered_path=gl_mp4, duration_ms=450,
+                        asset_id=shot.asset_id, role="detail", rendered_path=gl_mp4, duration_ms=500 if t_in == "custom_glsl" else 450,
                         transition_in="hard_cut", transition_ms=0, effects_applied=[f"gl_transition:{t_in}"],
                         shot_index=idx,
                     )

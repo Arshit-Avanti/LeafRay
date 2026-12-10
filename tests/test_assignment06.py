@@ -241,3 +241,9 @@ class ProductionCraftAndRefinementTests(unittest.TestCase):
             recolored, changed_c = apply_bounded_refinement(plan, ev_color)
             self.assertTrue(changed_c)
             self.assertGreater(recolored.color.lut_intensity, plan.color.lut_intensity)
+
+            from leafray_stack.autonomous.creative_programmer import CreativeAuthorSpec
+            gl_spec = CreativeAuthorSpec(component_id="glsl_bridge_1", kind="glsl_transition", creative_brief="Warm amber wipe", duration_s=0.5)
+            wg_spec = CreativeAuthorSpec(component_id="wgsl_look", kind="wgsl_compute", creative_brief="Warm espresso curve", width=128, height=128)
+            self.assertEqual(gl_spec.duration_s, 0.5)
+            self.assertEqual((wg_spec.width, wg_spec.height), (128, 128))
