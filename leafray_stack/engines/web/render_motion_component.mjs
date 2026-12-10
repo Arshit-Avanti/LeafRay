@@ -134,7 +134,7 @@ export async function renderMotionAlphaWebm({
     const totalFrames = Math.max(1, Math.round(meta.duration * meta.fps));
     const frameIndices = probeOnly ? [Math.floor(totalFrames * 0.45), Math.max(0, totalFrames - 2)] : Array.from({ length: totalFrames }, (_, idx) => idx);
     let midAlphaFraction = 0.0;
-    const midIdx = frameIndices[Math.floor(frameIndices.length / 2)];
+    const midIdx = probeOnly ? frameIndices[0] : frameIndices[Math.floor(frameIndices.length / 2)];
 
     for (const i of frameIndices) {
       const t = i / meta.fps;

@@ -726,7 +726,7 @@ def analyze_project_footage(
                         vc.shot_scale = str(m.get("shot_scale") or "")
                         vc.narrative_beats = [str(b) for b in m.get("narrative_beats", [])][:6]
             else:
-                notes.append(f"AI vision unavailable ({vres.error_detail[:120]}); retained classical CV/audio telemetry.")
+                notes.append(f"AI vision unavailable ({vres.error_detail[:240]}); retained classical CV/audio telemetry.")
 
     return FootageIntelligenceReport(
         clips=clips,

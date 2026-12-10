@@ -371,18 +371,24 @@ pathlib.Path(cfg["rep_json"]).write_text(json.dumps({"ok": True, "proof_ok": pro
 
 def _resolve_sfx_map(catalog: ResourceCatalog) -> dict[str, Path]:
     sfx_map: dict[str, Path] = {}
-    for res in catalog.list_audio_beds():
-        stem = res.path.stem.lower()
+    candidates = [res.path for res in catalog.list_audio_beds()]
+    sfx_dir = Path(__file__).resolve().parents[1] / "creative_assets" / "audio"
+    if sfx_dir.is_dir():
+        candidates.extend(sorted(sfx_dir.glob("*.wav")))
+    for p in candidates:
+        if not p.is_file():
+            continue
+        stem = p.stem.lower()
         if "whoosh" in stem:
-            sfx_map["whoosh"] = res.path
+            sfx_map.setdefault("whoosh", p)
         elif "sub_impact" in stem or "impact" in stem:
-            sfx_map["sub_impact"] = res.path
+            sfx_map.setdefault("sub_impact", p)
         elif "riser" in stem:
-            sfx_map["riser"] = res.path
+            sfx_map.setdefault("riser", p)
         elif "pop" in stem:
-            sfx_map["pop"] = res.path
+            sfx_map.setdefault("pop", p)
         elif "chime" in stem or "callout" in stem:
-            sfx_map["chime"] = res.path
+            sfx_map.setdefault("chime", p)
     return sfx_map
 
 

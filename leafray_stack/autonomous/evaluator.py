@@ -510,7 +510,7 @@ def evaluate_rendered_video(
                 tech=tech,
             )
         else:
-            weaknesses.append(f"AI visual critic unavailable ({res.error_detail[:100]}).")
+            weaknesses.append(f"AI visual critic unavailable ({res.error_detail[:240]}).")
 
     return EvaluationReport(
         technical_passed=tech_ok,

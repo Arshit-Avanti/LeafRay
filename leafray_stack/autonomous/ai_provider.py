@@ -547,27 +547,30 @@ class AIProviderHub:
                         if "image" not in mm_kinds:
                             mm_kinds.append("image")
 
-                for idx, src in enumerate((audio_paths or [])[:2]):
-                    src_p = Path(src)
-                    mime = self._mime_for_media(src_p)
-                    if src_p.is_file() and mime and mime.startswith("audio/") and src_p.stat().st_size <= 3_500_000:
-                        frames_dir.mkdir(parents=True, exist_ok=True)
-                        dst = frames_dir / f"audio_{idx:02d}{src_p.suffix.lower()}"
-                        shutil.copy2(src_p, dst)
-                        staged_media.append(("audio", idx, dst))
-                        if "audio" not in mm_kinds:
-                            mm_kinds.append("audio")
+                # Headless agy CLI inspects visual contact sheets & waveform PNGs reliably via read_file;
+                # only stage raw audio/video binaries if no images were supplied (avoids CLI binary-read stalls).
+                if not image_paths:
+                    for idx, src in enumerate((audio_paths or [])[:2]):
+                        src_p = Path(src)
+                        mime = self._mime_for_media(src_p)
+                        if src_p.is_file() and mime and mime.startswith("audio/") and src_p.stat().st_size <= 3_500_000:
+                            frames_dir.mkdir(parents=True, exist_ok=True)
+                            dst = frames_dir / f"audio_{idx:02d}{src_p.suffix.lower()}"
+                            shutil.copy2(src_p, dst)
+                            staged_media.append(("audio", idx, dst))
+                            if "audio" not in mm_kinds:
+                                mm_kinds.append("audio")
 
-                for idx, src in enumerate((video_paths or [])[:1]):
-                    src_p = Path(src)
-                    mime = self._mime_for_media(src_p)
-                    if src_p.is_file() and mime and mime.startswith("video/") and src_p.stat().st_size <= 5_500_000:
-                        frames_dir.mkdir(parents=True, exist_ok=True)
-                        dst = frames_dir / f"video_{idx:02d}{src_p.suffix.lower()}"
-                        shutil.copy2(src_p, dst)
-                        staged_media.append(("video", idx, dst))
-                        if "video" not in mm_kinds:
-                            mm_kinds.append("video")
+                    for idx, src in enumerate((video_paths or [])[:1]):
+                        src_p = Path(src)
+                        mime = self._mime_for_media(src_p)
+                        if src_p.is_file() and mime and mime.startswith("video/") and src_p.stat().st_size <= 5_500_000:
+                            frames_dir.mkdir(parents=True, exist_ok=True)
+                            dst = frames_dir / f"video_{idx:02d}{src_p.suffix.lower()}"
+                            shutil.copy2(src_p, dst)
+                            staged_media.append(("video", idx, dst))
+                            if "video" not in mm_kinds:
+                                mm_kinds.append("video")
 
                 deny_rules = [
                     "write_file(*)",
