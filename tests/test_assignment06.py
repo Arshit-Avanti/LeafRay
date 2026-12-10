@@ -50,6 +50,45 @@ class ProviderBudgetTests(unittest.TestCase):
             self.assertIn("budget", result.error_detail)
             cred.assert_not_called()
 
+    def test_dual_gemini_independent_verification_refuses_unconfirmed_live(self):
+        from leafray_stack.autonomous.ai_provider import verify_dual_gemini_configurations
+
+        with patch("leafray_stack.autonomous.ai_provider.read_gemini_credential", return_value="fixture-key"):
+            class _Resp:
+                def __init__(self, body: dict):
+                    self._b = json.dumps(body).encode("utf-8")
+
+                def read(self, _limit: int = -1):
+                    return self._b
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+            with patch(
+                "leafray_stack.autonomous.ai_provider.urllib.request.urlopen",
+                return_value=_Resp({"name": "models/gemini-3.8-flash"}),
+            ):
+                rep = verify_dual_gemini_configurations(
+                    confirmed_billing_disabled_targets=(GEMINI_CREDENTIAL_TARGETS[0],),
+                    live_test=True,
+                )
+        self.assertTrue(rep["all_credentials_present"])
+        self.assertTrue(rep["all_metadata_ok"])
+        self.assertEqual(rep["targets"][GEMINI_CREDENTIAL_TARGETS[1]]["live_status"], "blocked_billing_unconfirmed")
+        self.assertFalse(rep["targets"][GEMINI_CREDENTIAL_TARGETS[1]]["live_generation_ok"])
+        with patch.dict(
+            "os.environ",
+            {"LEAFRAY_GEMINI_BILLING_DISABLED_TARGET": GEMINI_CREDENTIAL_TARGETS[1], "LEAFRAY_MEDIA_TRANSFER_AUTHORIZED": "1"},
+            clear=True,
+        ):
+            hub = build_ai_hub()
+            self.assertTrue(hub.config.billing_disabled_confirmed)
+            self.assertTrue(hub.config.allow_multimodal_attachments)
+            self.assertGreaterEqual(hub.config.wall_budget_seconds, 400)
+
 
 class CameraMotionTests(unittest.TestCase):
     def test_rendered_push_and_pull_change_subject_scale(self):

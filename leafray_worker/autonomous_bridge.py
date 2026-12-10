@@ -83,11 +83,12 @@ def build_ai_hub() -> AIProviderHub:
     return AIProviderHub(
         AIProviderConfig(
             gemini_credential_target=confirmed_target if gemini_enabled else GEMINI_CREDENTIAL_TARGET,
-            wall_budget_seconds=255,
-            agy_timeout_seconds=110,
-            gemini_timeout_seconds=90,
+            billing_disabled_confirmed=gemini_enabled,
+            wall_budget_seconds=440,
+            agy_timeout_seconds=120,
+            gemini_timeout_seconds=45,
             gemini_max_retries=1,
-            max_requests_per_run=8,
+            max_requests_per_run=10,
             allow_agy_subprocess=not offline_test,
             allow_gemini_api=gemini_enabled,
             allow_multimodal_attachments=(

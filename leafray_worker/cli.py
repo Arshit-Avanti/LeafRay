@@ -233,6 +233,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--endpoint-file", type=Path, default=None)
 
     p_dsrv = sub.add_parser("desktop-serve", help="Run parent-authenticated Desktop Named Pipe IPC server.")
+    p_vgem = sub.add_parser("verify-gemini-routes", help="Independently verify dual Gemini 3.8 Flash credentials without exposing secrets.")
+    p_vgem.add_argument("--billing-disabled-confirmed", nargs="*", default=[], help="Confirmed billing-disabled target names.")
+    p_vgem.add_argument("--live-test", action="store_true", help="Run synthetic live check only on confirmed billing-disabled targets.")
     p_dsrv.add_argument("--pipe-name", required=True)
     return parser
 
@@ -299,6 +302,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "creative-advice-schema":
         print(json.dumps(advice_schema(), indent=2))
+        return 0
+
+    if args.command == "verify-gemini-routes":
+        from leafray_stack.autonomous.ai_provider import verify_dual_gemini_configurations
+        rep = verify_dual_gemini_configurations(
+            confirmed_billing_disabled_targets=tuple(args.billing_disabled_confirmed),
+            live_test=bool(args.live_test),
+        )
+        print(json.dumps(rep, indent=2))
         return 0
 
     if args.command == "creative-advice":

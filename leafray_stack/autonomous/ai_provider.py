@@ -124,11 +124,12 @@ def _clean_agy_env() -> dict[str, str]:
 class AIProviderConfig:
     gemini_model: str = GEMINI_PERMITTED_MODEL
     gemini_credential_target: str = GEMINI_CREDENTIAL_TARGET
-    wall_budget_seconds: int = 360
+    billing_disabled_confirmed: bool = False
+    wall_budget_seconds: int = 440
     prefer_antigravity_for_complex: bool = True
-    agy_timeout_seconds: int = 240
-    gemini_timeout_seconds: int = 105
-    gemini_max_retries: int = 2
+    agy_timeout_seconds: int = 180
+    gemini_timeout_seconds: int = 45
+    gemini_max_retries: int = 1
     max_requests_per_run: int = 14
     allow_agy_subprocess: bool = True
     allow_gemini_api: bool = True
@@ -195,7 +196,8 @@ class AIProviderHub:
 
     def probe_capabilities(self) -> dict[str, Any]:
         """Return safe non-secret diagnostic summary of permitted providers."""
-        key = read_gemini_credential(self.config.gemini_credential_target)
+        targets_present = {tgt: (read_gemini_credential(tgt) is not None) for tgt in GEMINI_CREDENTIAL_TARGETS}
+        key_selected = targets_present.get(self.config.gemini_credential_target, False)
         agy_ok = False
         agy_detail = "not_found"
         if AGY_EXE_DEFAULT.is_file():
@@ -207,7 +209,11 @@ class AIProviderHub:
                 if quota.get("detail"):
                     agy_detail = quota["detail"]
         return {
-            "gemini_credential_configured": key is not None,
+            "gemini_credential_configured": key_selected,
+            "gemini_credential_target": self.config.gemini_credential_target,
+            "gemini_targets_present": targets_present,
+            "billing_disabled_confirmed": self.config.billing_disabled_confirmed,
+            "multimodal_authorized": self.config.allow_multimodal_attachments,
             "gemini_permitted_model": GEMINI_PERMITTED_MODEL,
             "gemini_fallback_models_prohibited": True,
             "antigravity_cli_present": AGY_EXE_DEFAULT.is_file(),
@@ -756,12 +762,14 @@ class AIProviderHub:
         video_paths: list[Path] | None = None,
         prefer_antigravity: bool = False,
         effort: str = "medium",
+        escalation_effort: str | None = None,
         multimodal_authorized: bool = True,
         max_output_tokens: int = 3072,
         temperature: float = 0.25,
     ) -> AIProviderResult:
         """Route structured task between Antigravity (preferred complex) and Gemini 3.8 Flash only."""
         eff = _normalize_effort(effort)
+        esc_eff = _normalize_effort(escalation_effort or effort)
         if prefer_antigravity and self.config.prefer_antigravity_for_complex:
             agy_res = self._call_antigravity_cli(
                 task_kind=task_kind,
@@ -799,7 +807,7 @@ class AIProviderHub:
                 image_paths=image_paths,
                 audio_paths=audio_paths,
                 video_paths=video_paths,
-                effort=eff,
+                effort=esc_eff,
                 multimodal_authorized=multimodal_authorized,
             )
             if agy_res is not None and agy_res.ok:
@@ -808,3 +816,98 @@ class AIProviderHub:
                 gem_res.error_detail = f"{gem_res.error_detail} | Escalated Antigravity: {agy_res.error_detail}"
 
         return self._record_event(gem_res)
+
+
+def verify_gemini_credential_target(
+    target: str,
+    *,
+    billing_disabled_confirmed: bool = False,
+    live_test: bool = False,
+    timeout_s: int = 20,
+) -> dict[str, Any]:
+    """Independently verify one allowlisted Gemini Windows credential without exposing secrets."""
+    if target not in GEMINI_CREDENTIAL_TARGETS:
+        raise ValueError("Unsupported Gemini credential target")
+    key = read_gemini_credential(target)
+    report: dict[str, Any] = {
+        "target": target,
+        "permitted_model": GEMINI_PERMITTED_MODEL,
+        "credential_present": key is not None,
+        "billing_disabled_confirmed": bool(billing_disabled_confirmed),
+        "metadata_ok": False,
+        "metadata_status": "not_checked",
+        "live_generation_ok": None,
+        "live_status": "skipped",
+    }
+    if not key:
+        report["metadata_status"] = "missing_or_invalid_credential"
+        return report
+
+    req = urllib.request.Request(
+        f"{GEMINI_API_BASE}/{GEMINI_PERMITTED_MODEL}",
+        headers={"x-goog-api-key": key},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=max(5, int(timeout_s))) as resp:
+            meta = json.loads(resp.read(128 * 1024).decode("utf-8"))
+        report["metadata_ok"] = meta.get("name") == f"models/{GEMINI_PERMITTED_MODEL}"
+        report["metadata_status"] = "ok" if report["metadata_ok"] else "unexpected_model_metadata"
+    except urllib.error.HTTPError as exc:
+        report["metadata_status"] = f"http_{exc.code}"
+    except Exception as exc:
+        report["metadata_status"] = f"error:{type(exc).__name__}"
+
+    if live_test:
+        if not billing_disabled_confirmed:
+            report["live_generation_ok"] = False
+            report["live_status"] = "blocked_billing_unconfirmed"
+            return report
+        hub = AIProviderHub(
+            AIProviderConfig(
+                gemini_credential_target=target,
+                billing_disabled_confirmed=True,
+                allow_agy_subprocess=False,
+                allow_gemini_api=True,
+                allow_multimodal_attachments=False,
+                gemini_timeout_seconds=max(10, int(timeout_s)),
+                gemini_max_retries=1,
+                max_requests_per_run=2,
+                wall_budget_seconds=max(15, int(timeout_s) + 10),
+            )
+        )
+        res = hub.request_structured(
+            task_kind="verify_gemini_credential_live",
+            prompt='Reply ONLY with strict JSON {"ok": true}.',
+            schema={"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]},
+            effort="low",
+            multimodal_authorized=False,
+            max_output_tokens=64,
+        )
+        report["live_generation_ok"] = bool(res.ok and res.payload.get("ok") is True)
+        report["live_status"] = "ok" if res.ok else (res.error_detail or "failed")
+    return report
+
+
+def verify_dual_gemini_configurations(
+    *,
+    confirmed_billing_disabled_targets: tuple[str, ...] = (),
+    live_test: bool = False,
+    timeout_s: int = 20,
+) -> dict[str, Any]:
+    """Verify both LeafRay/GeminiFree and LeafRay/GeminiFree2 independently (zero secrets emitted)."""
+    confirmed = set(confirmed_billing_disabled_targets)
+    results = {
+        tgt: verify_gemini_credential_target(
+            tgt,
+            billing_disabled_confirmed=(tgt in confirmed),
+            live_test=live_test,
+            timeout_s=timeout_s,
+        )
+        for tgt in GEMINI_CREDENTIAL_TARGETS
+    }
+    return {
+        "permitted_model": GEMINI_PERMITTED_MODEL,
+        "targets": results,
+        "all_credentials_present": all(r["credential_present"] for r in results.values()),
+        "all_metadata_ok": all(r["metadata_ok"] for r in results.values()),
+    }

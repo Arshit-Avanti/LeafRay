@@ -26,3 +26,11 @@ Next run the locked V06 desktop benchmark and the repository regression suite. B
     & 'D:\LeafRayData\ag02\py_env\Scripts\python.exe' -B -m pytest leafray_stack/tests/test_autonomous_pipeline.py -q -k effort
 
 Check D:\LeafRayData\temp\cx06-v06-desktop-acceptance.log and wait for its terminal state. Run the full worker regression after the benchmark to avoid competing heavy codec processes.
+
+## Handoff continuation — Dual Gemini verification & bounded inference increment
+
+**VERIFIED** Codex's initial V06 benchmark finished in `519.41s` (`LEAFRAY_V06.mp4` SHA-256 `31865610bfc6f5f908658891744aa663258131995feca4af57ea652c37d5778e`), with Vision & Evaluator offline (`ai_unavailable`) because operator confirmation was not yet set. Operator explicitly confirmed both `LeafRay/GeminiFree` and `LeafRay/GeminiFree2` are billing-disabled free-tier projects and authorized external media processing for Assignment 06.
+
+Added `verify_gemini_credential_target`, `verify_dual_gemini_configurations`, `billing_disabled_confirmed`, `escalation_effort`, and `verify-gemini-routes` CLI command in `leafray_stack/autonomous/ai_provider.py`, `leafray_worker/autonomous_bridge.py`, and `leafray_worker/cli.py`. Live verification on `gemini-3.8-flash` confirmed both keys present and `models/gemini-3.8-flash` metadata OK (with live generation returning `HTTP 429` on `LeafRay/GeminiFree` and `HTTP 503` on `LeafRay/GeminiFree2`), while Antigravity (`agy.exe v1.5.28`, `gemini-4-hydrogen-low`) passed multimodal image contact-sheet inspection in `87.3s`. Five Assignment 06/04 focused tests passed.
+
+Next implement Increment 2 (composite filmstrip multimodal restoration, causal evaluation & structural corrective re-edit) and Increment 3 (AI creative programming, camera tracking, mature VFX, color grade & sound upgrades).
