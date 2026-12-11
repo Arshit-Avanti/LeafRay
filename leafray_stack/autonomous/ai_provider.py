@@ -183,6 +183,7 @@ class AIProviderHub:
         self._deadline = time.monotonic() + self.config.wall_budget_seconds
         self._gemini_disabled_reason: str | None = None
         self._gemini_timeouts: int = 0
+        self._gemini_503s: int = 0
         self._agy_probe_cache: dict[str, Any] | None = None
         self._agy_conversation_id: str | None = None
         self._agy_disabled_reason: str | None = None
@@ -476,6 +477,11 @@ class AIProviderHub:
                     active_parts = list(base_parts)
                     dropped_av = True
                     continue
+                if exc.code == 503:
+                    self._gemini_503s += 1
+                    if self._gemini_503s >= 2:
+                        self._gemini_disabled_reason = last_err
+                        break
                 if exc.code in (500, 502, 503, 504) and attempt < self.config.gemini_max_retries and self._remaining_seconds() > 3:
                     time.sleep(1.5 * (attempt + 1))
                     continue

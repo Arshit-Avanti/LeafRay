@@ -501,6 +501,8 @@ def execute_autonomous_plan(
             report_json=audio_rep_json,
             compute_beats=False,
         )
+        if beats_s and not audio_rep.get("beats_s"):
+            audio_rep["beats_s"] = beats_s
 
     # Precompute shot start timestamps on master timeline for synchronized graphics & SFX
     shot_starts_ms: list[int] = []
@@ -566,7 +568,7 @@ def execute_autonomous_plan(
         target_clip = by_id[target_shot.asset_id]
         shot_safe_zone = target_clip.cleanest_overlay_zone or layer_dec.safe_zone
         target_anchor = tuple(target_clip.tracked_anchor_norm[0]) if target_clip.tracked_anchor_norm else None
-        target_dur_s = max(1.6, min(2.6, aligned_durs_ms[target_idx] / 1000.0 - 0.12))
+        target_dur_s = max(1.6, min(2.4, aligned_durs_ms[target_idx] / 1000.0 - 0.12))
         reused = reuse_by_key.get((layer_dec.placement, layer_dec.style, layer_dec.headline, shot_safe_zone))
         if reused is not None:
             plate_start = shot_starts_ms[target_idx] + (120 if l_idx == 0 else 80)
