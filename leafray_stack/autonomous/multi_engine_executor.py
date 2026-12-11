@@ -874,7 +874,7 @@ def execute_autonomous_plan(
                         width=w, height=h, fps=30, duration_s=0.5,
                     ),
                     work_dir / f"gl_auth_{idx}",
-                    ai_hub=ai_hub if (ai_hub is not None and ai_hub.requests_remaining > 4 and ai_hub._remaining_seconds() > 240) else None,
+                    ai_hub=ai_hub if (ai_hub is not None and ai_hub.requests_remaining > 4 and (ai_hub._remaining_seconds() if hasattr(ai_hub, "_remaining_seconds") else 999.0) > 400) else None,
                     probe_frame_a=fa,
                     probe_frame_b=fb,
                     render_final=True,

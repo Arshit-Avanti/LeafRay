@@ -636,7 +636,7 @@ pathlib.Path({repr(str(probe_out_json))}).write_text(json.dumps({{"info": info, 
         if ok:
             return res
         # One bounded AI self-repair attempt when AI-authored code hits validation/compile/alpha defect
-        if ai_hub is not None and ai_hub.requests_remaining > 2 and ai_hub._remaining_seconds() > 210:
+        if ai_hub is not None and ai_hub.requests_remaining > 2 and (ai_hub._remaining_seconds() if hasattr(ai_hub, "_remaining_seconds") else 999.0) > 210:
             repaired_code, engine_tag = _ai_generate_source(spec, ai_hub, repair_error=res.error, previous_code=code)
             if repaired_code:
                 self_repaired = True

@@ -22,7 +22,7 @@ from .errors import WorkerError, WorkerFailure
 
 MAX_INPUTS = 28
 MAX_GRAPH_CHARS = 32_000
-MEMORY_BUDGET = 1536 * 1024 ** 2
+MEMORY_BUDGET = 2560 * 1024 ** 2
 MAX_ACTIVE_LAYERS = 8
 
 
@@ -834,8 +834,9 @@ def compile_composition(
         raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
 
     args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-xerror", "-progress", "pipe:2"]
+    in_threads = "1" if len(inputs) > 10 else "2"
     for ri in inputs.values():
-        args.extend(["-threads", "2", "-protocol_whitelist", "fd", "-f", ri.demuxer])
+        args.extend(["-threads", in_threads, "-protocol_whitelist", "fd", "-f", ri.demuxer])
         if ri.demuxer == "mov":
             args.extend(["-enable_drefs", "0", "-use_absolute_path", "0"])
         if ri.asset_id in vp9_visual_inputs:
@@ -847,8 +848,9 @@ def compile_composition(
     )
     if lut_path is not None and encoder == "libx264":
         output_color.extend(["-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709"])
+    fc_threads = "2" if (mode == "preview" or len(inputs) > 10) else "4"
     args.extend([
-        "-filter_complex_threads", "2" if mode == "preview" else "4", "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]",
+        "-filter_complex_threads", fc_threads, "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]",
         "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", encoder, "-threads:v", "2",
         "-pix_fmt", "nv12" if encoder == "h264_qsv" else "yuv420p",
         *output_color,
