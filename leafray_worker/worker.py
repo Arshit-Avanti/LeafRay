@@ -383,7 +383,7 @@ class LeafRayWorker:
                 except ProcessLookupError:
                     pass
 
-    async def step(self) -> bool:
+    async def step(self, *, job_id: str | None = None) -> bool:
         """Attempt to claim and start one ready job if resources allow. Returns True if a job was started."""
         if self._owner_lock is None:
             raise WorkerError(WorkerFailure.WORKER_BUSY)
@@ -398,7 +398,7 @@ class LeafRayWorker:
             _, reason = self.resources.check_capacity(resource_class)
             if reason is not None:
                 resource_blockers[resource_class] = reason
-        job = self.scheduler.claim_next_ready_job(resource_blockers)
+        job = self.scheduler.claim_next_ready_job(resource_blockers, job_id=job_id)
         if job is None:
             return False
 

@@ -20,6 +20,7 @@ import win32job
 import win32pipe
 import win32process
 
+from .control_runtime import record_pinned_codec
 from .errors import WorkerError, WorkerFailure
 from .local_files import locked_reader
 
@@ -197,6 +198,7 @@ def _launch(
         _checked(_create(str(executable), command, None, None, True, flags, env, str(cwd),
                          ct.byref(startup), ct.byref(process)))
         win32api.CloseHandle(process.thread)
+        record_pinned_codec(executable.stem)
         try:
             yield process.process
         finally:

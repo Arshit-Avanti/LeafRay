@@ -17,6 +17,7 @@ import pywintypes
 
 from .color_look import compatible_rec709, stage_hald
 from .compiler import CompiledRenderPlan, compile_render_plan
+from .control_runtime import runtime_snapshot
 from .db import utc_now_iso
 from .decoder import RENDER_JOB_MEMORY_BYTES, run_codec, run_codec_multi
 from .errors import WorkerError, WorkerFailure, audit_event
@@ -1076,6 +1077,9 @@ class MediaStore:
                 "hardware_fallback": hardware_fallback,
                 "validation": ["h264_aac", "geometry", "frame_rate", "duration", "decoded_frames", "av_sync"],
             }
+            runtime_evidence = runtime_snapshot()
+            if runtime_evidence is not None:
+                result["application_control_runtime"] = runtime_evidence
             if exact_frame_grid:
                 result["validation"].append("exact_video_frame_grid")
             if color_look:

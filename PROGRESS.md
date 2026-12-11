@@ -40,3 +40,7 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## Assignment 05 · 2026-12-10
 
 **VERIFIED** Upgraded AI intelligence pipeline (`ai_provider.py` 105s Gemini 3.8 Flash timeout, `thinkingConfig.thinkingLevel`, bounded audio/image multimodal with `multimodal_authorized` gate and quota conservation), expanded V2 `CompositionSpec`/`composition_render.py` (`cubic_bezier`/`spring_overshoot`, `SubComposition` DFS<=4, blend modes, GPU/FFmpeg effect stacks, multibus `sidechaincompress`), sandboxed `CreativeProgrammer` (HTML/GSAP/Three.js/SVG/GLSL/WGSL static validation, CDP probe/self-repair, SHA-256 cache), honest 12-panel/sync editorial `evaluator.py` retaining `operator_authority_retained`, and strict AST/witness audit (`CAPABILITY_AUDIT_REPORT_A05.md`: 103 Validated, 68 Integrated, 24 Ready across 195 distinct symbols; 28 Integrated technologies). Desktop end-to-end production of `LEAFRAY_V05.mp4` queued cleanly with V04 preserved pending operator acceptance.
+
+## Assignment 07-C · 2026-12-11
+
+**VERIFIED** LeafRay discovers CapCut and Proton VPN, routes typed edit sessions, and renders synthetic preview and export jobs using the existing native worker with process and network receipts. **BLOCKED** Live CapCut integration requires a vendor-permitted interface and verified regional eligibility. The original provider audit is preserved at 21ce9ec. [Assignment 07-C handover](HANDOVER_A07.md)

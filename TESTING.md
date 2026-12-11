@@ -89,3 +89,7 @@ Separate landscape CPU and portrait QSV fixture runs exercised the pinned Rec.70
 **VERIFIED** Full unittest discovery ran 88 tests in 429.908 seconds before the final publication reconciliation change. 87 passed and the Windows symlink test skipped with WinError 1314. Coverage includes sandbox containment, IPC scope, continuity, both desktop formats, cancellation, recovery, QSV/CPU fallback and A/V synchronization. The log is at D:\LeafRayData\temp\cx01-assignment-03-regression.log. Worker pip check passed.
 
 **VERIFIED** The final focused rerun passed all five cases in 56.517 seconds. It covered publication of the selected comparison revision, original revision preservation, clipping and failure fallback, immutable job replay and independent rendered J/L-cut and onset fixtures. The publication case injected a black-interval measurement and performed two actual preview renders and final publication. The log is at D:\LeafRayData\temp\cx01-assignment-03-final-targeted.log.
+
+## Assignment 07-C application control
+
+Use the focused synthetic suite and operator-authorized Proton check documented in the [Assignment 07-C handover](HANDOVER_A07.md). Offline CapCut draft fixture checks validate only serialized project data. Native cross-engine routing is covered by a live import, compile, preview, and export through the worker, with repeat submission checked for idempotency.

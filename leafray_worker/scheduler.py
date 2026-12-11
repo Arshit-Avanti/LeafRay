@@ -409,7 +409,9 @@ class JobScheduler:
             audit_event("worker_recovered_jobs")
         return recovered_ids
 
-    def claim_next_ready_job(self, resource_blockers: dict[str, str]) -> dict[str, Any] | None:
+    def claim_next_ready_job(
+        self, resource_blockers: dict[str, str], *, job_id: str | None = None,
+    ) -> dict[str, Any] | None:
         """Select the highest-priority ready job whose dependencies have all succeeded."""
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
@@ -420,9 +422,10 @@ class JobScheduler:
                 SELECT * FROM jobs
                 WHERE status IN ('queued', 'blocked')
                   AND (next_run_at IS NULL OR next_run_at <= ?)
+                  AND (? IS NULL OR job_id = ?)
                 ORDER BY priority DESC, created_at ASC, rowid ASC
                 """,
-                (now,),
+                (now, job_id, job_id),
             ).fetchall()
 
             for row in candidates:

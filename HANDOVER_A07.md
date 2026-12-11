@@ -1,35 +1,56 @@
-# LEAFRAY Assignment 07 Handover (`codex/assignment-06`)
+# LeafRay Assignment 07-C handover
 
-## 1. Discovered Local Applications & Interfaces
-- **CapCut Desktop:** `9.9.0.4252` at `C:\Users\Arshit Anand\AppData\Local\CapCut\Apps\CapCut.exe`
-  - Drafts store: `C:\Users\Arshit Anand\AppData\Local\CapCut\User Data\Projects\com.lveditor.draft`
-  - Format verified (`1203\draft_content.json`): **plain unencrypted JSON** (`version: 360000`, `new_version: "193.0.0"`, microsecond timestamps `1_000_000/s`), accompanied by `draft_meta_info.json` and `root_meta_info.json`.
-  - Helper binaries present: `draft-converter.exe`, `lyra-cli-ipc.exe`, `CapCutService.exe`.
-- **Proton VPN:** `5.1.10` at `C:\Program Files\Proton\VPN\ProtonVPN.Launcher.exe` and `C:\Program Files\Proton\VPN\v5.1.10\ProtonVPN.Client.exe`
-  - Services: `ProtonVPN Service` (`Stopped` / `Manual`), `ProtonVPN WireGuard` (`Stopped` / `Manual`).
+Branch `codex/assignment-07c` starts at `21ce9ec` and includes `e31d025`. The current checkpoint is the latest commit on this branch. `git log -3 --oneline` shows the exact checkpoint. No V07 production job was submitted.
 
-## 2. Verified Integration Boundaries (CapCut Desktop)
-- **Official API / SDK:** ByteDance provides **no** official public local REST API, headless CLI export/render flag, or official CapCut Desktop MCP server on Windows.
-- **Supported & Implemented (`leafray_stack/autonomous/external_editor.py`):**
-  - Unified provider-agnostic AI schema `ExternalEditProgram` (with `from_director_plan()` bridge so future Gemini, NVIDIA, Groq, OpenRouter, or Antigravity providers supply structured edits cleanly).
-  - `CapCutExternalController`: synthesizes schema-valid `193.0.0` `draft_content.json`, `draft_meta_info.json`, and `root_meta_info.json` entries (media import, timeline cuts/order, speed, volume, transform/alpha keyframes, typography text overlays, and local `Cache/effect` transitions/effects), launches `CapCut.exe`, and inspects Windows UIA (`System.Windows.Automation`).
-- **Unsupported / Interactive-Only:**
-  - Live integration test (`LeafRay_A07_Verify`, `PID 27268`) confirmed CapCut's QtQuick/CEF window exposed **zero** usable Windows UIA controls (`UIA_WIN: ''`, `UIA_CONTROLS_SAMPLE: []`) and no headless CLI export. Automated MP4 rendering/export remains handled by LEAFRAY's independent **native production engine** (`leafray_worker` + `multi_engine_executor`), while CapCut serves as an optional draft-handoff target.
+## Implemented
 
-## 3. Optional Proton VPN Integration (`leafray_stack/autonomous/proton_vpn.py`)
-- `discover_proton_vpn()`, `check_proton_vpn_connection()`, and `launch_proton_vpn(authorized=...)`.
-- Strictly optional; requires explicit operator authorization (`authorized=True` or `LEAFRAY_PROTON_VPN_AUTHORIZED=1`) before launching and never automates login or circumvents regional/access controls.
+- **VERIFIED** Local worker commands discover CapCut and Proton, validate typed instructions, route a request to an eligible engine, create immutable timeline revisions, and queue dependent preview and final jobs. The worker applies resource limits, cancellation, bounded retries, startup recovery, and idempotent job IDs. The synchronous execution option claims only jobs in that edit session.
+- **VERIFIED** Application-control jobs deny undeclared Python process launches and network operations. The receipt records the actual pinned AppContainer codec launches. The separate VPN command uses a fixed Windows probe, the signed Proton launcher, the supported Connect control when available, and a TLS connection bound to the tunnel interface. The operation audits identify the controller's subprocesses and network destinations.
+- **VERIFIED** CapCut 9.9.0.4252 was discovered, including the draft directory. The earlier draft compiler remains available for offline fixtures. Live launch, UI automation and draft database registration are gated. Public CapCut terms prohibit automated interaction with the Services, and an applicable vendor-authorized desktop interface or permission is **MISSING**. Captured shortcuts and the previous UI Automation experiment are insufficient to establish permission or reliable control. [CapCut Terms of Service](https://article.capcut.com/clause/terms-of-service) · [CapCut Desktop shortcut documentation](https://www.capcut.com/resource/capcut-desktop-tutorial)
+- **VERIFIED** The native compatibility compiler consumes worker asset IDs. It maps supported trimmed ranges, sequencing, constant speed, uniform transform/opacity/rotation keyframes, named fades, and audio mixing to the V2 renderer. It blocks ambiguous or incompatible edits such as path operands, effect packs, or typography in the legacy format. A V2 composition can directly request the supported native operations.
+- **VERIFIED** API planning is a separate command. It accepts approved fixture descriptions and opaque asset IDs, validates a typed composition, and performs no editing itself. The retained OpenRouter route requires the audited model, current zero prices, and a free-tier key before a single permitted inference call. The other five credential targets are listed with their audit dispositions. The prior provider audit remains available at `21ce9ec`. [OpenRouter free model rules](https://openrouter.ai/collections/free-models/) · [OpenRouter model lookup](https://openrouter.ai/docs/api/api-reference/models/get-model)
 
-## 4. Verification
-- `tests/test_assignment07.py`: `3/3` passed (`4.189s`).
-- Live CapCut integration check (`execute_program(launch_desktop=True, register_in_root_meta=True)` with `7487669.mp4`, `7487671.mp4`, `cafe-room-tone.wav`): draft synthesized, registered, launched (`PID 27268`), UIA probed, export boundary honestly reported (`unsupported_headless_export_requires_interactive_capcut_or_native_engine`), and test draft cleanly removed.
-- Native benchmark outputs (`LEAFRAY_V04.mp4`, `LEAFRAY_V05.mp4`, `LEAFRAY_V06.mp4`) preserved untouched.
+## Independent runtime verification
 
-## 5. Multi-Provider Credential & Model Audit (`provider_audit.py`)
-- **All 6 Windows Credentials present** (`LeafRay/GeminiFree`, `LeafRay/GeminiFree2`, `LeafRay/Groq`, `LeafRay/OpenRouter`, `LeafRay/NVIDIA`, `LeafRay/SambaNova`) + `AntigravityCLI` (`agy.exe` `1.5.29`, SHA verified, `5.26%` weekly / `21.41%` 5h remaining).
-- **Verified Live Results:**
-  - **Groq (`LeafRay/Groq`):** `200 OK` (requires non-urllib `User-Agent` header); `11` models, `1000 req/day` / `8000 TPM` free-tier headers. `qwen/qwen3.8-27b` (`200 OK`, `547ms`, JSON), `whisper-large-v3` (`200 OK`, `641ms`, audio STT). No vision models in catalog.
-  - **OpenRouter (`LeafRay/OpenRouter`):** `200 OK`; `is_free_tier=True`, `50` `:free` requests/day, `14` `:free` models (`$0` spend). `meta/muse-ember-1.1:free` (`1M` ctx, `text/image/video/file/audio`: text JSON `200 OK` `3328ms`, synthetic PNG vision JSON `200 OK` `3047ms`), `nvidia/nemotron-3.5-super-vl:free` (`1M` ctx, `text/image/video`: text JSON `200 OK` `2062ms`, vision hit transient upstream `503`), `google/gemma-4-31b-it:free` (`262K` ctx, `image/text/video`: text JSON `200 OK` `2219ms`, vision hit upstream `429`), `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` (`256K` ctx, `text/audio/image/video`: vision hit upstream `503`).
-  - **NVIDIA NIM (`LeafRay/NVIDIA`):** `GET /v1/models` returned `200 OK` (`33` models including `nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/cosmos-reason2-8b`), but `POST /v1/chat/completions` failed with `401 Unauthorized: Invalid JWT serialization: Missing dot delimiter` (64-char stored token does not start with `nvapi-`).
-  - **SambaNova (`LeafRay/SambaNova`):** `4` models (`GLM-5.3`, `MiniMax-M3.1-Flash`, `gemma-4-31B-it`, `gpt-oss-120b`); `gemma-4-31B-it` text JSON succeeded (`200 OK`, `1922ms`), then next call returned `402` (`"balance_units":0`) — free starter balance exhausted.
-  - **Gemini (`LeafRay/GeminiFree` & `LeafRay/GeminiFree2`):** Metadata `200 OK` (`593ms`/`594ms`, `models/gemini-3.8-flash`, `1M` in / `65K` out); live text & vision inference returned transient `HTTP 503` (high demand).
+| Gate | Result |
+| --- | --- |
+| Proton installation and launch | **VERIFIED** LeafRay discovered 5.1.10 and launched the Authenticode-valid Proton AG executable. The client reached its connected UI under its existing configuration. A separate diagnostic verified the certificate handshake while bound to the Proton interface. |
+| Non-India endpoint | **VERIFIED** The connected Proton UI identified a Netherlands Free server. Repeated tunnel TLS attempts sometimes timed out. The controller denies verified status whenever egress proof is unavailable. |
+| CapCut service preflight and launch | **BLOCKED** Vendor permission and permitted service eligibility are unresolved. The controller performs no CapCut service request or launch while gated. |
+| CapCut project load, import, editing, preview, save and export | **BLOCKED** These operations were not exercised in CapCut. Offline draft serialization is a fixture check. |
+| Native fallback | **VERIFIED** LeafRay imported generated color bars and a sine tone, saved revision 1 with two cuts, a speed change, an opacity-animated overlay and audio fades, and rendered both preview and final. Each passed H.264/AAC, 480×270, 30 fps, 60 decoded video frames, duration and A/V sync checks. The receipts distinguish the requested CapCut route from the actual native engine. |
+| No agent inference | **VERIFIED** The native preview and export receipts each contain `ffmpeg` and `ffprobe`, an empty endpoints list, and no denied operations. A separate test intentionally attempted an undeclared process launch and DNS lookup and confirmed both were rejected. |
+
+Retained fixture and receipts are under `D:\LeafRayData\temp\a07c-live-d1c64f19`. Preview job `job-c29e00019b50bfda`, final job `job-dfe786b8aa6acdcf`. Final file SHA-256 `a69a7783dd2bbf153be342f9923fd275e90425ee310a9423ee7c3fa776507791`. The two native jobs completed in about 3.4 seconds from first start to final completion on this fixture. Representative production latency and capacity for hundreds of queued sessions remain **UNVERIFIED**.
+
+## Reproduction
+
+Run in this worktree. The focused suite generates and imports synthetic media into a disposable local workspace. It exercises request isolation and replays the same request to verify the job IDs stay stable.
+
+```powershell
+$python = 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe'
+& $python -B -m unittest discover -s tests -p 'test_assignment07*.py' -v
+& $python -B leafray_worker_cli.py application-discover
+& $python -B leafray_worker_cli.py application-providers
+& $python -B leafray_worker_cli.py application-schema
+```
+
+With operator authorization for the Proton connection and live endpoint verification:
+
+```powershell
+& $python -B leafray_worker_cli.py application-vpn --authorize --connect --require-non-india --watch-seconds 10
+```
+
+Replay the retained native fixture using a new request ID after testing the existing receipt. Omit `--wait` to queue via the worker. Use `job-status --job-id <job>` and `job-cancel --project-id <project> --job-id <job>` against the same data root.
+
+```powershell
+$root = 'D:\LeafRayData\temp\a07c-live-d1c64f19'
+& $python -B leafray_worker_cli.py --data-root $root application-run --project-id a07c-fixture --request-id a07c-reproduce-001 --instructions (Join-Path $root 'instructions.json') --wait
+```
+
+## Remaining work
+
+- **BLOCKED** Live CapCut acceptance needs a vendor-permitted integration surface and validated service eligibility independently of the VPN exit. Where permitted, implement a versioned CapCut adapter, persist VPN evidence as a mandatory gate, and verify load, edit, preview, save, and native-to-CapCut export provenance through that adapter.
+- **UNVERIFIED** Proton UIA Connect invocation after a genuine disconnection. The live client connected through its existing configuration. Recovery after a VPN loss and long-running monitoring need further live evidence.
+- **UNVERIFIED** Screenshot-based state recognition and version-specific CapCut edit features. Current live observation uses Windows UI Automation and network evidence.
+- **UNVERIFIED** Live inference on the new optional planner and representative latency. Existing engines and the prior API audit remain in the branch.

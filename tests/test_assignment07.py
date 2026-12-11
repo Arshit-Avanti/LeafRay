@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import subprocess
 import unittest
+
+from leafray_worker.decoder import BIN
 
 from leafray_stack.autonomous.external_editor import (
     CapCutExternalController,
@@ -23,9 +26,6 @@ from leafray_stack.autonomous.proton_vpn import (
     discover_proton_vpn,
     launch_proton_vpn,
 )
-
-
-RAW_DIR = Path(r"D:\LeafRayData\production_evolution\benchmark_001\raw")
 
 
 class ExternalEditorAndProtonTests(unittest.TestCase):
@@ -55,10 +55,14 @@ class ExternalEditorAndProtonTests(unittest.TestCase):
         self.assertIsInstance(probe.services, dict)
 
     def test_capcut_draft_synthesis_and_honest_export_boundary(self):
-        v1 = RAW_DIR / "7487669.mp4"
-        v2 = RAW_DIR / "7487671.mp4"
-        a1 = RAW_DIR / "cafe-room-tone.wav"
-        self.assertTrue(v1.is_file() and v2.is_file() and a1.is_file())
+        root = Path(self.enterContext(TemporaryDirectory(prefix="lr-a07-source-", dir=r"D:\LeafRayData\temp")))
+        v1 = v2 = a1 = root / "synthetic.mp4"
+        subprocess.run(
+            [str(BIN / "ffmpeg.exe"), "-v", "error", "-n", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30",
+             "-f", "lavfi", "-i", "sine=frequency=440", "-t", "5", "-c:v", "libx264",
+             "-pix_fmt", "yuv420p", "-c:a", "aac", str(v1)],
+            check=True, timeout=30,
+        )
 
         prog = ExternalEditProgram(
             project_name="LeafRay_A07_Unit",
@@ -108,7 +112,7 @@ class ExternalEditorAndProtonTests(unittest.TestCase):
         )
 
         ctrl = CapCutExternalController()
-        with TemporaryDirectory(prefix="lr-a07-cc-") as td:
+        with TemporaryDirectory(prefix="lr-a07-cc-", dir=root) as td:
             res = ctrl.execute_program(
                 prog,
                 launch_desktop=False,

@@ -1,23 +1,4 @@
-"""Reusable External Editor Controller & Unified AI Edit Contract (CapCut Desktop + Native Fallback).
-
-Honest Integration Boundary (Assignment 07):
-- ByteDance does NOT provide an official public REST API, CLI render flag, or
-  native SDK for headless CapCut Desktop timeline/export automation on Windows.
-- Supported & verified local CapCut boundaries:
-  1. Discovering installed CapCut Desktop (path, version, User Data draft store,
-     local cached effects/transitions).
-  2. Translating provider-agnostic structured AI editing instructions
-     (``ExternalEditProgram``) from Antigravity, Gemini, NVIDIA, Groq, OpenRouter,
-     or LEAFRAY's ``DirectorPlan`` into schema-valid CapCut Desktop draft JSON
-     (``draft_content.json``, ``draft_meta_info.json``, ``root_meta_info.json``):
-     media import, timeline cuts/splits, speed, volume, keyframes, typography,
-     local cached transitions/effects, and canvas/FPS configuration.
-  3. Launching CapCut Desktop and inspecting exposed Windows UI Automation
-     (``System.Windows.Automation``) controls without bypassing access controls.
-- Unsupported / interactive-only boundaries are explicitly reported rather than
-  faked (e.g., headless CLI export, unexposed QtQuick export controls, or paid
-  CapCut Pro/cloud-only assets). LEAFRAY's native engine remains fully independent.
-"""
+"""CapCut installation discovery, offline draft fixture compiler, and shared edit data."""
 
 from __future__ import annotations
 
@@ -26,37 +7,21 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import time
 from typing import Any, Literal
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffprobe
 
 
-CAPCUT_SUPPORTED_OPERATIONS = (
-    "discover_installation",
-    "create_or_import_draft",
-    "media_import",
-    "timeline_cuts_and_order",
-    "speed_adjustment",
-    "audio_import_and_volume",
-    "keyframes_transform_opacity",
-    "typography_text_overlays",
-    "local_cached_transitions_and_effects",
-    "register_in_root_meta",
-    "launch_desktop_app",
-    "inspect_windows_uia",
-)
-
+CAPCUT_AUTOMATION_BLOCK = "capcut_vendor_automation_permission_unverified"
+CAPCUT_SUPPORTED_OPERATIONS = ("discover_installation", "compile_offline_draft_fixture")
 CAPCUT_UNSUPPORTED_OPERATIONS = (
-    "official_capcut_desktop_rest_api",
-    "headless_cli_project_export",
-    "automated_paid_pro_or_cloud_effect_download",
-    "guaranteed_uia_export_without_interactive_ui",
+    "live_project_registration", "launch_desktop_app", "live_project_open_edit_preview_save_export",
+    "official_capcut_desktop_rest_api", "headless_cli_project_export",
 )
 
 _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -67,15 +32,19 @@ _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9._-]+")
 # ---------------------------------------------------------------------------
 
 
-class EditKeyframe(BaseModel):
+class ExternalEditModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class EditKeyframe(ExternalEditModel):
     property: Literal["position_x", "position_y", "scale_x", "scale_y", "rotation", "alpha"]
     time_ms: int = Field(ge=0)
     value: float
 
 
-class ExternalVideoClipInstruction(BaseModel):
+class ExternalVideoClipInstruction(ExternalEditModel):
     asset_id: str
-    path: str
+    path: str = Field(default="", max_length=1024)
     source_in_ms: int = Field(default=0, ge=0)
     source_out_ms: int = Field(gt=0)
     target_start_ms: int | None = Field(default=None, ge=0)
@@ -85,19 +54,19 @@ class ExternalVideoClipInstruction(BaseModel):
     scale_y: float = Field(default=1.0, ge=0.1, le=5.0)
     transition_in: str = "none"
     transition_ms: int = Field(default=0, ge=0, le=3000)
-    keyframes: list[EditKeyframe] = Field(default_factory=list)
+    keyframes: list[EditKeyframe] = Field(default_factory=list, max_length=128)
 
 
-class ExternalAudioClipInstruction(BaseModel):
+class ExternalAudioClipInstruction(ExternalEditModel):
     asset_id: str
-    path: str
+    path: str = Field(default="", max_length=1024)
     source_in_ms: int = Field(default=0, ge=0)
     source_out_ms: int = Field(gt=0)
     target_start_ms: int = Field(default=0, ge=0)
     volume: float = Field(default=0.8, ge=0.0, le=2.0)
 
 
-class ExternalTextOverlayInstruction(BaseModel):
+class ExternalTextOverlayInstruction(ExternalEditModel):
     text: str = Field(min_length=1, max_length=240)
     start_ms: int = Field(ge=0)
     duration_ms: int = Field(default=2500, ge=300, le=30_000)
@@ -107,13 +76,13 @@ class ExternalTextOverlayInstruction(BaseModel):
     y: float = Field(default=-0.65, ge=-1.0, le=1.0)
 
 
-class ExternalEffectInstruction(BaseModel):
+class ExternalEffectInstruction(ExternalEditModel):
     name: str
     start_ms: int = Field(default=0, ge=0)
     duration_ms: int = Field(default=2000, ge=200, le=60_000)
 
 
-class ExternalExportRequest(BaseModel):
+class ExternalExportRequest(ExternalEditModel):
     requested: bool = False
     output_path: str | None = None
     width: int = Field(default=1920, ge=320, le=3840)
@@ -121,21 +90,21 @@ class ExternalExportRequest(BaseModel):
     fps: float = Field(default=30.0, ge=15.0, le=60.0)
 
 
-class ExternalEditProgram(BaseModel):
+class ExternalEditProgram(ExternalEditModel):
     """Provider-agnostic structured editing program consumable by CapCut or LEAFRAY native."""
 
-    schema_version: str = "leafray-external-edit-v1"
+    schema_version: Literal["leafray-external-edit-v1"] = "leafray-external-edit-v1"
     program_id: str = Field(default_factory=lambda: f"prog-{uuid.uuid4().hex[:10]}")
-    project_name: str = "LeafRay_External_Project"
+    project_name: str = Field(default="LeafRay_External_Project", min_length=1, max_length=120)
     provider_name: str = "unassigned"
     model_name: str = "unassigned"
     canvas_width: int = Field(default=1920, ge=320, le=3840)
     canvas_height: int = Field(default=1080, ge=240, le=2160)
     fps: float = Field(default=30.0, ge=15.0, le=60.0)
-    video_clips: list[ExternalVideoClipInstruction] = Field(default_factory=list)
-    audio_clips: list[ExternalAudioClipInstruction] = Field(default_factory=list)
-    text_overlays: list[ExternalTextOverlayInstruction] = Field(default_factory=list)
-    effects: list[ExternalEffectInstruction] = Field(default_factory=list)
+    video_clips: list[ExternalVideoClipInstruction] = Field(default_factory=list, max_length=96)
+    audio_clips: list[ExternalAudioClipInstruction] = Field(default_factory=list, max_length=96)
+    text_overlays: list[ExternalTextOverlayInstruction] = Field(default_factory=list, max_length=96)
+    effects: list[ExternalEffectInstruction] = Field(default_factory=list, max_length=96)
     export_request: ExternalExportRequest = Field(default_factory=ExternalExportRequest)
 
     @classmethod
@@ -381,7 +350,7 @@ _KF_PROP_MAP = {
 
 
 class CapCutExternalController:
-    """Translates ExternalEditProgram instructions into CapCut Draft JSON + Desktop launch/UIA."""
+    """Compile offline fixtures and enforce the live CapCut integration gate."""
 
     def __init__(self, installation: CapCutInstallation | None = None):
         self.install = installation or discover_capcut_installation()
@@ -463,20 +432,18 @@ class CapCutExternalController:
         register_in_root_meta: bool = False,
     ) -> CapCutDraftResult:
         """Compile an ExternalEditProgram into a schema-valid CapCut draft directory."""
-        drafts_root = target_drafts_dir or self.install.drafts_dir
-        if drafts_root is None:
-            return CapCutDraftResult(
-                ok=False, draft_id="", draft_name=program.project_name,
-                draft_dir=Path("."), draft_content_path=Path("."), draft_meta_path=Path("."),
-                registered_in_root_meta=False, duration_us=0,
-                error="CapCut drafts directory not found.",
-            )
+        if register_in_root_meta or target_drafts_dir is None:
+            raise PermissionError(CAPCUT_AUTOMATION_BLOCK)
+        drafts_root = target_drafts_dir.resolve(strict=True)
+        for live in (self.install.user_data_dir, self.install.drafts_dir):
+            if live is not None and drafts_root.is_relative_to(live.resolve()):
+                raise PermissionError(CAPCUT_AUTOMATION_BLOCK)
 
         safe_name = _SAFE_ID_RE.sub("_", program.project_name).strip("._") or "LeafRay_External"
         draft_dir = (drafts_root / safe_name).resolve()
         if draft_dir.parent != drafts_root.resolve():
             raise ValueError("Refusing draft path outside target drafts root.")
-        draft_dir.mkdir(parents=True, exist_ok=True)
+        draft_dir.mkdir()
 
         draft_id = str(uuid.uuid4()).upper()
         now_us = int(time.time() * 1_000_000)
@@ -498,6 +465,9 @@ class CapCutExternalController:
 
         cursor_us = 0
         for idx, vc in enumerate(program.video_clips):
+            if not vc.path:
+                unsupported_skipped.append("missing_offline_media_path")
+                continue
             src_p = Path(vc.path).resolve()
             if not src_p.is_file():
                 unsupported_skipped.append(f"missing_video:{vc.path}")
@@ -617,6 +587,9 @@ class CapCutExternalController:
             dc["tracks"].append({"attribute": 0, "flag": 0, "id": str(uuid.uuid4()).upper(), "is_default_name": True, "name": "", "segments": video_segments, "type": "video"})
 
         for ac in program.audio_clips:
+            if not ac.path:
+                unsupported_skipped.append("missing_offline_media_path")
+                continue
             src_p = Path(ac.path).resolve()
             if not src_p.is_file():
                 unsupported_skipped.append(f"missing_audio:{ac.path}")
@@ -703,20 +676,6 @@ class CapCutExternalController:
         }
         dm_path.write_text(json.dumps(dm, separators=(",", ":")), encoding="utf-8")
 
-        registered = False
-        if register_in_root_meta:
-            registered = self._upsert_root_meta(
-                drafts_root=drafts_root,
-                draft_id=draft_id,
-                draft_name=safe_name,
-                draft_dir=draft_dir,
-                dc_path=dc_path,
-                duration_us=cursor_us,
-                now_us=now_us,
-            )
-            if registered:
-                supported_applied.append("register_in_root_meta")
-
         return CapCutDraftResult(
             ok=True,
             draft_id=draft_id,
@@ -724,109 +683,20 @@ class CapCutExternalController:
             draft_dir=draft_dir,
             draft_content_path=dc_path,
             draft_meta_path=dm_path,
-            registered_in_root_meta=registered,
+            registered_in_root_meta=False,
             duration_us=cursor_us,
             supported_applied=list(dict.fromkeys(supported_applied)),
             unsupported_skipped=unsupported_skipped,
         )
 
-    def _upsert_root_meta(
-        self,
-        *,
-        drafts_root: Path,
-        draft_id: str,
-        draft_name: str,
-        draft_dir: Path,
-        dc_path: Path,
-        duration_us: int,
-        now_us: int,
-    ) -> bool:
-        rm_path = drafts_root / "root_meta_info.json"
-        if not rm_path.is_file():
-            return False
-        shutil.copy2(rm_path, drafts_root / "root_meta_info.json.leafray_bak")
-        data = json.loads(rm_path.read_text(encoding="utf-8"))
-        store = [e for e in (data.get("all_draft_store") or []) if e.get("draft_name") != draft_name]
-        entry = {
-            "cloud_draft_cover": False,
-            "cloud_draft_sync": False,
-            "draft_cover": "",
-            "draft_fold_path": draft_dir.as_posix(),
-            "draft_id": draft_id,
-            "draft_is_invisible": False,
-            "draft_json_file": dc_path.as_posix(),
-            "draft_name": draft_name,
-            "draft_new_version": "193.0.0",
-            "draft_root_path": drafts_root.as_posix(),
-            "draft_type": "video",
-            "tm_draft_create": now_us,
-            "tm_draft_modified": now_us,
-            "tm_draft_removed": 0,
-            "tm_duration": duration_us,
-        }
-        store.insert(0, entry)
-        data["all_draft_store"] = store
-        rm_path.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
-        return True
-
     def unregister_draft(self, draft_name: str, *, target_drafts_dir: Path | None = None) -> bool:
-        drafts_root = target_drafts_dir or self.install.drafts_dir
-        if drafts_root is None:
-            return False
-        rm_path = drafts_root / "root_meta_info.json"
-        if not rm_path.is_file():
-            return False
-        data = json.loads(rm_path.read_text(encoding="utf-8"))
-        before = len(data.get("all_draft_store") or [])
-        data["all_draft_store"] = [e for e in (data.get("all_draft_store") or []) if e.get("draft_name") != draft_name]
-        if len(data["all_draft_store"]) != before:
-            rm_path.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
-            return True
-        return False
+        raise PermissionError(CAPCUT_AUTOMATION_BLOCK)
 
     def launch_capcut(self) -> int | None:
-        """Launch CapCut Desktop if installed and return PID."""
-        if not self.install.installed or self.install.exe_path is None:
-            return None
-        proc = subprocess.Popen([str(self.install.exe_path)], **SAFE_SUBPROCESS_KWARGS)
-        return int(proc.pid)
+        raise PermissionError(CAPCUT_AUTOMATION_BLOCK)
 
     def inspect_capcut_uia(self, *, timeout_s: int = 10) -> tuple[str, list[dict[str, str]]]:
-        """Inspect CapCut Desktop exposed Windows UI Automation elements cleanly."""
-        ps_script = r'''
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$procs = Get-Process -Name "CapCut" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
-if (-not $procs) { Write-Output '{"window":"","controls":[]}'; exit 0 }
-$p = $procs | Select-Object -First 1
-$root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-$cond = [System.Windows.Automation.Condition]::TrueCondition
-$elems = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-$ctrls = @()
-for ($i = 0; $i -lt [Math]::Min(40, $elems.Count); $i++) {
-    $el = $elems.Item($i)
-    $ctrls += @{
-        type = $el.Current.ControlType.ProgrammaticName
-        name = ($el.Current.Name -replace '[\r\n]+',' ')
-        automation_id = $el.Current.AutomationId
-    }
-}
-@{ window = $root.Current.Name; controls = $ctrls; total_exposed = $elems.Count } | ConvertTo-Json -Compress -Depth 4
-'''
-        try:
-            proc = subprocess.run(
-                ["powershell", "-NoProfile", "-Command", ps_script],
-                capture_output=True, text=True, timeout=timeout_s, **SAFE_SUBPROCESS_KWARGS,
-            )
-            if proc.returncode == 0 and proc.stdout.strip():
-                data = json.loads(proc.stdout.strip().splitlines()[-1])
-                ctrls = data.get("controls") or []
-                if isinstance(ctrls, dict):
-                    ctrls = [ctrls]
-                return str(data.get("window") or ""), ctrls
-        except Exception:
-            pass
-        return "", []
+        raise PermissionError(CAPCUT_AUTOMATION_BLOCK)
 
     def execute_program(
         self,
@@ -836,7 +706,15 @@ for ($i = 0; $i -lt [Math]::Min(40, $elems.Count); $i++) {
         register_in_root_meta: bool = False,
         target_drafts_dir: Path | None = None,
     ) -> ExternalExecutionResult:
-        """Synthesize CapCut draft, optionally launch & inspect UIA, and report exact boundaries."""
+        """Compile a fixture in an explicit offline location or return a live-control blocker."""
+        if launch_desktop or register_in_root_meta or target_drafts_dir is None:
+            return ExternalExecutionResult(
+                ok=False,
+                backend="capcut_blocked",
+                unsupported_or_blocked=[CAPCUT_AUTOMATION_BLOCK],
+                export_status="blocked" if program.export_request.requested else "not_requested",
+                error=CAPCUT_AUTOMATION_BLOCK,
+            )
         if not self.install.installed:
             return ExternalExecutionResult(
                 ok=False,
@@ -853,21 +731,6 @@ for ($i = 0; $i -lt [Math]::Min(40, $elems.Count); $i++) {
         )
         supported = list(draft_res.supported_applied)
         unsupported = list(draft_res.unsupported_skipped)
-        pid: int | None = None
-        uia_win = ""
-        uia_ctrls: list[dict[str, str]] = []
-
-        if launch_desktop and draft_res.ok:
-            pid = self.launch_capcut()
-            if pid is not None:
-                supported.append("launch_desktop_app")
-                for _ in range(10):
-                    time.sleep(1.5)
-                    uia_win, uia_ctrls = self.inspect_capcut_uia()
-                    if uia_win:
-                        supported.append("inspect_windows_uia")
-                        break
-
         export_status = "not_requested"
         if program.export_request.requested:
             export_status = "unsupported_headless_export_requires_interactive_capcut_or_native_engine"
@@ -875,11 +738,8 @@ for ($i = 0; $i -lt [Math]::Min(40, $elems.Count); $i++) {
 
         return ExternalExecutionResult(
             ok=draft_res.ok,
-            backend="capcut_draft_json",
+            backend="capcut_offline_draft_fixture",
             draft_result=draft_res,
-            launched_pid=pid,
-            uia_window_title=uia_win,
-            uia_controls_sample=uia_ctrls[:15],
             export_status=export_status,
             export_output_path=None,
             supported_executed=list(dict.fromkeys(supported)),
