@@ -77,9 +77,12 @@ def local_runtime():
 
 
 @contextmanager
-def _proton_child(role: str):
-    if _runtime.get() is None or role not in {"windows_proton_probe", "proton_vpn_launcher", "proton_window_capture"}:
-        raise PermissionError("Proton process requires a local controller session.")
+def _application_child(role: str):
+    if _runtime.get() is None or role not in {
+        "windows_proton_probe", "proton_vpn_launcher", "proton_window_capture",
+        "capcut_signature_probe", "capcut_launcher",
+    }:
+        raise PermissionError("Application process requires a local controller session.")
     token = _permit.set(role)
     try:
         yield
@@ -93,7 +96,7 @@ def run_proton_probe(action: str, *, timeout_s: float = 12) -> subprocess.Comple
     import win32api
 
     powershell = Path(win32api.GetSystemDirectory()) / "WindowsPowerShell/v1.0/powershell.exe"
-    with _proton_child("windows_proton_probe"):
+    with _application_child("windows_proton_probe"):
         return subprocess.run(
             [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive",
              "-File", str(Path(__file__).with_name("proton_probe.ps1")), action],
@@ -108,7 +111,7 @@ def capture_proton_window(hwnd: int, process_id: int) -> dict:
     installed = discover_proton_vpn()
     if not installed.client_path or not hwnd or not process_id:
         return {"status": "window_unavailable"}
-    with _proton_child("proton_window_capture"):
+    with _application_child("proton_window_capture"):
         proc = subprocess.run(
             [sys.executable, "-I", "-B", str(Path(__file__).with_name("window_capture.py")),
              str(hwnd), str(process_id), str(installed.client_path)],
@@ -124,12 +127,54 @@ def launch_signed_proton() -> int:
     signature = run_proton_probe("signature").stdout.strip()
     if not installation.launcher_path or signature != b"proton_signed":
         raise PermissionError("Proton VPN launcher signature could not be verified.")
-    with _proton_child("proton_vpn_launcher"):
+    with _application_child("proton_vpn_launcher"):
         process = subprocess.Popen(
             [str(installation.launcher_path)], stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
     return process.pid
+
+
+def capcut_executable() -> Path:
+    from win32com.shell import shell, shellcon
+
+    local = Path(shell.SHGetFolderPath(0, shellcon.CSIDL_LOCAL_APPDATA, 0, 0))
+    executable = local / "CapCut/Apps/CapCut.exe"
+    if executable.resolve() != executable:
+        raise PermissionError("capcut_signature_unverified")
+    return executable
+
+
+def launch_signed_capcut() -> subprocess.Popen:
+    import win32api
+
+    executable = capcut_executable()
+    powershell = Path(win32api.GetSystemDirectory()) / "WindowsPowerShell/v1.0/powershell.exe"
+    check = r"""
+$ErrorActionPreference = 'Stop'
+$path = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'CapCut\Apps\CapCut.exe'
+$sig = Get-AuthenticodeSignature -LiteralPath $path
+if ($sig.Status -eq 'Valid' -and
+    $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -eq 'Bytedance Pte. Ltd.') {
+    'capcut_signed'
+}
+"""
+    try:
+        with _application_child("capcut_signature_probe"):
+            signature = subprocess.run(
+                [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", check],
+                capture_output=True, timeout=12, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                env={**os.environ, "PSModulePath": str(powershell.parent / "Modules")},
+            )
+    except subprocess.SubprocessError:
+        raise PermissionError("capcut_signature_unverified") from None
+    if signature.stdout.strip() != b"capcut_signed":
+        raise PermissionError("capcut_signature_unverified")
+    with _application_child("capcut_launcher"):
+        return subprocess.Popen(
+            [str(executable)], cwd=executable.parent, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
 
 
 @contextmanager

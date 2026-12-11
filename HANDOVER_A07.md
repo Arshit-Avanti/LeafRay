@@ -2,7 +2,23 @@
 
 Branch `codex/assignment-07c` starts at `21ce9ec` and includes `e31d025`. The initial controller checkpoint is `1d8ad94`. `git log -3 --oneline` shows the current checkpoint. No V07 production job was submitted.
 
-## Implemented
+## CapCut launcher continuation from e5861ff
+
+**VERIFIED** After the operator confirmed location and account eligibility independently of the VPN exit, LeafRay verified the active Proton tunnel and launched the Authenticode-valid CapCut executable at the requested installation path. The launcher PID 32044 handed off to PID 4016 running the installed 9.9.0.4252 executable. LeafRay observed a stable, responsive 1295 × 815 CapCut window with handle 1968084. This verifies ordinary desktop readiness. Project registration, internal UI automation, and service-dependent editing and export remain **BLOCKED**.
+
+The launch receipt records Windows Proton probes, the CapCut signature probe, and the CapCut launcher. Its only network endpoint was the Proton TLS verification service. The command returned an explicit eligibility blocker without launching any child when confirmation was omitted. The receipt is retained at `D:\LeafRayData\temp\a07c-live-d1c64f19\capcut-launch-receipt.json`.
+
+Reproduce only when CapCut is permitted in the computer's actual location and for the account. The optional `--connect-vpn` flag authorizes using Proton's existing connection configuration.
+
+```powershell
+$python = 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe'
+& $python -B leafray_worker_cli.py application-launch-capcut --authorize --confirm-eligibility
+& $python -B -m unittest discover -s tests -p test_capcut_launcher.py -v
+```
+
+## Evidence through e5861ff
+
+### Implemented
 
 - **VERIFIED** Local worker commands discover CapCut and Proton, validate typed instructions, route a request to an eligible engine, create immutable timeline revisions, and queue dependent preview and final jobs. The worker applies resource limits, cancellation, bounded retries, startup recovery, and idempotent job IDs. The synchronous execution option claims only jobs in that edit session.
 - **VERIFIED** Application-control jobs deny undeclared Python process launches and network operations. The receipt records the actual pinned AppContainer codec launches. The separate VPN command uses a fixed Windows probe, the signed Proton launcher, the supported Connect control when available, and a TLS connection bound to the tunnel interface. The operation audits identify the controller's subprocesses and network destinations. Optional Win32 capture observes the identified client window and reports dimensions and a digest. The image pixels stay in memory. [Windows PrintWindow API](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-printwindow)

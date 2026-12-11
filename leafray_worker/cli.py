@@ -45,6 +45,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("application-discover", help="Discover supported Windows applications and their integration status.")
+    p_capcut = sub.add_parser("application-launch-capcut", help="Open the installed CapCut Desktop application.")
+    p_capcut.add_argument("--authorize", action="store_true", help="Authorize local CapCut launch and Proton verification.")
+    p_capcut.add_argument("--confirm-eligibility", action="store_true",
+                          help="Confirm CapCut is permitted in the computer's actual location and for the account.")
+    p_capcut.add_argument("--connect-vpn", action="store_true", help="Authorize use of Proton's configured connection.")
     p_vpn = sub.add_parser("application-vpn", help="Observe Proton VPN or use its authorized Connect control.")
     p_vpn.add_argument("--authorize", action="store_true", help="Authorize Proton TLS verification and optional connect.")
     p_vpn.add_argument("--connect", action="store_true")
@@ -318,6 +323,13 @@ def _application_command(args) -> int:
             return 2
         print(plan.model_dump_json(indent=2))
         return 0
+    if args.command == "application-launch-capcut":
+        with local_runtime() as runtime:
+            report = controller.launch_capcut(
+                authorized=args.authorize, eligible=args.confirm_eligibility, connect_vpn=args.connect_vpn,
+            )
+        print(json.dumps({**report, "runtime": runtime.snapshot()}, indent=2))
+        return 0 if report["status"] in {"ready", "already_open"} else 2
     if args.command == "application-vpn":
         from dataclasses import asdict
         import time
@@ -369,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_worker_logging()
     args = build_parser().parse_args(argv)
     if args.command in {"application-discover", "application-vpn", "application-schema",
-                        "application-run", "application-providers", "application-plan"}:
+                        "application-run", "application-providers", "application-plan", "application-launch-capcut"}:
         return _application_command(args)
     if args.command == "setup-decoder":
         setup_decoder_profile()

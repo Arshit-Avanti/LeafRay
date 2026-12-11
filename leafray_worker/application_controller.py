@@ -67,6 +67,7 @@ class ApplicationController:
                 "executable": str(capcut.exe_path) if capcut.exe_path else None,
                 "draft_directory": str(capcut.drafts_dir) if capcut.drafts_dir else None,
                 "offline_operations": list(capcut.supported_operations),
+                "launch_status": "operator_authorization_eligibility_and_proton_preflight_required",
                 "live_status": CAPCUT_AUTOMATION_BLOCK,
             },
             "proton_vpn": {
@@ -74,6 +75,22 @@ class ApplicationController:
                 "launcher": str(proton.launcher_path) if proton.launcher_path else None,
             },
         }
+
+    @staticmethod
+    def launch_capcut(*, authorized: bool, eligible: bool, connect_vpn: bool = False) -> dict:
+        from .capcut_launcher import open_capcut
+        from leafray_stack.autonomous.proton_vpn import ProtonVpnController
+
+        if not authorized:
+            return {"status": "blocked", "reason": "capcut_operator_authorization_required"}
+        if not eligible:
+            return {"status": "blocked", "reason": "capcut_actual_location_eligibility_unconfirmed"}
+        vpn = ProtonVpnController(authorized=True)
+        status = vpn.ensure_connected() if connect_vpn else vpn.observe()
+        preflight = {"verified": status.connected, "status": status.note}
+        if not status.connected:
+            return {"status": "blocked", "reason": "proton_preflight_failed", "vpn": preflight}
+        return {**open_capcut(), "vpn": preflight, "editing_status": CAPCUT_AUTOMATION_BLOCK}
 
     @staticmethod
     def route(request: ApplicationEditRequest) -> ApplicationRoute:
