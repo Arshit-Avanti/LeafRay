@@ -76,7 +76,7 @@ class EngineStatusView(QWidget):
         grid = QGridLayout()
         grid.setSpacing(10)
         extensions = [
-            ("AI Creative Director & Semantic Niche", "Autonomous story assembly, semantic tagging, and niche intelligence (Codex planned)."),
+            ("AI Creative Director & Semantic Niche", "Autonomous story assembly, semantic tagging, and niche intelligence."),
             ("Production Stack Integrations (No Blender)", "Extension points prepared for Faster-Whisper, HyperFrames, Remotion, GSAP, Three.js, OpenCV, MediaPipe, OpenVINO, ONNX Runtime, Skia & resvg."),
             ("Motion Graphics & Multilingual Captions", "Animated typography, lower thirds, audio mix/mastering, and speech captions (planned)."),
             ("Controlled RSI & Opt-In Publishing", "Revision/approval feedback hooks and opt-in Private-default YouTube upload (disabled by default)."),

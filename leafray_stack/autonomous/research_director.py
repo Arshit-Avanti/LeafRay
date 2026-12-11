@@ -352,8 +352,9 @@ def plan_creative_production(
     template_id: str = "ai-auto-director",
     user_prompt: str = "",
     target_duration_s: int | None = None,
+    editorial_guidance: dict | None = None,
 ) -> AutonomousProductionPlan:
-    """Invoke Antigravity (preferred, high effort) or Gemini 3.8 Flash to author an expressive ChoreographyPlan."""
+    """Request an evidence-based edit through the supplied intelligence provider."""
     chosen_aspect = aspect_ratio if aspect_ratio in ("16:9", "9:16", "1:1") else report.dominant_aspect_ratio
     visuals = [c for c in report.clips if c.asset_kind in ("video", "image")]
     by_id = {c.asset_id: c for c in visuals}
@@ -365,13 +366,19 @@ def plan_creative_production(
         "You are LeafRay's Chief AI Creative Director, Audience Researcher, and Audiovisual Choreographer.\n"
         "Using ONLY verified project telemetry, multimodal Vision insights, and editorial craft principles:\n"
         "1. Articulate a niche/sub-niche, audience insight, original editorial reference principle, and creative concept rooted in what the footage actually depicts.\n"
-        "2. Do NOT assemble random ping-ponging clips! Follow `story_order_hint` and `temporal_progression` to construct a causal 6-10 shot 4-act arc (opening hook -> setup/craft development -> climax action -> hero payoff resolve) without consecutive identical assets.\n"
-        "3. Sculpt temporal rhythm & camera choreography: alternate energetic 1.5-2.5s action beats (`speed_factor` 1.05-1.20) with 3.0-4.2s hero/slow-motion holds (`speed_factor` 0.84-0.96), intentional focal push-ins (`push_in_zoom` 1.06-1.14) AND pull-out reveals (0.93-0.96) paired with `cubic_bezier` or `spring_overshoot`, `apply_lk_focus_nudge=true`, and at least one dynamic `pip_mode` (`split_left`, `split_right`, `pip_top_right`, or `pip_bottom_right`) during development/climax when >=2 clips exist.\n"
-        "4. Layer mature transitions (`smoothleft`, `smoothright`, `whip_pan_left`, `whip_pan_right`, `CrossZoom`, `DirectionalWarp`, `custom_glsl`), optical VFX (`effects`: choose among `halation`, `light_leak`, `chromatic_aberration`, `handheld_drift`, `vignette`, `sharpen`), J/L audio bridges, and transition SFX (`whoosh`, `riser`, `sub_impact`, `pop`, `chime`).\n"
-        "5. Author 2-3 original, ZERO-DUPLICATE `motion_layers` (never repeat the same headline or eyebrow across layers!). Use `style='custom_authored'` on at least one hero/opening beat with a rich `custom_brief` so CreativeProgrammer programs an original composition (and pair with `threejs_accent` or `svg_kinetic` in clean `safe_zone`s), plus `wgsl_custom_brief` / `glsl_custom_brief` when custom optical/shader look elevates the story.\n"
+        "2. Use story_order_hint and temporal_progression when supported by the actual footage. "
+        "Choose enough distinct shots to establish the subject, develop the action and land the payoff. "
+        "Preserve the original chronology and speech when context depends on it.\n"
+        "3. Pick cut points for action, change of information, breath or a measured beat. "
+        "Use speed adjustments, focus shifts, slow holds, split screens or picture-in-picture only where they serve a named beat.\n"
+        "4. Use restrained optical effects, motivated transitions, and unobtrusive audio bridges. "
+        "Favor stable skin tones and intelligible dialogue. Preserve safe margins and any key in-frame details.\n"
+        "5. Place original readable graphics when they clarify the story. Ground any headline in verified content. "
+        "Supply a custom composition brief when the project benefits from an original animation.\n"
         "Zero tools allowed. Output strictly valid JSON matching schema.\n"
         f"Requested Aspect Ratio: {chosen_aspect}\n"
         f"Template Context: {template_id}\n"
+        f"Editorial guidance (adapt to the available evidence): {editorial_guidance or {}}\n"
         f"User Prompt: {user_prompt!r}\n"
         f"Target Duration Override: {target_duration_s}\n"
         f"Footage Intelligence Report:\n{report.to_compact_dict()}\n"

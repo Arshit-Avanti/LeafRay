@@ -35,6 +35,7 @@ from .composition import (
 from .errors import WorkerError, WorkerFailure
 from .local_files import fingerprint, identity, locked_reader
 from .production_program import ClipPurpose, CompositionProgram, ProductionAcceptance
+from .templates import TEMPLATE_BY_ID
 from .timeline import _stream_duration
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -72,14 +73,14 @@ def _ms_from_frames(frames: int) -> int:
     return round(frames * 1000 / FPS)
 
 
-def build_ai_hub() -> AIProviderHub:
-    """Create the policy-compliant AI provider hub (Antigravity preferred + Gemini 3.8 Flash only)."""
+def build_ai_hub(*, for_production: bool = False) -> AIProviderHub:
+    """Build the local fallback and preserve standalone Gemini configuration checks."""
     from leafray_stack.autonomous.ai_provider import GEMINI_CREDENTIAL_TARGET, GEMINI_CREDENTIAL_TARGETS
 
     offline_test = os.environ.get("LEAFRAY_TEST_OFFLINE_AI") == "1"
     # The operator selects a specific, currently verified billing-disabled project per session.
     confirmed_target = os.environ.get("LEAFRAY_GEMINI_BILLING_DISABLED_TARGET")
-    gemini_enabled = confirmed_target in GEMINI_CREDENTIAL_TARGETS and not offline_test
+    gemini_enabled = confirmed_target in GEMINI_CREDENTIAL_TARGETS and not offline_test and not for_production
     return AIProviderHub(
         AIProviderConfig(
             gemini_credential_target=confirmed_target if gemini_enabled else GEMINI_CREDENTIAL_TARGET,
@@ -89,10 +90,11 @@ def build_ai_hub() -> AIProviderHub:
             gemini_timeout_seconds=12,
             gemini_max_retries=0,
             max_requests_per_run=14,
-            allow_agy_subprocess=not offline_test,
+            allow_agy_subprocess=False,
+            prefer_antigravity_for_complex=False,
             allow_gemini_api=gemini_enabled,
             allow_multimodal_attachments=(
-                not offline_test and os.environ.get("LEAFRAY_MEDIA_TRANSFER_AUTHORIZED") == "1"
+                gemini_enabled and os.environ.get("LEAFRAY_MEDIA_TRANSFER_AUTHORIZED") == "1"
             ),
         )
     )
@@ -730,6 +732,7 @@ async def _recover_existing_timeline(
             await ctx.report_progress(0.80 + 0.14 * value, "rendering:" + stage)
 
     await ctx.report_progress(0.80, "rendering")
+    creative_eval["provider_attempts"] = list(ai_hub.event_log)
     return await ctx.media_store.render_timeline(
         replace(ctx, report_progress=final_progress),
         existing_timeline["timeline_id"],
@@ -759,7 +762,13 @@ async def run_autonomous_production(
 ) -> dict[str, Any]:
     """Execute end-to-end multimodal intelligence, multi-engine execution, evaluation & re-edit."""
     t0 = time.monotonic()
-    ai_hub = build_ai_hub()
+    from .production_creative import ProductionCreativeRouter
+
+    ai_hub = (
+        ProductionCreativeRouter(ctx.temp_dir)
+        if payload.approved_external_review and os.environ.get("LEAFRAY_TEST_OFFLINE_AI") != "1"
+        else build_ai_hub(for_production=True)
+    )
     mode = "preview" if payload.intent.render_quality_preset == "preview" else "final"
     if existing_timeline is not None:
         return await _recover_existing_timeline(
@@ -795,6 +804,10 @@ async def run_autonomous_production(
     _check_not_cancelled(ctx)
 
     await ctx.report_progress(0.22, "planning_production")
+    template = TEMPLATE_BY_ID[payload.intent.template_id]
+    editorial_guidance = template.model_dump(include={
+        "goals", "required_beats", "avoid", "shot_length_range_s", "visual_language", "audio_policy",
+    })
     catalog = ResourceCatalog(cache_dir=ctx.temp_dir / "acquired")
     plan_a = await asyncio.to_thread(
         plan_creative_production,
@@ -805,6 +818,7 @@ async def run_autonomous_production(
         template_id=payload.intent.template_id,
         user_prompt=prompt_text,
         target_duration_s=payload.intent.target_duration_seconds,
+        editorial_guidance=editorial_guidance,
     )
     _check_not_cancelled(ctx)
 
@@ -941,6 +955,7 @@ async def run_autonomous_production(
         cand_a_score=eval_a.overall_score,
         cand_b_score=cand_b_score,
     )
+    creative_eval["provider_attempts"] = list(ai_hub.event_log)
     master_rep = selected_bundle["artifacts"].audio_lufs_report or {}
     audio_mastering = (
         {

@@ -48,3 +48,7 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## Assignment 07-C launcher continuation · 2026-12-11
 
 **VERIFIED** The operator-authorized local launcher verified Proton connectivity, launched signed CapCut 9.9.0.4252, and found the application window responsive after the launcher handoff. Internal editing automation remains gated. [Launcher reproduction and receipt](HANDOVER_A07.md#capcut-launcher-continuation-from-e5861ff)
+
+## V08 desktop increment · 2026-12-11
+
+**VERIFIED** V08 checks the installed Windows environment, production runs independently of development agents, and the worker prepares a thumbnail plus metadata draft from a verified final export. Live OpenRouter image inference passed on a synthetic fixture. Operator benchmark acceptance remains **UNVERIFIED**. [V08 handover](HANDOVER_V08.md)

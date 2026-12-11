@@ -230,6 +230,11 @@ def runtime_snapshot() -> dict | None:
 
 def record_pinned_codec(tool: str) -> None:
     """Record the Win32 launch performed by the existing pinned AppContainer decoder."""
+    from .production_runtime import current_production_audit
+
+    audit = current_production_audit()
+    if audit is not None:
+        audit.process(tool)
     receipt = _runtime.get()
     if receipt is not None:
         if tool not in {"ffmpeg", "ffprobe"}:

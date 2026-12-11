@@ -617,6 +617,12 @@ def _dispatch_desktop_request(
         p = _validate(ArtifactIdParams, raw)
         return worker.media.resolve_artifact_path(p.project_id, p.artifact_id), True
 
+    if method == "final_delivery_prepare":
+        from .final_delivery import prepare_delivery
+
+        p = _validate(ArtifactIdParams, raw)
+        return _run_coro(worker, prepare_delivery(worker, p.project_id, p.artifact_id), timeout=60.0), True
+
     if method == "artifact_export_copy":
         p = _validate(ArtifactExportParams, raw)
         resolved = worker.media.resolve_artifact_path(p.project_id, p.artifact_id)

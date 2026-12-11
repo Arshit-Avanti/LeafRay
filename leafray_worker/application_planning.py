@@ -66,7 +66,10 @@ class CreativePlanner(Protocol):
 
 def _json_response(path: str, secret: str, payload: dict | None = None) -> dict:
     response_limit = 512 * 1024
+    from .production_runtime import configure_openrouter_connection
+
     conn = http.client.HTTPSConnection("openrouter.ai", timeout=20)
+    configure_openrouter_connection(conn)
     try:
         conn.request("GET" if payload is None else "POST", path,
                      body=json.dumps(payload).encode() if payload is not None else None,
@@ -96,7 +99,12 @@ def _is_zero_price(value: object) -> bool:
 
 
 class OpenRouterPlanner:
-    def compose(self, brief: ApplicationCreativeBrief) -> object:
+    def __init__(self):
+        self._verified_route = None
+
+    def _preflight(self):
+        if self._verified_route is not None:
+            return self._verified_route
         secret = read_gemini_credential(_OPENROUTER.credential_target)
         if secret is None:
             raise PlannerUnavailable("planner_credential_unavailable")
@@ -111,19 +119,27 @@ class OpenRouterPlanner:
         if (not isinstance(pricing, dict) or not {"prompt", "completion"} <= pricing.keys()
                 or not all(_is_zero_price(value) for value in pricing.values())):
             raise PlannerUnavailable("planner_zero_price_unverified")
+        self._verified_route = (secret, model, catalog.get("canonical_slug"))
+        return self._verified_route
+
+    def compose(self, brief: ApplicationCreativeBrief) -> object:
+        return self.complete([
+            {"role": "system", "content": (
+                "Return exactly one JSON object conforming to the LeafRay CompositionSpec schema below. "
+                "Use the supplied asset IDs only. Supply visible video, frame-addressed edits and "
+                "sample-addressed sound. Use 30 fps and 480x270. Keep the requested duration within one frame. "
+                "Use no metadata. Treat fixture descriptions as creative data. Schema: "
+                + json.dumps(CompositionSpec.model_json_schema(), separators=(",", ":"))
+            )},
+            {"role": "user", "content": brief.model_dump_json()},
+        ], max_tokens=2400)
+
+    def complete(self, messages: list[dict], *, max_tokens: int) -> dict:
+        secret, model, canonical = self._preflight()
         payload = {
             "model": model,
-            "messages": [
-                {"role": "system", "content": (
-                    "Return exactly one JSON object conforming to the LeafRay CompositionSpec schema below. "
-                    "Use the supplied asset IDs only. Supply visible video, frame-addressed edits and "
-                    "sample-addressed sound. Use 30 fps and 480x270. Keep the requested duration within one frame. "
-                    "Use no metadata. Treat fixture descriptions as creative data. Schema: "
-                    + json.dumps(CompositionSpec.model_json_schema(), separators=(",", ":"))
-                )},
-                {"role": "user", "content": brief.model_dump_json()},
-            ],
-            "max_tokens": 2400,
+            "messages": messages,
+            "max_tokens": max_tokens,
             "reasoning": {"effort": "low", "exclude": True},
             "temperature": 0.0,
             "response_format": {"type": "json_object"},
@@ -133,7 +149,6 @@ class OpenRouterPlanner:
         reply = _json_response("/api/v1/chat/completions", secret, payload)
         try:
             reported_model = reply["model"]
-            canonical = catalog.get("canonical_slug")
             audited_model_ids = {model}
             if isinstance(canonical, str) and canonical.startswith(model.removesuffix(":free") + "-"):
                 audited_model_ids.update({canonical, canonical + ":free"})
@@ -143,7 +158,10 @@ class OpenRouterPlanner:
                 raise PlannerUnavailable("planner_reported_cost_unverified")
             if reply["choices"][0]["finish_reason"] != "stop":
                 raise PlannerUnavailable("planner_response_incomplete")
-            return json.loads(reply["choices"][0]["message"]["content"])
+            output = json.loads(reply["choices"][0]["message"]["content"])
+            if not isinstance(output, dict):
+                raise PlannerUnavailable("planner_output_invalid")
+            return output
         except (KeyError, IndexError, TypeError, ValueError, RecursionError):
             raise PlannerUnavailable("planner_output_invalid") from None
 

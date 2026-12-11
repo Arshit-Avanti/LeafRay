@@ -34,7 +34,7 @@ class ExternalEditorAndProtonTests(unittest.TestCase):
         self.assertTrue(cc.installed)
         self.assertIsNotNone(cc.exe_path)
         self.assertTrue(cc.exe_path.is_file())
-        self.assertIn("9.9.0", cc.version)
+        self.assertRegex(cc.version, r"^\d+\.\d+\.\d+\.\d+$")
         self.assertIsNotNone(cc.drafts_dir)
 
         pv = discover_proton_vpn()
@@ -42,6 +42,15 @@ class ExternalEditorAndProtonTests(unittest.TestCase):
         self.assertIsNotNone(pv.launcher_path)
         self.assertTrue(pv.launcher_path.is_file())
         self.assertTrue(pv.version.startswith("5.1"))
+
+    def test_capcut_discovery_sorts_application_versions_numerically(self):
+        with TemporaryDirectory(prefix="a07-versions-", dir=r"D:\LeafRayData\temp") as directory:
+            local = Path(directory)
+            apps = local / "CapCut" / "Apps"
+            (apps / "9.9.0.4252").mkdir(parents=True)
+            (apps / "10.0.0.4298").mkdir()
+            (apps / "CapCut.exe").touch()
+            self.assertEqual(discover_capcut_installation(local).version, "10.0.0.4298")
 
     def test_proton_vpn_requires_explicit_authorization_to_launch(self):
         st = launch_proton_vpn(authorized=False)

@@ -51,6 +51,7 @@ class ProductionRequest(ProductionModel):
     asset_ids: list[AssetId] = Field(max_length=MAX_ASSETS)
     intent: CreativeIntent
     prefer_qsv: bool = True
+    approved_external_review: bool = Field(default=False, exclude_if=lambda value: not value)
     creative_advice: CreativeAdvice | None = None
     program: CompositionProgram | None = None
 
@@ -678,6 +679,13 @@ def _master_preview(preview: dict, template_id: str) -> dict | None:
 
 
 async def run_production(ctx, payload: ProductionPayload) -> dict:
+    from .production_runtime import production_runtime
+
+    with production_runtime():
+        return await _run_production(ctx, payload)
+
+
+async def _run_production(ctx, payload: ProductionPayload) -> dict:
     await ctx.report_progress(0.02, "creative_direction")
     assets = [ctx.media_store.get_asset(ctx.project_id, aid) for aid in payload.asset_ids]
     if any(a["sha256"] != payload.source_hashes.get(a["asset_id"]) for a in assets):

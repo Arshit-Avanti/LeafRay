@@ -1123,6 +1123,12 @@ class MediaStore:
                     }
             if production_execution is not None:
                 result["executed_program"] = production_execution
+            from .production_runtime import current_production_audit
+
+            production_audit = current_production_audit()
+            if production_audit is not None:
+                result["engine"] = "leafray-v2-ffmpeg" if isinstance(spec, CompositionSpec) else "leafray-v1-ffmpeg"
+                result["production_runtime"] = production_audit.snapshot()
             if preview_evidence is not None:
                 result["preview_validation"] = preview_evidence
             if audio_mastering is not None:

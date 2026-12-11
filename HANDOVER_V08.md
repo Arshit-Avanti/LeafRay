@@ -9,7 +9,7 @@
 .\Start-LeafRay.ps1
 ```
 
-**VERIFIED** The preflight reused Windows Python 3.12.10, Qt 6.12.1 and the pinned FFmpeg/FFprobe 9.1 executables. It launched FFprobe inside the existing AppContainer. The AG-02 installation reports HyperFrames 0.10.23, GSAP 3.15.1, Three.js 0.187.0 and GL Transitions 3.7.0. Package presence alone does not verify render parity.
+**VERIFIED** The preflight reused Windows Python 3.12.10, Qt 6.12.1 and the pinned FFmpeg/FFprobe 9.1 executables. It launched FFprobe inside the existing AppContainer. The AG-02 installation reports HyperFrames 0.10.23, GSAP 3.15.1, Three.js 0.187.0 and GL Transitions 3.7.0. The existing HyperFrames-compatible compositor also rendered a synthetic 640 × 360 GSAP plate to VP9 with alpha using the V08 process policy. This exercises LeafRay’s Chromium adapter. The upstream HyperFrames CLI renderer remains unverified.
 
 | Need | One-time setup | Required |
 | --- | --- | --- |
@@ -35,3 +35,27 @@ Reviewed source files and licenses on December 11, 2026. These are source findin
 | GL Transitions, LYGIA, Three.js, GSAP, OpenColorIO | Reuse existing transitions after per-shader review, Three.js MIT compositing and the installed GSAP under its own license. LYGIA’s Prosperity/Patron terms need commercial-use review before reuse. OpenColorIO BSD-3-Clause processor is appropriate for explicit color transforms. [GL Transitions](https://github.com/gl-transitions/gl-transitions/blob/f95aa4a67716b2e05e25d480361a12d8571abdf8/transitions/CrossWarp.glsl) · [LYGIA license](https://github.com/patriciogonzalezvivo/lygia/blob/aa7580bec667100068038fbeb36fa37d961035ee/LICENSE.md) · [Three.js](https://github.com/mrdoob/three.js/blob/51054acfac921668a5224013627cecffdfc76ecd/src/renderers/WebGLRenderer.js) · [GSAP](https://gsap.com/community/standard-license/) · [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO/blob/056325d88424627381572baa039c297ec9411de3/src/OpenColorIO/Processor.cpp) |
 
 **Decision** Retain the native LeafRay/FFmpeg timeline, the current desktop and the existing HyperFrames stack. Reuse footage intelligence, editable timelines, the render evaluator and worker recovery. Prioritize removing the desktop’s implicit agent route over installing a replacement editor. CapCut’s normal launcher is preserved. Unattended CapCut editing remains **BLOCKED** without a vendor-permitted integration.
+
+## Independent desktop production and delivery
+
+- **VERIFIED** The current worker uses the installed FFmpeg, AG-02 media helpers and existing template catalog. Independent production disables the old Antigravity preference and Gemini fallback. A per-production Studio checkbox permits OpenRouter for synthetic or approved public input only. Switching projects or changing the asset set clears that approval. Existing Windows credentials and CapCut launch controls are preserved.
+- **VERIFIED** The production runtime denies undeclared subprocesses and network calls. A live OpenRouter image request correctly identified a synthetic blue frame using the existing free-tier model, with zero denied calls in the final probe. The controller verified zero-priced terms and the provider’s zero-cost usage response. Other audited providers remain disabled for production pending qualification.
+- **VERIFIED** Delivery prepares a 1280 × 720 JPEG from a hash-verified finished video by comparing four rendered frames. The desktop exposes a local metadata draft and thumbnail save. Tests reject preview and cross-project delivery. The draft defaults to private visibility. Its metadata uses the project title, known duration and cautious tags.
+- **VERIFIED** All five original benchmark files matched the locked manifest. Only synthetic fixtures were rendered in development. One complete software smoke rendered through the existing native director in 106.0 seconds, with a degraded creative-review state. Its receipt at `D:\LeafRayData\temp\v08-software-agf8idxd\acceptance-receipt.json` records FFmpeg/FFprobe and AG-02 process participation, zero endpoints and zero denied operations.
+
+```powershell
+$python = 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe'
+& $python -B -m unittest discover -s tests -p 'test_v08*.py' -v
+& $python -B -m unittest discover -s tests -p 'test_assignment07*.py' -v
+& $python -B -m unittest discover -s tests -p 'test_capcut_launcher.py' -v
+& $python -B -m pip check
+```
+
+## Operator acceptance
+
+Run `.Start-LeafRay.ps1` from this worktree. In Studio, create or select a dedicated project with the five hash-verified assets under `D:LeafRayDataproduction_evolutionenchmark_001
+aw`. Select AI Auto Director and enter exactly **Use this raw footage and edit the video.** Use OpenRouter only if these assets and prompt are approved for that external route. Click Create, review the final video, and compare it to the accepted baseline before promotion. Use **Prepare Thumbnail and Metadata** on the final delivery page. Existing versions and source media stay in place.
+
+**UNVERIFIED** Operator creative acceptance, the 600-second representative target, direct audio/transcription through an API, broader provider qualification, topic research using authorized external sources, feedback-based strategy learning, and additional renderer adoption.
+
+**BLOCKED** Live YouTube OAuth and upload acceptance require an authorized Google Cloud project, OAuth consent and a test channel. This increment prepares local delivery assets. A durable resumable uploader is still **MISSING**. The next implementation step is to bind a private-upload permission to the exact channel and final artifact, then exercise official OAuth and resumable upload in an explicitly authorized test. [YouTube Data API upload guide](https://developers.google.com/youtube/v3/guides/implementation/uploading_a_video)

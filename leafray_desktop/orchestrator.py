@@ -113,7 +113,10 @@ class AutonomousRunCoordinator(QObject):
 
         self._bridge.call_async("production_latest", {"project_id": project_id}, latest)
 
-    def start_production(self, *, project_id: str, intent: dict, mode: str, assets: list[dict]) -> None:
+    def start_production(
+        self, *, project_id: str, intent: dict, mode: str, assets: list[dict],
+        approved_external_review: bool = False,
+    ) -> None:
         if self._project_id == project_id and self._run["status"] == "running":
             return
         self._project_id = project_id
@@ -142,6 +145,8 @@ class AutonomousRunCoordinator(QObject):
             "project_id": project_id, "intent": intent, "request_id": secrets.token_hex(16),
             "asset_ids": [a["asset_id"] for a in reversed(assets)],
         }
+        if approved_external_review:
+            params["approved_external_review"] = True
         self._run.update(status="running", headline="Submitting production")
         self._emit()
 
