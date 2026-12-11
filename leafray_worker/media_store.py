@@ -1079,6 +1079,7 @@ class MediaStore:
             }
             runtime_evidence = runtime_snapshot()
             if runtime_evidence is not None:
+                result["engine"] = "leafray-v2-ffmpeg" if isinstance(spec, CompositionSpec) else "leafray-v1-ffmpeg"
                 result["application_control_runtime"] = runtime_evidence
             if exact_frame_grid:
                 result["validation"].append("exact_video_frame_grid")

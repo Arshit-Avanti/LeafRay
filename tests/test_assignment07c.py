@@ -109,6 +109,7 @@ class ApplicationControlTest(unittest.TestCase):
                 self.assertEqual(job["status"], "succeeded", json.dumps(job))
                 result = job["result"]
                 self.assertEqual(result["mode"], mode)
+                self.assertEqual(result["engine"], "leafray-v2-ffmpeg")
                 self.assertEqual(int(result["streams"][0]["nb_read_frames"]), 60)
                 self.assertIn("av_sync", result["validation"])
                 self.assertEqual(set(result["application_control_runtime"]["processes"]), {"ffmpeg", "ffprobe"})
