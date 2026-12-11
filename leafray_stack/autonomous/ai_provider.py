@@ -56,6 +56,8 @@ AGY_PINNED_SHA256 = "6d37dca0411c925695687eadc38aa414693fa4ac6f8d91db82b768c2dd6
 AGY_PINNED_SHA256S = frozenset({
     AGY_PINNED_SHA256,
     "d9ed57ca40f41b2df6b063c47691c0bad0957f95b1cd8c633be6e463e90f6cd4",
+    # Antigravity CLI v1.5.29 (Authenticode Valid: Google LLC)
+    "1e6bc614f11310a6c6e9c6d643d3309f071d7d9f099e7e24c9007f0fea59e88c",
 })
 
 
