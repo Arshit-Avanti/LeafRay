@@ -337,8 +337,8 @@ def _apply_clip_effects(
             eff_chain = ",".join(chain) if chain else "null"
             filters.append(f"{source_prefix}{eff_chain}[{pre_lbl}]")
             filters.extend([
-                f"[{pre_lbl}]split[{lo_lbl}][{hi_lbl}]",
-                f"[{hi_lbl}]eq=brightness=-0.42:contrast=1.55,gblur=sigma=8[hb_{index}_{split_idx}]",
+                f"[{pre_lbl}]format=gbrap,split[{lo_lbl}][{hi_lbl}]",
+                f"[{hi_lbl}]eq=brightness=-0.42:contrast=1.55,gblur=sigma=8,format=gbrap[hb_{index}_{split_idx}]",
                 f"[{lo_lbl}][hb_{index}_{split_idx}]blend=all_mode=screen:all_opacity={op}:shortest=1,format=yuva444p[{post_lbl}]",
             ])
             source_prefix = f"[{post_lbl}]"

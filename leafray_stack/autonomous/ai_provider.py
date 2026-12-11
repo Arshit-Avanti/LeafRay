@@ -559,8 +559,8 @@ class AIProviderHub:
         t0 = time.monotonic()
         try:
             with tempfile.TemporaryDirectory(prefix="leafray-agy-") as td:
-                work = Path(td)
-                frames_dir = work / "frames"
+                work = Path(td).resolve()
+                frames_dir = (work / "frames").resolve()
                 staged_media: list[tuple[str, int, Path]] = []
                 mm_kinds: list[str] = []
 
@@ -636,19 +636,19 @@ class AIProviderHub:
                     schema_arg = schema_json
 
                 sp = work / "settings.json"
+                settings_payload: dict[str, Any] = {
+                    "agentMode": "",
+                    "useG1Credits": False,
+                    "modelProvider": "",
+                    "allowNonWorkspaceAccess": False,
+                    "historySize": 0,
+                    "trustedWorkspaces": trusted,
+                    "permissions": perms,
+                }
+                if not staged_media:
+                    settings_payload["toolPermission"] = "strict"
                 sp.write_text(
-                    json.dumps(
-                        {
-                            "agentMode": "",
-                            "useG1Credits": False,
-                            "modelProvider": "",
-                            "toolPermission": "strict",
-                            "allowNonWorkspaceAccess": False,
-                            "historySize": 0,
-                            "trustedWorkspaces": trusted,
-                            "permissions": perms,
-                        }
-                    ),
+                    json.dumps(settings_payload),
                     encoding="utf-8",
                 )
                 timeout_s = min(int(self.config.agy_timeout_seconds), int(self._remaining_seconds()) - 5)
@@ -708,14 +708,21 @@ class AIProviderHub:
                 if not isinstance(parsed, dict):
                     raw = outer.get("response")
                     if isinstance(raw, str):
-                        for line in reversed([l.strip() for l in raw.splitlines() if l.strip()]):
-                            try:
-                                cand = json.loads(_strip_json_fences(line))
-                                if isinstance(cand, dict):
-                                    parsed = cand
-                                    break
-                            except Exception:
-                                continue
+                        try:
+                            whole = json.loads(_strip_json_fences(raw))
+                            if isinstance(whole, dict):
+                                parsed = whole
+                        except Exception:
+                            parsed = None
+                        if not isinstance(parsed, dict):
+                            for line in reversed([l.strip() for l in raw.splitlines() if l.strip()]):
+                                try:
+                                    cand = json.loads(_strip_json_fences(line))
+                                    if isinstance(cand, dict):
+                                        parsed = cand
+                                        break
+                                except Exception:
+                                    continue
                     elif isinstance(raw, dict):
                         parsed = raw
                 if not isinstance(parsed, dict):

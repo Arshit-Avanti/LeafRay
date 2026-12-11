@@ -88,7 +88,7 @@ def build_ai_hub() -> AIProviderHub:
             agy_timeout_seconds=135,
             gemini_timeout_seconds=12,
             gemini_max_retries=0,
-            max_requests_per_run=10,
+            max_requests_per_run=14,
             allow_agy_subprocess=not offline_test,
             allow_gemini_api=gemini_enabled,
             allow_multimodal_attachments=(

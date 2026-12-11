@@ -678,7 +678,7 @@ def execute_autonomous_plan(
             vignette_strength=plan.custom_optical.vignette,
         )
         custom_wgsl_src: str | None = None
-        if plan.custom_optical.wgsl_custom_brief.strip() and ai_hub is not None and ai_hub.requests_remaining > 4 and ai_hub._remaining_seconds() > 210:
+        if plan.custom_optical.wgsl_custom_brief.strip() and ai_hub is not None and ai_hub.requests_remaining > 5 and (ai_hub._remaining_seconds() if hasattr(ai_hub, "_remaining_seconds") else 999.0) > 400:
             wres = author_and_verify_component(
                 CreativeAuthorSpec(
                     component_id="wgsl_optical_look",
