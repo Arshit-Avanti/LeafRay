@@ -58,3 +58,4 @@ class V08DeliveryTests(unittest.TestCase):
             self.assertTrue(0 < draft["thumbnail_time_ms"] < 2000)
             self.assertEqual(draft["metadata"]["visibility"], "private")
             self.assertEqual(draft["metadata"]["title"], "Synthetic Cut")
+            self.assertIn(f"{draft['thumbnail_time_ms'] / 1000:.2f} s", draft["metadata"]["thumbnail_concept"])

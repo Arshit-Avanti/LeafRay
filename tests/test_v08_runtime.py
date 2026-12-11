@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from leafray_worker.autonomous_bridge import build_ai_hub
-from leafray_worker.production import ProductionRequest
+from leafray_worker.production import FRAME_GRID_POLICY, ProductionRequest, _new_production_policy
 from leafray_worker.production_creative import ProductionCreativeRouter
 from leafray_worker.production_runtime import production_runtime
 from leafray_worker.templates import CreativeIntent
@@ -39,6 +39,11 @@ class V08RuntimeTests(unittest.TestCase):
         self.assertNotIn("approved_external_review", request.model_dump())
         approved = request.model_copy(update={"approved_external_review": True})
         self.assertTrue(approved.model_dump()["approved_external_review"])
+
+    def test_fresh_install_without_ag02_chooses_native_frame_grid(self):
+        request = ProductionRequest(asset_ids=["asset-" + "0" * 32], intent=CreativeIntent())
+        with patch("leafray_stack.engines.python.PY_ENV_PYTHON", Path("missing-ag02-python.exe")):
+            self.assertEqual(_new_production_policy(request), FRAME_GRID_POLICY)
 
     def test_router_rejects_unscoped_attachment_and_invalid_schema(self):
         with TemporaryDirectory(dir=r"D:\LeafRayData\temp") as root:

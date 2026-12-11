@@ -68,7 +68,11 @@ def check_setup() -> dict:
         "desktop_dependencies": required,
         "pinned_codecs": codecs,
         "sandboxed_ffprobe_runs": decoder_profile,
-        "optional": {"node_on_path": shutil.which("node") is not None, "installed_package_versions": optional},
+        "optional": {
+            "node_on_path": shutil.which("node") is not None,
+            "ag02_python_present": (ag02 / "py_env" / "Scripts" / "python.exe").is_file(),
+            "installed_package_versions": optional,
+        },
     }
 
 

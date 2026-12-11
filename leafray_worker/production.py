@@ -110,6 +110,15 @@ class EditorialPlan(ProductionModel):
     audio_bed_analysis_id: AnalysisId | None = None
 
 
+def _new_production_policy(request: ProductionRequest) -> str:
+    if POLICY_VERSION == AI_AUTONOMOUS_POLICY and request.program is None:
+        from leafray_stack.engines.python import PY_ENV_PYTHON
+
+        if not PY_ENV_PYTHON.is_file():
+            return FRAME_GRID_POLICY
+    return POLICY_VERSION
+
+
 def submit_production(worker, project_id: str, request: ProductionRequest, request_id: str) -> dict:
     """Persist the source snapshot and all prerequisite jobs in one transaction."""
     # Bound and namespace the keys independently of caller input and argument order.
@@ -138,7 +147,8 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
             "WHERE i.project_id=? AND i.idempotency_key=? AND j.task_type=?",
             (project_id, key, PRODUCTION_TASK),
         ).fetchone()
-        version = json.loads(prior["payload_json"]).get("policy_version", LEGACY_POLICY) if prior else POLICY_VERSION
+        version = (json.loads(prior["payload_json"]).get("policy_version", LEGACY_POLICY)
+                   if prior else _new_production_policy(request))
         analysis_assets = visuals + (audio_only if version in EVIDENCE_POLICIES else [])
         analysis_ids = [
             scheduler.submit_job(

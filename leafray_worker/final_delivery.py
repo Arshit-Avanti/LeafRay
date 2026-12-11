@@ -40,7 +40,31 @@ async def _decode_frame(source, seconds: float, *, draft: bool) -> bytes:
     return output.getvalue()
 
 
-def _metadata(title: str, plan: dict, duration: float) -> dict:
+def _thumbnail_direction(luma: bytes, seconds: float) -> str:
+    quietest = None
+    for top, vertical in ((0, "upper"), (_SAMPLE_HEIGHT // 2, "lower")):
+        for left, horizontal in ((0, "left"), (_SAMPLE_WIDTH // 2, "right")):
+            pixels = [
+                luma[row * _SAMPLE_WIDTH + column]
+                for row in range(top + 2, top + _SAMPLE_HEIGHT // 2 - 2)
+                for column in range(left + 2, left + _SAMPLE_WIDTH // 2 - 2)
+            ]
+            mean = sum(pixels) / len(pixels)
+            variation = sum(abs(value - mean) for value in pixels) / len(pixels)
+            candidate = (variation, mean, f"{vertical} {horizontal}")
+            if quietest is None or candidate[0] < quietest[0]:
+                quietest = candidate
+    _, mean, area = quietest
+    ink = "white with a dark backing" if mean < 135 else "charcoal with a light backing"
+    return (
+        f"Start with the final-video frame at {seconds:.2f} s. Keep the subject and the original lighting. "
+        f"If the {area} area is clear of the subject, place a short headline there in bold {ink}. "
+        "Let the subject remain the strongest visual element and reuse one accent color from the video. "
+        "Keep the title legible at a small size and avoid adding people, products, or claims absent from the video."
+    )
+
+
+def _metadata(title: str, plan: dict, duration: float, thumbnail_direction: str) -> dict:
     title = " ".join(title.split())[:100] or "LeafRay video"
     niche = plan.get("niche")
     if not isinstance(niche, str) or len(niche) > 60 or not re.fullmatch(r"[\w -]+", niche):
@@ -58,7 +82,7 @@ def _metadata(title: str, plan: dict, duration: float) -> dict:
         "title": title, "description": description, "tags": tags,
         "hashtags": ["#" + item for item in tags[:3] if item.isalnum()],
         "chapters": [], "visibility": "private",
-        "thumbnail_concept": "Use the selected final-video frame as the focal image. Keep title text short and clear of the subject.",
+        "thumbnail_concept": thumbnail_direction,
     }
 
 
@@ -82,10 +106,10 @@ async def prepare_delivery(worker, project_id: str, artifact_id: str) -> dict:
         for timestamp in samples:
             pixels = await _decode_frame(source, timestamp, draft=True)
             if len(pixels) == _SAMPLE_WIDTH * _SAMPLE_HEIGHT:
-                candidates.append((_frame_score(pixels), timestamp))
+                candidates.append((_frame_score(pixels), timestamp, pixels))
         if not candidates:
             raise WorkerError(WorkerFailure.TASK_FAILED)
-        _, chosen = max(candidates, key=lambda sample: sample[0])
+        _, chosen, chosen_pixels = max(candidates, key=lambda sample: sample[0])
         jpeg = await _decode_frame(source, chosen, draft=False)
     if not jpeg.startswith(b"\xff\xd8\xff") or not jpeg.endswith(b"\xff\xd9"):
         raise WorkerError(WorkerFailure.TASK_FAILED)
@@ -95,5 +119,7 @@ async def prepare_delivery(worker, project_id: str, artifact_id: str) -> dict:
         "artifact_id": artifact_id, "video_sha256": artifact["sha256"],
         "thumbnail_jpeg": b64encode(jpeg).decode("ascii"),
         "thumbnail_sha256": sha256(jpeg).hexdigest(), "thumbnail_time_ms": round(chosen * 1000),
-        "metadata": _metadata(project["name"], result.get("production_plan") or {}, duration),
+        "metadata": _metadata(
+            project["name"], result.get("production_plan") or {}, duration, _thumbnail_direction(chosen_pixels, chosen),
+        ),
     }
