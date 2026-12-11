@@ -70,5 +70,10 @@ $adapters = @(Get-NetAdapter -ErrorAction Stop | Where-Object {
             ForEach-Object { @{ index = [int] $ix; address = $_.IPAddress } }
     }
 })
-@{ client_running = ($client.Count -gt 0); ui_state = $uiState; server = $server; adapters = $adapters } |
+@{
+    client_running = ($client.Count -gt 0); ui_state = $uiState; server = $server; adapters = $adapters
+    window = $(if ($interactive.Count -eq 1) {
+        @{ handle = $interactive[0].MainWindowHandle.ToInt64(); process_id = $interactive[0].Id }
+    })
+} |
     ConvertTo-Json -Depth 4 -Compress

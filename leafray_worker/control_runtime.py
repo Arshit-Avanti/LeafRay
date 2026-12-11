@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 import ipaddress
+import json
 import os
 from pathlib import Path
 import socket
@@ -77,7 +78,7 @@ def local_runtime():
 
 @contextmanager
 def _proton_child(role: str):
-    if _runtime.get() is None or role not in {"windows_proton_probe", "proton_vpn_launcher"}:
+    if _runtime.get() is None or role not in {"windows_proton_probe", "proton_vpn_launcher", "proton_window_capture"}:
         raise PermissionError("Proton process requires a local controller session.")
     token = _permit.set(role)
     try:
@@ -86,7 +87,7 @@ def _proton_child(role: str):
         _permit.reset(token)
 
 
-def run_proton_probe(action: str) -> subprocess.CompletedProcess:
+def run_proton_probe(action: str, *, timeout_s: float = 12) -> subprocess.CompletedProcess:
     if action not in {"status", "connect", "signature"}:
         raise ValueError("Unknown Proton probe action.")
     import win32api
@@ -96,9 +97,24 @@ def run_proton_probe(action: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive",
              "-File", str(Path(__file__).with_name("proton_probe.ps1")), action],
-            capture_output=True, timeout=12, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
+            capture_output=True, timeout=timeout_s, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
             env={**os.environ, "PSModulePath": str(powershell.parent / "Modules")},
         )
+
+
+def capture_proton_window(hwnd: int, process_id: int) -> dict:
+    from leafray_stack.autonomous.proton_vpn import discover_proton_vpn
+
+    installed = discover_proton_vpn()
+    if not installed.client_path or not hwnd or not process_id:
+        return {"status": "window_unavailable"}
+    with _proton_child("proton_window_capture"):
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", str(Path(__file__).with_name("window_capture.py")),
+             str(hwnd), str(process_id), str(installed.client_path)],
+            capture_output=True, timeout=8, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    return json.loads(proc.stdout)
 
 
 def launch_signed_proton() -> int:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -271,7 +272,9 @@ def _scan_cached_effects(cache_effect_dir: Path) -> dict[str, Path]:
     return found
 
 
-def discover_capcut_installation(local_app_data: Path | None = None) -> CapCutInstallation:
+def discover_capcut_installation(
+    local_app_data: Path | None = None, *, include_offline_cache: bool = False,
+) -> CapCutInstallation:
     """Discover installed CapCut Desktop binary, version, drafts store, and local cache."""
     base = (local_app_data or Path(os.environ.get("LOCALAPPDATA", ""))) / "CapCut"
     apps_dir = base / "Apps"
@@ -304,32 +307,29 @@ def discover_capcut_installation(local_app_data: Path | None = None) -> CapCutIn
         drafts_dir=drafts_dir if drafts_dir.is_dir() else None,
         cache_effect_dir=cache_effect_dir if cache_effect_dir.is_dir() else None,
         helper_tools=tools,
-        cached_effects=_scan_cached_effects(cache_effect_dir),
+        cached_effects=_scan_cached_effects(cache_effect_dir) if include_offline_cache else {},
     )
 
 
-def _probe_media_dims(path: Path) -> tuple[int, int, int, bool]:
-    """Return (width, height, duration_us, has_audio) via ffprobe."""
+def _probe_media_dims(path: Path) -> tuple[int, int, int, bool] | None:
+    """Read metadata for approved offline fixtures. Failed probes have no metadata."""
     try:
         ffprobe = resolve_ffprobe()
         out = subprocess.check_output(
-            [ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
-            timeout=15,
-            **SAFE_SUBPROCESS_KWARGS,
-        ).decode("utf-8", errors="ignore")
+            [ffprobe, "-v", "error", "-protocol_whitelist", "file",
+             "-show_streams", "-show_format", "-of", "json", str(path)],
+            timeout=15, stderr=subprocess.DEVNULL, **SAFE_SUBPROCESS_KWARGS,
+        )
         data = json.loads(out)
         streams = data.get("streams") or []
-        w, h, has_audio = 1920, 1080, False
-        for s in streams:
-            if s.get("codec_type") == "video":
-                w = int(s.get("width") or 1920)
-                h = int(s.get("height") or 1080)
-            elif s.get("codec_type") == "audio":
-                has_audio = True
-        dur_s = float((data.get("format") or {}).get("duration") or 0.0)
-        return w, h, max(1_000_000, int(round(dur_s * 1_000_000))), has_audio
-    except Exception:
-        return 1920, 1080, 5_000_000, False
+        video = next((stream for stream in streams if stream.get("codec_type") == "video"), {})
+        has_audio = any(stream.get("codec_type") == "audio" for stream in streams)
+        duration = float((data.get("format") or {}).get("duration") or 0)
+        if not math.isfinite(duration) or duration <= 0 or not (video or has_audio):
+            return None
+        return int(video.get("width", 0)), int(video.get("height", 0)), round(duration * 1_000_000), has_audio
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 def _hex_to_rgb_norm(color_hex: str) -> list[float]:
@@ -470,13 +470,20 @@ class CapCutExternalController:
                 continue
             src_p = Path(vc.path).resolve()
             if not src_p.is_file():
-                unsupported_skipped.append(f"missing_video:{vc.path}")
+                unsupported_skipped.append("missing_offline_video")
                 continue
-            w, h, raw_dur_us, has_audio = _probe_media_dims(src_p)
+            probe = _probe_media_dims(src_p)
+            if probe is None or min(probe[:2]) <= 0:
+                unsupported_skipped.append("unverified_offline_video")
+                continue
+            w, h, raw_dur_us, has_audio = probe
             src_in_us = int(vc.source_in_ms) * 1000
             src_out_us = min(raw_dur_us, int(vc.source_out_ms) * 1000)
-            src_dur_us = max(300_000, src_out_us - src_in_us)
-            tgt_dur_us = max(300_000, int(round(src_dur_us / vc.speed)))
+            src_dur_us = src_out_us - src_in_us
+            if src_dur_us <= 0:
+                unsupported_skipped.append("invalid_offline_video_range")
+                continue
+            tgt_dur_us = round(src_dur_us / vc.speed)
             tgt_start_us = int(vc.target_start_ms) * 1000 if vc.target_start_ms is not None else cursor_us
 
             mat_id = str(uuid.uuid4()).upper()
@@ -592,11 +599,18 @@ class CapCutExternalController:
                 continue
             src_p = Path(ac.path).resolve()
             if not src_p.is_file():
-                unsupported_skipped.append(f"missing_audio:{ac.path}")
+                unsupported_skipped.append("missing_offline_audio")
                 continue
-            _, _, raw_dur_us, _ = _probe_media_dims(src_p)
+            probe = _probe_media_dims(src_p)
+            if probe is None or not probe[3]:
+                unsupported_skipped.append("unverified_offline_audio")
+                continue
+            raw_dur_us = probe[2]
             src_in_us = int(ac.source_in_ms) * 1000
-            src_dur_us = max(300_000, min(raw_dur_us, int(ac.source_out_ms) * 1000) - src_in_us)
+            src_dur_us = min(raw_dur_us, ac.source_out_ms * 1000) - src_in_us
+            if src_dur_us <= 0:
+                unsupported_skipped.append("invalid_offline_audio_range")
+                continue
             tgt_start_us = int(ac.target_start_ms) * 1000
             amat_id = str(uuid.uuid4()).upper()
             dc["materials"]["audios"].append({

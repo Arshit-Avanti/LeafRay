@@ -172,8 +172,11 @@ def _compile_external(worker, project_id: str, program: ExternalEditProgram, fin
     rate = Fraction(str(program.fps)).limit_denominator(1001)
     if abs(float(rate) - program.fps) > 0.0001:
         raise UnsupportedEdit("unsupported_frame_rate")
+    width, height, _ = geometry
+    if width > 1920 or height > 1920 or width * height > 1920 * 1080 or width % 2 or height % 2:
+        raise UnsupportedEdit("external_canvas_exceeds_native_limit")
     canvas = Canvas(
-        width=geometry[0], height=geometry[1],
+        width=width, height=height,
         frame_rate=FrameRate(numerator=rate.numerator, denominator=rate.denominator),
     )
 
@@ -193,7 +196,7 @@ def _compile_external(worker, project_id: str, program: ExternalEditProgram, fin
             raise UnsupportedEdit("unsupported_external_speed_or_anamorphic_scale")
         source_end = frame(clip.source_out_ms)
         source = frame(clip.source_in_ms)
-        count = round((source_end - source) / clip.speed)
+        count = (source_end - source) // Fraction(str(clip.speed))
         if count <= 0:
             raise UnsupportedEdit("external_media_range_below_frame_grid")
         overlap = frame(clip.transition_ms)

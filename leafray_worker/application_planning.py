@@ -123,15 +123,26 @@ class OpenRouterPlanner:
                 )},
                 {"role": "user", "content": brief.model_dump_json()},
             ],
-            "max_completion_tokens": 1600,
+            "max_tokens": 2400,
+            "reasoning": {"effort": "low", "exclude": True},
+            "temperature": 0.0,
             "response_format": {"type": "json_object"},
             "provider": {"allow_fallbacks": False, "require_parameters": True,
                          "max_price": {"prompt": 0, "completion": 0, "request": 0}},
         }
         reply = _json_response("/api/v1/chat/completions", secret, payload)
         try:
-            if reply["model"] != model or reply["choices"][0]["finish_reason"] != "stop":
-                raise PlannerUnavailable("planner_incomplete_or_different_model")
+            reported_model = reply["model"]
+            canonical = catalog.get("canonical_slug")
+            audited_model_ids = {model}
+            if isinstance(canonical, str) and canonical.startswith(model.removesuffix(":free") + "-"):
+                audited_model_ids.update({canonical, canonical + ":free"})
+            if reported_model not in audited_model_ids:
+                raise PlannerUnavailable("planner_returned_different_model")
+            if not _is_zero_price(reply["usage"]["cost"]):
+                raise PlannerUnavailable("planner_reported_cost_unverified")
+            if reply["choices"][0]["finish_reason"] != "stop":
+                raise PlannerUnavailable("planner_response_incomplete")
             return json.loads(reply["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, ValueError, RecursionError):
             raise PlannerUnavailable("planner_output_invalid") from None

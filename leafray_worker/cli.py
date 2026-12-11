@@ -49,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_vpn.add_argument("--authorize", action="store_true", help="Authorize Proton TLS verification and optional connect.")
     p_vpn.add_argument("--connect", action="store_true")
     p_vpn.add_argument("--require-non-india", action="store_true")
+    p_vpn.add_argument("--capture-window", action="store_true", help="Collect a screenshot digest from Proton's window.")
     p_vpn.add_argument("--watch-seconds", type=int, choices=range(121), metavar="0..120", default=0)
 
     p_app = sub.add_parser("application-run", help="Submit a typed edit session with explicit engine routing.")
@@ -282,15 +283,20 @@ def _read_edit_json(path: Path) -> object:
 
 
 def _application_command(args) -> int:
-    from .application_controller import ApplicationController, ApplicationEditRequest, UnsupportedEdit
     from .control_runtime import local_runtime
 
-    controller = ApplicationController()
+    # Load the deterministic controller under the same deny-by-default boundary.
+    with local_runtime():
+        from .application_controller import ApplicationController, ApplicationEditRequest, UnsupportedEdit
+
+        controller = ApplicationController()
     if args.command == "application-schema":
         print(json.dumps(ApplicationEditRequest.model_json_schema(), indent=2))
         return 0
     if args.command == "application-discover":
-        print(json.dumps(controller.discover(), indent=2))
+        with local_runtime():
+            evidence = controller.discover()
+        print(json.dumps(evidence, indent=2))
         return 0
     if args.command in {"application-providers", "application-plan"}:
         from dataclasses import asdict
@@ -318,7 +324,7 @@ def _application_command(args) -> int:
 
         from leafray_stack.autonomous.proton_vpn import ProtonVpnController
 
-        if args.connect and not args.authorize:
+        if (args.connect or args.capture_window) and not args.authorize:
             raise WorkerError(WorkerFailure.DENIED)
         with local_runtime() as runtime:
             vpn = ProtonVpnController(authorized=args.authorize)
@@ -326,16 +332,26 @@ def _application_command(args) -> int:
                       if args.connect else vpn.observe(require_non_india=args.require_non_india))
             observations = [asdict(status)]
             deadline = time.monotonic() + args.watch_seconds
+            recovery_available = args.connect
             while status.connected and time.monotonic() < deadline:
                 time.sleep(min(5, max(0, deadline - time.monotonic())))
                 status = vpn.observe(require_non_india=args.require_non_india)
                 observations.append(asdict(status))
-        print(json.dumps({"observations": observations, "runtime": runtime.snapshot()}, indent=2))
+                remaining = deadline - time.monotonic()
+                if not status.connected and recovery_available and remaining > 1:
+                    recovery_available = False
+                    status = vpn.ensure_connected(
+                        timeout_s=min(remaining, 25), require_non_india=args.require_non_india,
+                    )
+                    observations.append(asdict(status))
+            window = vpn.capture_window() if args.capture_window else None
+        print(json.dumps({"observations": observations, "window": window, "runtime": runtime.snapshot()}, indent=2))
         return 0 if status.connected else 2
     try:
         request = ApplicationEditRequest.model_validate(_read_edit_json(args.instructions))
-        worker = LeafRayWorker(data_root=args.data_root) if controller.route(request).scheduled_engine else None
-        report = controller.submit(worker, args.project_id, args.request_id, request)
+        with local_runtime():
+            worker = LeafRayWorker(data_root=args.data_root) if controller.route(request).scheduled_engine else None
+            report = controller.submit(worker, args.project_id, args.request_id, request)
     except ValidationError:
         raise WorkerError(WorkerFailure.INVALID_INPUT) from None
     except UnsupportedEdit as exc:

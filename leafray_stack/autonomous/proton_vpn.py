@@ -11,6 +11,7 @@ import subprocess
 import time
 
 from leafray_worker.control_runtime import (
+    capture_proton_window,
     launch_signed_proton,
     local_runtime,
     run_proton_probe,
@@ -73,6 +74,7 @@ class ProtonVpnController:
 
     def observe(
         self, *, connect: bool = False, verify_egress: bool = True, require_non_india: bool = False,
+        probe_timeout_s: float = 12,
     ) -> ProtonVpnStatus:
         status = ProtonVpnStatus(self.installation.installed, self.authorized, version=self.installation.version)
         if not status.installed:
@@ -82,7 +84,7 @@ class ProtonVpnController:
             status.note = "Proton VPN connection blocked: explicit operator authorization required."
             return status
         try:
-            evidence = json.loads(run_proton_probe("connect" if connect else "status").stdout)
+            evidence = json.loads(run_proton_probe("connect" if connect else "status", timeout_s=probe_timeout_s).stdout)
         except (OSError, ValueError, subprocess.SubprocessError):
             status.note = "proton_status_probe_failed"
             return status
@@ -108,6 +110,18 @@ class ProtonVpnController:
                 status.connected = False
                 status.note = "proton_non_india_exit_unverified"
         return status
+
+    def capture_window(self) -> dict:
+        if not self.authorized:
+            return {"status": "window_capture_authorization_required"}
+        try:
+            evidence = json.loads(run_proton_probe("status").stdout)
+            window = evidence.get("window")
+            if not window:
+                return {"status": "window_unavailable"}
+            return capture_proton_window(window["handle"], window["process_id"])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {"status": "window_capture_failed"}
 
     def ensure_connected(self, *, timeout_s: int = 35, require_non_india: bool = False) -> ProtonVpnStatus:
         if not 0 < timeout_s <= 120:
@@ -142,9 +156,9 @@ class ProtonVpnController:
         if require_non_india and status.connected and status.country in {None, "IN"}:
             status.connected = False
             status.note = "proton_non_india_exit_unverified"
-        elif not status.connected and not status.vpn_adapters_up:
-            if status.ui_state in {"control_unavailable", "window_unavailable"}:
-                status.note = "proton_connect_control_unavailable"
+        elif (not status.connected and not status.vpn_adapters_up
+              and status.ui_state in {"control_unavailable", "window_unavailable"}):
+            status.note = "proton_connect_control_unavailable"
         return status
 
 
@@ -157,7 +171,7 @@ def _authorized(authorized: bool | None) -> bool:
 def check_proton_vpn_connection(*, authorized: bool | None = None, timeout_s: int = 10) -> ProtonVpnStatus:
     """Check the tunnel. Only an authorized check attempts the Proton egress probe."""
     with local_runtime():
-        return ProtonVpnController(authorized=_authorized(authorized)).observe()
+        return ProtonVpnController(authorized=_authorized(authorized)).observe(probe_timeout_s=timeout_s)
 
 
 def launch_proton_vpn(*, authorized: bool | None = None) -> ProtonVpnStatus:
