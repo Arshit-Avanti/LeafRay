@@ -10,9 +10,10 @@ from PySide6.QtGui import QImage
 from leafray_stack.autonomous.creative_programmer import (
     CreativeAuthorSpec, author_and_verify_component, _resolve_node_exe,
 )
-from leafray_stack.autonomous.cards import CARDS, ROOT
+from leafray_stack.autonomous.cards import CARDS, EXTRA, ROOT
 from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS
 
+CARDS = {key: value for key, value in CARDS.items() if key not in EXTRA}
 OUT = Path(r"D:\LeafRayData\temp\v10\cards")
 
 

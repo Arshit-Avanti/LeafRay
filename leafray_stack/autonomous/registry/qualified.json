@@ -1,0 +1,597 @@
+{
+  "stat-counterpill": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-stat-counterpill.html",
+    "purpose": "stat counterpill",
+    "template": "4b2f0a8a565b086219df00f8a886d62f5ffc6f27db045709b004b29109d5ed15",
+    "midpoint": "1da38f5f7a99142b21d5d0fc87ed44a342dcf60bcf27de42d58050fff19ad239",
+    "rendered": "f862d5674bb57c9b76c2d276ae9276e98ddb0eb822c20a10998f81f68dd5526d"
+  },
+  "stat-ring": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-stat-ring.html",
+    "purpose": "stat ring",
+    "template": "7e6652a5a899212b1a28a45910c3c236757891b2a2250bf5b3437044bc4d2ae1",
+    "midpoint": "b76c675a75d377aa4c1df688d0dd56b06b417eb31e14edef33b510d9a04c1c9b",
+    "rendered": "eb24e0fd7df6f706d272bba493b59d09c124a24d3801236ea710f2bf718806f0"
+  },
+  "lb-price": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-price.html",
+    "purpose": "label price",
+    "template": "adae6464a33412b7fb9157326f35943916f3a13a41a61c13dc174b935b6191b7",
+    "midpoint": "92c69636efc3c1e1b337ba5df65959a83fa041a7f05d129839caac98dec4d0e2",
+    "rendered": "5cecee18bb7e168f222b760205c7b1aee194b8636b0ae6837ed41085c82b80ca"
+  },
+  "section-aurora-bars": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-aurora-bars.html",
+    "purpose": "section aurora bars",
+    "template": "e3a5cc1fdc8c3dd2c1b3dbacb73fbba704320d2ae8919f17e5d3c0300f0dddb9",
+    "midpoint": "69df7132a9ca29c7c656307415226cb061cb430847059e874eb3d330c6909ce1",
+    "rendered": "b54f23716c1379a328b9d5d2824b30b03e8ccc9772fc1e6e8bbd21eaa961601a"
+  },
+  "section-beam": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-beam.html",
+    "purpose": "section beam",
+    "template": "4dd34c32e1b5ce6b439a3c5c8443989f05de4b33da7da8cc315cfca765bc6cf1",
+    "midpoint": "81ebcae5559aafe6479fdb9711a41695086d3ec4d646e51af1753ed0a4d07ee0",
+    "rendered": "79ff6db8938871635981451b2b53eac57ee927a575310694a6d67f0c7e0df4ea"
+  },
+  "section-boxed": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-boxed.html",
+    "purpose": "section boxed",
+    "template": "ee5846852fcc458f99393c707a4a871642d808f095de3db261674acd479c5a3c",
+    "midpoint": "bcc6572756fb1ed5155b10687f9aa907f621f542a68f451f7c30707d32525065",
+    "rendered": "557ee9e0ab888ee5e43ef7a9eab547f5c43e1efb1949dc35e574ec1f24d52d03"
+  },
+  "section-constellation": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-constellation.html",
+    "purpose": "section constellation",
+    "template": "833690c35bb2c73e41330e4eaa8cff234f48c7dfb7f11e390c1b7c1c7fb932c8",
+    "midpoint": "f7db3b1ec5c1cf38771adbe3c675f01f03319ecce69637ad6dfb4b0f035dfa94",
+    "rendered": "b06f1d259247b81b2c6753f6a2d633373c5c87af06dbb6c2a473c25475051396"
+  },
+  "section-divider": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-divider.html",
+    "purpose": "section divider",
+    "template": "7b43201a6e0e4d1d48036e31b25ab3b722f23810de0456ae1ec2c8273261e946",
+    "midpoint": "f2ba23e4287558b6ca758a6558d33f1230bb8a0298acd70848e770bcde4d9fa3",
+    "rendered": "80d2b36ad0b477f75eefd2d1c0e66bd46ea441931a91c11a565dda47e0af0ed7"
+  },
+  "section-eclipse": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-eclipse.html",
+    "purpose": "section eclipse",
+    "template": "beb1e035c0a773871fc163b9c2218b17bd95fb26ed18aeafda420bcdb348687e",
+    "midpoint": "8105ce383c863b36bcb8ac44aa4ca776d2dadfdb10972e2f1c411cae0d6c7f94",
+    "rendered": "1c31f33d4cda9ce67be33d13472e00c3748938463de371cd1d0b34809dcaf1c6"
+  },
+  "section-glow-rule": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-glow-rule.html",
+    "purpose": "section glow rule",
+    "template": "6caf5c1cdbba7fc6fbff923f3c3192341a09040e3c5700a78c4873dda3e09169",
+    "midpoint": "15c79c20c5c32da2d0a50710c67837d5865e3a8e0b48a27386bb43e9990f5be1",
+    "rendered": "ff3aa5b599fe0e642511e099a7efd6961a833229c3cacd0d2425867e2d39981f"
+  },
+  "section-gradient-word": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-gradient-word.html",
+    "purpose": "section gradient word",
+    "template": "b9c91cff2ac3fb23b53f96400d8fe174898293c20fcdcfa05d269b07e46ed399",
+    "midpoint": "6720f5bdce9851dc4e418a03b81c3e686073ae10c86bbd13968b33f9c0d691c8",
+    "rendered": "3a4fda4a90b62f6825884736e64ae03a4220600b49bdc04dd2af3e3e571f3960"
+  },
+  "section-horizon": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-horizon.html",
+    "purpose": "section horizon",
+    "template": "9e5f93c5bf03759d50d27ec5fc0f137dfde98048f12af01c9956f8d6bca91d85",
+    "midpoint": "ba80c33db2cce2701dd2de99c2816bec17caf79d35f4a2cf2334fc44c9673e53",
+    "rendered": "99a5ae1e1b6450e0c7005ccb07e664623f0ef07fa1cb45d655657499ae8e8449"
+  },
+  "section-kinetic": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-kinetic.html",
+    "purpose": "section kinetic",
+    "template": "afcef68ec120ed3871975c0a0068e42be1f34528f44203c814f1d8b1a6900741",
+    "midpoint": "975b3e6ff65ddcaad13c3c6fadc43ea931e5e4b88d99d7d04b2edc597028e452",
+    "rendered": "45ecc55ebbb86532b458ade5c93be5e88308e84b96c2aecd3e0ebc967948d3d6"
+  },
+  "section-lensflare": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-lensflare.html",
+    "purpose": "section lensflare",
+    "template": "5f0838cb660c08f146cb778310efa9859fcf1a7ba7a80f4d918e2d9675cc9013",
+    "midpoint": "17a4b74957338626fb795b2b9d6c8d30700977eed1533fbe27d9719aaa1ea435",
+    "rendered": "4fbcc257cc36f0d172df7ab53612a3df2941e16fd8128e575e2ddaf267a48e11"
+  },
+  "section-liquid": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-liquid.html",
+    "purpose": "section liquid",
+    "template": "ed3f5f770c80003cf517667d38ad13936457cc8aefbf3eba2d1bcc923f16a413",
+    "midpoint": "cb4b95d444204e5e5660baaa1924fd764d5fdaf4f75e7bc5da4169f8c57eb1f0",
+    "rendered": "5e7bfdfa1c2039f8355ab20da6c38ec97b4709be646e1a0dda7f0390a76c33a2"
+  },
+  "section-mesh": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-mesh.html",
+    "purpose": "section mesh",
+    "template": "0abc96645680d6b00772d532191354f4840e2101a573fa667ca5a81070fb1baf",
+    "midpoint": "296224335fc86eba92cac057b937dba1565f517d5b1a5034249dc3f96c414d89",
+    "rendered": "b269c904d68a566b53134672a84254b258103fcddffbb04d0460924f3740a9d4"
+  },
+  "section-numeral": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-numeral.html",
+    "purpose": "section numeral",
+    "template": "601cf2014591209edf69a3dc42a6507e86130654dc5f0cc88920020c6babac1f",
+    "midpoint": "861875ba1211ec4d755e3d9ef4e974f67047e597192f27792a7286851565bdf0",
+    "rendered": "c9eb97b962b7eec9b7acb09e44c3fd21cffd0020995d19be7140c768e48e7c8d"
+  },
+  "section-orb": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-orb.html",
+    "purpose": "section orb",
+    "template": "709da80fce02a0d7164fd628bea6a7aedb811abbae4594f029b6c109dc48b7de",
+    "midpoint": "b33a7b23bcb3dc4d023db910dcb5422c5ffab21e0ccc98c9c0b42fc60c583def",
+    "rendered": "635104d512abd235b131ec7a5ae52c2bc39fe75467bacad631ee986edc083a68"
+  },
+  "section-pill": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-pill.html",
+    "purpose": "section pill",
+    "template": "402d2c0451aaeb9ff3fa2b043548628569d71535bad85ba21ab780b8aabe6d15",
+    "midpoint": "e4933888b1fc65e1eec9f8063761a24e1ce97931619c4cc222e1eb00e7905bae",
+    "rendered": "4efb7115c0a103c93255de36397f710b8ab6409b068c447584ed62db82d1af57"
+  },
+  "section-quoteopen": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-quoteopen.html",
+    "purpose": "section quoteopen",
+    "template": "521959e903a988721018252387123a6a071a888dbaae1eb479d494e1a9cfcea9",
+    "midpoint": "2db4da940d65eca36dfcdb25c9c06992b96eba3932bab97ed2e1cd49addc210e",
+    "rendered": "7f16214d01843410ac1ee1674085345fb43be05f28188d01e429e4491a65115f"
+  },
+  "section-reveal-mask": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-reveal-mask.html",
+    "purpose": "section reveal mask",
+    "template": "f7b91d127f09ecee16bafcffbcc8a304476e2f3bcc0a04a6af8b84e168975773",
+    "midpoint": "fc544609a4a44b45c3630d92334c9c7153565a93ab90639973189c7a12e5b07b",
+    "rendered": "5fe1445b5cb50e8d869343abe3b89c13499af2fa2f35a916e1671bac8fec2b8c"
+  },
+  "section-ribbon": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-ribbon.html",
+    "purpose": "section ribbon",
+    "template": "3bbd0b7f5ca00e630a3d3d23555fe26a91acddf2decb487b2366d1a17847e956",
+    "midpoint": "df64a4ef93db688a93d4b995ab6610d3c92e9c514656184256ab7b5e82b64abb",
+    "rendered": "1072210c03f8405ca02f19ff15d15faa3d3ace446a84e1bc46ba6915c82e496c"
+  },
+  "section-searchbar": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-searchbar.html",
+    "purpose": "section searchbar",
+    "template": "1d73c1f20eb0b8e13704b820b317d207608c5d2ca8b0e1598058998823515a59",
+    "midpoint": "fea58aec96f06c927aa07aa1d3cec00aa45e11d542db3640d53d6a9ceb5771b1",
+    "rendered": "9e39e1abed1a355a16e33913892a76e459bdf659ce786d4ef91ea16c3526c7ec"
+  },
+  "section-slab": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-slab.html",
+    "purpose": "section slab",
+    "template": "2c3b45bb9e571e7001b349ad57b79620e6ca9c01f2ebf40adcc47b67816fdedf",
+    "midpoint": "32c5a579891079733d08f0efccb47ba2988dc0c0732021880803e34d19600728",
+    "rendered": "da2f72d471311e1158f187efb2539eb314b923551092c07b330689c19083743e"
+  },
+  "section-sphere-top": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-sphere-top.html",
+    "purpose": "section sphere top",
+    "template": "6de3d3c863ef09a54031e5ce28ee5348ce2eff34aec57ef16d484f3f99828663",
+    "midpoint": "9fdd4bfee74d1d689d12f74a721107573f581b534d7a442de8e61e40bb59a3b5",
+    "rendered": "451872f0295be09c55506e7a404e0766beecc29e8adc6670d5308b5c55cdb59f"
+  },
+  "section-splitpanel": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-splitpanel.html",
+    "purpose": "section splitpanel",
+    "template": "04636d0d7353e224660428c25d2c5918f8f9948568be164641240addeca2d10f",
+    "midpoint": "64115ac5166072179a9eebf995e77c7dd36fd47b4d44a0958d38a7756c4d4b79",
+    "rendered": "c471f3cdb43cadff99b6d7d78074fe4525ac971d68125d61d2e409efc971ebfe"
+  },
+  "section-spotlight": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-spotlight.html",
+    "purpose": "section spotlight",
+    "template": "947e125128839f9c43dbdd14cac26e6eb6e76324c386d99f0837ecd685345612",
+    "midpoint": "e0c35bf5c7f4cd8fd8745a5b2aec99e2dab6f19ab54751394d770ebb9d28cd05",
+    "rendered": "047b669269c73ecd28cb693cd9b647e7ecc8f8ea267b75c1b2de64a24a6636e8"
+  },
+  "section-sweep": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-sweep.html",
+    "purpose": "section sweep",
+    "template": "74d098468da8d589f62113ad0fce40b2e5d210d9c48b19256e516f757dce11cf",
+    "midpoint": "4c9755b874134225f390097f568a492b42266cb5f2b44770603b011db53d5620",
+    "rendered": "0e5adb3ef067e5de04b790299fd24f611aa78cca9762b53be3d5eb6143f390f8"
+  },
+  "section-tunnel": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-tunnel.html",
+    "purpose": "section tunnel",
+    "template": "6494a9598b218c84c61e166b7d5cfbf205d925c998b9708e502032104932dfb3",
+    "midpoint": "3ce0768f44eef355428b0d8d4d708a4d0f49f7e1bea7712594134b5a60550c7d",
+    "rendered": "dc205cb6f66010a6d968b0d464e263ce7939347eefb3010fed54afc41a946f64"
+  },
+  "section-waveform": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-waveform.html",
+    "purpose": "section waveform",
+    "template": "2d606249bf50f6dfcae53ca5dcff26ea1caea7ab00504a6580d22db76a345d14",
+    "midpoint": "3528cd0595756aff09c2b99849fa32dd82d6efbef15b8c4b790220a561344d38",
+    "rendered": "ff70deb9cb728861adfb419591a8753ee01ca05836d1afac988169ac4a0f89b5"
+  },
+  "section-wordmark": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-section-wordmark.html",
+    "purpose": "section wordmark",
+    "template": "23305c33aaf8bce1b57bd5c41aa4ba8d291f5194b8d0e138a62352a534a02bb3",
+    "midpoint": "9263208614d17c89529d8125c9dc2cdb53f3ade7eeb7862c052b56d144c9529a",
+    "rendered": "9523cc8ff16b62ef8419137ea8ae8f91f47d1fa8c42be85b5df09cf1fbdef36e"
+  },
+  "lb-byline": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-byline.html",
+    "purpose": "label byline",
+    "template": "7ee7a1f28ca912f4d91c6d2e7a40ae21cd8daab942cd87fd364e384765843031",
+    "midpoint": "2353844cbcb16140f457b287c202cba7963bca1579ef35612f0a5af97f283001",
+    "rendered": "8b710424bef22dc6e376f3cbc2b3b236c6632ae51aabf471be997d4a8ab93932"
+  },
+  "lb-callout": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-callout.html",
+    "purpose": "label callout",
+    "template": "c45453e2eac03b5147440cfc67e97ab09890bc2e001d26080bcbb8d53326bcfb",
+    "midpoint": "33288c83453684698ec9478e12c1ba7aa2461e08f7a4ed6747c414d324f66630",
+    "rendered": "fea1bbcb24f0cff43c77ce488ff38bc9936a0182a57725b2ff8de657c56df843"
+  },
+  "lb-chipstat": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-chipstat.html",
+    "purpose": "label chipstat",
+    "template": "896709e63058ddefcba533581f0f0ffc6ebd189514f26eda8247654b3497f1b6",
+    "midpoint": "5a143afb5c4042b39cfc337716eef908e51580a4a959902f5da75384505b2d38",
+    "rendered": "25c118a42d9fc3a3fccefea0622701e5ced2438cc2745ffa2bb3f48a7aea4140"
+  },
+  "lb-hash": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-hash.html",
+    "purpose": "label hash",
+    "template": "c026fccc8decdbe705c4caf029ae481b0d3b2614c91fc399c2ad310b8cc73d70",
+    "midpoint": "89348ce2c0d4c5275774b304b3653e3b638d38da17040d77ab26c24dc7664bb4",
+    "rendered": "7b558a17bc4d79d11363e8343a5e0765220ac5c3a585b617cd139d362b311e84"
+  },
+  "lb-iconchip": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-iconchip.html",
+    "purpose": "label iconchip",
+    "template": "fe9db6ce2baf296b83fb39437ddc11e87de3aa6a973bd66f98fc68abf75e3a90",
+    "midpoint": "7176ce2f2f8ab8dbeb2bb83f650dbc914a42ff85dbda29584cf66265e1f3667b",
+    "rendered": "45e2383feb1d1d2ad6de9c71e8899749abc27fa3031528c9e72a48d86bba66eb"
+  },
+  "lb-infocard": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-infocard.html",
+    "purpose": "label infocard",
+    "template": "ec606bbf0d77e15e3e4ff9c1b52d61aa96d295adeb269921ed1899c852e7d173",
+    "midpoint": "3bcde14cd2b7b494412a2e57cf921ea58567636ed8b3846a2fb4ab96717730a6",
+    "rendered": "f5386c3b6bda6c6c311f1fd8139ead47ebc9f9c428612a2d4242e38de8bf8e6f"
+  },
+  "lb-leader": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-leader.html",
+    "purpose": "label leader",
+    "template": "a5530f4f0f0e11134e500aed29a645ba5da2e394013618b7aabdff142d8cad27",
+    "midpoint": "0453160dfa854f25ebe8baff58be15df641bdcd6fca7b5ace02fa40aba055f70",
+    "rendered": "837344469a9eb47e0e36688ae41cf19adb7ecf4684477a99e05eab75575b4aa9"
+  },
+  "lb-metric": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-metric.html",
+    "purpose": "label metric",
+    "template": "7bab2691c2f9c01a4b20186f37599596b9e4045c8448975676535b6e7f56e156",
+    "midpoint": "cb2dc215b7b25fc2bc4d4e4d38041e0ede14a2b47ed340b453cd87a1a553ffd3",
+    "rendered": "a186886d991e7738b3a1e2f8191ff5ce209771d64efebefb4cde2c0a61ae7338"
+  },
+  "lb-pointer": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-pointer.html",
+    "purpose": "label pointer",
+    "template": "41a93480692c8d9bba116bf6ddf740628117a28d15f37b1b0da56e1de3a891cb",
+    "midpoint": "3ca07a2114d1657b16da46a3f5632e17a848e682af0ec75f08b693e723206061",
+    "rendered": "dd0628df44b8259be017738833f741937f29ef03113d283ad679048ebfb4cfd7"
+  },
+  "lb-qmark": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-qmark.html",
+    "purpose": "label qmark",
+    "template": "285ff9bea045757d36e9e359a2ad821f0ef100016e0c097dfa88cc9927831979",
+    "midpoint": "e52d0d45ce28dada3cd9ca7171bdd8c1e12ddd85ceff71bcf03f6b8e67933679",
+    "rendered": "378853db1390712559108265191e6bef342953e08cf3d020b72d063b66378ebc"
+  },
+  "lb-quote": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-quote.html",
+    "purpose": "label quote",
+    "template": "1648ac844a2dde8c161fa5e26706c64d9c8e07b4e6bd96a712275b7c4fb7efbb",
+    "midpoint": "81b31078d8a4bdd436c813e74b93e433f4e3547b53571554224670e418f5275e",
+    "rendered": "8b346da125f52f42a4f9978e745da9d3fd89102016d6c7593770b45ed8e2767a"
+  },
+  "lb-rating": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-rating.html",
+    "purpose": "label rating",
+    "template": "d8982af518fd8e96ca4f9e144574e584274ec5016e25ab3cc6b050bb0c48535d",
+    "midpoint": "cd4f5967857d85f979629bb4eafa8afb84577b10f75e7ff7041965e35a6f71be",
+    "rendered": "56354622ae975f38a1ef7ca8d5639e1899a402706b5b4421872911555e0fbf89"
+  },
+  "lb-ringmark": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-ringmark.html",
+    "purpose": "label ringmark",
+    "template": "c0c0e17a609e065252d557ab2f6693198ad9be74134225e5ef534a8e78740626",
+    "midpoint": "4972a8b7fe0246bd2de75a56d9a5ac4e721de69b8712d13827eaa11e28730ce0",
+    "rendered": "af17719b34d9493399f921a001a63363bea9a02328129ac7d9c9c8fbe8278f8c"
+  },
+  "lb-search": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-search.html",
+    "purpose": "label search",
+    "template": "dd78e757205df625b27f543a1e446799948d83097b906fb3ff570482c599db1e",
+    "midpoint": "037b6e99195474d0adfd7585adb5906d4ade4b5dea520ce81d0320eded1ac542",
+    "rendered": "8f463c8483b0916194ec334020397274f7da7ff387ed65ac675a9a00d238665a"
+  },
+  "lb-tag": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-tag.html",
+    "purpose": "label tag",
+    "template": "ee92e87723bf6d59a4bf25b7f087dc1c991893be137b82b563bd17ce94f18c59",
+    "midpoint": "3c1ea9fad57c24f10cc8754f980136282f333c0492ebaa886f14740c553a1a59",
+    "rendered": "2fcd1cc1182a611ac846e010cbe8cc4ff5d7d92d93019b3ab9aa54e95c5c4c5c"
+  },
+  "lb-takeaway": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-takeaway.html",
+    "purpose": "label takeaway",
+    "template": "635b5f994bc5876ff8cff3fa9de8a6993c1adabfd86d69c9c94569702fe5d6f6",
+    "midpoint": "30c687eba7545b65b6c5dce396e9c44c526d2ae7b6b9c4be3df3b25139cc160b",
+    "rendered": "b1b34b7c61285179f088dd89421b3ada7eb4e6ea5edb6dfbdd08a210d5befa9d"
+  },
+  "lb-tooltip": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-tooltip.html",
+    "purpose": "label tooltip",
+    "template": "7b688fd2551225626d4030ecb23d9ad10b27e8ec64f054beb032d0aa4454f480",
+    "midpoint": "554155c3673fa3110099c26d49d55a1fd6cfc9c26c8b5d638aa01195a4308201",
+    "rendered": "a0dd54d4e79cfd26dc317035818b9fd016cc79e4257567e3b1f47288ca410d03"
+  },
+  "lt-avatar": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-avatar.html",
+    "purpose": "speaker avatar",
+    "template": "d622b8c41240388480349b023bbbe659bd91a763ab80e1fa7f4ff0d5065af7aa",
+    "midpoint": "9ff3842c2dba1aa98cdf32d277265f731e2c27b196a09ec207a53561615f27ac",
+    "rendered": "1b1a05b25a4b1cec0634657e42b0783f98da5b37ad8ef3c15628a7d717c6b297"
+  },
+  "lt-barslide": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-barslide.html",
+    "purpose": "speaker barslide",
+    "template": "07cd27511629d5cd12cdf0a2dcbdc4fe38b231ecacfca3957f0ee2f0dc1feadc",
+    "midpoint": "76cab0239f23e63ef40b2b0ed7a37e970b2be7a9ef2e34ec3c737135848a7a8e",
+    "rendered": "c7735dc3b6bf91cadcf1c9ed8f1cd6afeaa65ef69a4ce6b51f761bd83a77f4dc"
+  },
+  "lt-bracket": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-bracket.html",
+    "purpose": "speaker bracket",
+    "template": "146bcb5d6b4ddb694bee180edead0cc58caee817ed755924c02839c5aae5befb",
+    "midpoint": "138086a37d95efd344ffe81dc138cca44f5ac8b26b2963414f226fadfcf1c2cd",
+    "rendered": "61b445f08fb6f95a722b51e115e95c8c029a35f018d6751917de422d1810640a"
+  },
+  "lt-capsule": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-capsule.html",
+    "purpose": "speaker capsule",
+    "template": "4046d1c24b56456dc1832b583fc8074cb49b5a5ac0acf1072635c18413d7174f",
+    "midpoint": "1c850f357feed46dd0e39793d87e3dffc2ea504bd8bf817d505e42820886bb4c",
+    "rendered": "36148ed235a7fc1cb0718cfec6f03666ac19b200d87f4fb2d00ee5efb3054ea3"
+  },
+  "lt-chip": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-chip.html",
+    "purpose": "speaker chip",
+    "template": "c352c2d3b319a4c2d03d71908d8b35788f4fc5e8cb3e51fbb7c9df889fc31708",
+    "midpoint": "772c5b7b468f9102e04866bf8eb6a802038b64f6ba8fdd5529458c986c2fa3e1",
+    "rendered": "78f5e233255a45312b3e55aef25723593d0ab43bbd21261b596d1a2949826728"
+  },
+  "lt-cinemastrip": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-cinemastrip.html",
+    "purpose": "speaker cinemastrip",
+    "template": "7dc808a0865278b14686729458fe9a9ef2f7c2b6ec2ef7653dc1be94ed925d36",
+    "midpoint": "1d4667afcc69777ca5012b7832dfd8adfb6dd420a00016cadcd163908f672cb8",
+    "rendered": "cdab4904bc4bf153f12a257cae8393c5bd4e1a0908e46bbc0001340510309ff4"
+  },
+  "lt-corner": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-corner.html",
+    "purpose": "speaker corner",
+    "template": "5cc90f8be49b1d44dc6dbf580bc6a2b6e40396dc34b928a24440bae723be0d30",
+    "midpoint": "6eafd01ddc0fb144721280cfea09861079a5ff0ced764c96a985c283818cd0bc",
+    "rendered": "599f13ef5625e125b49acc405e4d34ab089f041e0bba840777d263f0bf5f7778"
+  },
+  "lt-cornerframe": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-cornerframe.html",
+    "purpose": "speaker cornerframe",
+    "template": "b822ee3f7ae6570c9e8dd7b23ff22104b9f8d2c9b036f00d6f281acdf8188e21",
+    "midpoint": "a4213c7414f8a2ba0d99ef76882b5af8670ea9add41e1f3d8e9fbae6ef045f1b",
+    "rendered": "2de47098c751a211ebde705c61451f9f13a9de4dd8774e583f242040470e0c5c"
+  },
+  "lt-dividername": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-dividername.html",
+    "purpose": "speaker dividername",
+    "template": "4844799dcc7f51079e6032dd2fccfa783c6b219365593a3fb2f9a7c7c5c026b0",
+    "midpoint": "f52537629477c38b785cd221a806c0be22b0460a55f0a6baecd5ad440c0502fd",
+    "rendered": "3b410c0a6eab0d3089b6609a5cca879d8ffe6eda21667d27ba80b64ab2ded496"
+  },
+  "lt-dotline": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-dotline.html",
+    "purpose": "speaker dotline",
+    "template": "f23071b09b282a8566fab3860ea5ef2124584ce0e370a0147aa3d11e655106cf",
+    "midpoint": "d756415af09238908f89b74c8c728c1f7d10d10e64e981552f42d7aafd094673",
+    "rendered": "99534f8e0da76179436787a77643e10beb14b353d1eb06baae2755ec3e054744"
+  },
+  "lt-edgebar": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-edgebar.html",
+    "purpose": "speaker edgebar",
+    "template": "aa660413deab85d01dbd74fa3f42585eba072f7be77a79a0bdac57a9db8d6f8d",
+    "midpoint": "4319d0b740eb7b5ab917b11d6f784c18cf522f41dff69e4de7267d5c28535106",
+    "rendered": "c1c465f108f60a607125f6abf89e56f87df37d7c12207a90a5dafc3542a6a77c"
+  },
+  "lt-flipcard": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-flipcard.html",
+    "purpose": "speaker flipcard",
+    "template": "7060b3f0864e1af5554afdca3c7301d165f831b125e02f90464543e43d405754",
+    "midpoint": "2c7a3df005b0a470f27a21100e1ed8464ed2f954ac5c257d379173510acbd9ac",
+    "rendered": "90cc868c1a3a6f83a2c9f14d5fe9b9a98f9b865dff0511ff76e1ce5f85c182de"
+  },
+  "lt-glasscard": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-glasscard.html",
+    "purpose": "speaker glasscard",
+    "template": "cfdeb03127c831785b46b507d02dd645ddcfd11707e9062fc0c70d0ad5514f2c",
+    "midpoint": "16b2f112c15a2367811d379cd38d5407d5607df8d02f96b17d31ff0bb124e607",
+    "rendered": "a928990c9da9ec8f82ff5e58fe8753b8d9a356770c9dd94ace91398ce2c7617a"
+  },
+  "lt-gradient": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-gradient.html",
+    "purpose": "speaker gradient",
+    "template": "9c6013123c09d839586714a9e4b0264c2a68f629a31f225cddf30551bc3e0d00",
+    "midpoint": "2863b9e0de980a7b90f1c2417eca112c88415bb2071ea4194ded7966ccab514d",
+    "rendered": "ae0af7de747535874545f0837b4b99d6f3674ecc2099b347526b79faa9b147da"
+  },
+  "lt-infochips": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-infochips.html",
+    "purpose": "speaker infochips",
+    "template": "0b28880ac8b2e1092b5bd8984b98a1d170a100477d242b64887fa31c54dec670",
+    "midpoint": "d9bf8eff90bceb53575c19ead15273e8f3466ca5c45a2b6afbc562fd52674b17",
+    "rendered": "9d5e1856a3ffc713d58d6a7c9156d94f4b38ed283fb02bee636ea4a2b0f834b1"
+  },
+  "lt-lensbar": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-lensbar.html",
+    "purpose": "speaker lensbar",
+    "template": "875cf02e6c5e826b59637b2bb7edb4b504b716c0e58b5128f165df6b7a413b85",
+    "midpoint": "42302976359be0e0d9b34042c635da18c64fa45104a4dbc0ddb774c99ceca055",
+    "rendered": "95a75bf58b5986b177ce9dd9c40dc30a726b7087c9983588c186cae85191951c"
+  },
+  "lt-minicard": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-minicard.html",
+    "purpose": "speaker minicard",
+    "template": "5cd6379b0932ae4c7f01684bbd45cd4229d4e96538f74968c4b9432ae7acba2a",
+    "midpoint": "7e1bb9bb4f822f38e301db3a871385f0493bf3070ca3fadbc50c74c3805c77f0",
+    "rendered": "253aa9b83fbf0016a7b5d8e4716c768800225dff2dc9fd507602fdc4f0033a10"
+  },
+  "lt-minimal": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-minimal.html",
+    "purpose": "speaker minimal",
+    "template": "58a5fd8370a478d4fff4ef4f19713a903bfbcae6694b7c4970489846a0466ba3",
+    "midpoint": "13b3bbcaaacc6d28fcb435b87bd95f5fe92362205fc06f7a6d62ec6e16f3973e",
+    "rendered": "16228b9623af24cdcff7d11c53aa14a1200453f616dd4ff3a791dcbbbe8b7da0"
+  },
+  "lt-nameplate3d": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-nameplate3d.html",
+    "purpose": "speaker nameplate3d",
+    "template": "44bcce15181289a43f9b9271678451d0322ba24cd9be7b69548c05357329aa88",
+    "midpoint": "2505e05e60cfc75abf2aa04f18901a0f46a145d644cbdd2771ba05bc1eb8835c",
+    "rendered": "4a7dcfd3515d117e1f839a7bd252392a2681bec19ed85142eeddb13d48d2dca9"
+  },
+  "lt-neonpill": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-neonpill.html",
+    "purpose": "speaker neonpill",
+    "template": "1ed1a0d6fe2256778f07c05bbefee2307df3140e9a85a9781a95688dc1e3ecbb",
+    "midpoint": "34f028e23b8bf40ea8112d89ec865ba09d7c8546515befd17f9b52407eea9443",
+    "rendered": "35cb660815c30a5a9ce80afa48e85498ea914c86f2780f18cb9abfe290f661f9"
+  },
+  "lt-orbitbadge": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-orbitbadge.html",
+    "purpose": "speaker orbitbadge",
+    "template": "77ccae696fdc8417053e8b82d28d5074cfd3268130d0c32fd76f994709735188",
+    "midpoint": "e17b3bf6d311ec237e3f7064329bfc05d9d17c94250a0c55f4d03db28018422c",
+    "rendered": "1f135c0a5ff1cb1cd6db2d1d187cb86f4fd3fa588bb61af2641852c42fc6bfd2"
+  },
+  "lt-pill": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-pill.html",
+    "purpose": "speaker pill",
+    "template": "85e7ba4a83e1f54952adab67681e1d44b560e38221c6a7ecdf2b4f6659b6de1a",
+    "midpoint": "7b72f6e4b9dfcd4989eff87c4fceefdb641fea3dd290bce7aa79c6dcc1296896",
+    "rendered": "6e8bf96854505526c30fbee7f90f45be74a3fa4351c322d9cd32aed819879be3"
+  },
+  "lt-portraitframe": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-portraitframe.html",
+    "purpose": "speaker portraitframe",
+    "template": "b9fe5e1d573d7eea5b50738ee66cd7e76d9a2f06047b2b0f580d8f17e5c7f5a6",
+    "midpoint": "947bd5e34ba3ed52171dfb5cfc65f71b0703a42f73d93271386a3a1718dc6272",
+    "rendered": "4b289429f144edd025c0af8e7c5fe0a2cbbd7f8130132dea76f0c2790331e66f"
+  },
+  "lt-progressname": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-progressname.html",
+    "purpose": "speaker progressname",
+    "template": "189af327e8b6235659a7735584042c9526e0a5c404279197db8bdd0133ac7f13",
+    "midpoint": "f8942c85ef5a0129dab4412294427ad992096df06483e8e522553c8df9f8cee8",
+    "rendered": "4d2dc5f87e8fd091f0edb165278b70115bcc73f85515f38fa1473ce788d7d4cf"
+  },
+  "lt-ribbon": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-ribbon.html",
+    "purpose": "speaker ribbon",
+    "template": "3f0bda5b3cb03d71b56ccc7eed6be54ec2e3d9aad1f907bb174dc33e1d192fcc",
+    "midpoint": "5cf7a56c8cc21862d553cd9b327d75a97df98a185380f2ca378921ac2e8442bf",
+    "rendered": "f236b25b5f9e11f54289ebfec71ede534caafaa2fbf3c9804e033d69f8e48ae6"
+  },
+  "lt-sidebracket": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-sidebracket.html",
+    "purpose": "speaker sidebracket",
+    "template": "19cbc5631d91a06e300b4cbb2f6c23f5aeb8499348677dff840f53a4468e06ce",
+    "midpoint": "9487bc75011dac7262a140a360e130c59de81823d36d1b6776c1eacd913c2496",
+    "rendered": "a02f1b76890c5352d5ce1f1222d0299dc54db5ee194f15bd7314745ec431ccfd"
+  },
+  "lt-slidetab": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-slidetab.html",
+    "purpose": "speaker slidetab",
+    "template": "bd64b8c65bc66d055122b4afc9306d6e1ebec5238b97744ef153ce2f5a4d07b7",
+    "midpoint": "fb0612097fd5281dba10899ca7210c7b7c91d21a3cd7f9fe109ae447d6fdc204",
+    "rendered": "7621f74ed869e8023e53551de7d97afb9f78cf9b92bb8e089cdb88a1300a1ae0"
+  },
+  "lt-spotlightname": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-spotlightname.html",
+    "purpose": "speaker spotlightname",
+    "template": "fc488dcd2756aee6dcd0c35ef3464bf213a7a1c03d0e9ae4d1dc31b225d86660",
+    "midpoint": "7bb10743c705a43ba6f07e3dd2110c0812d932095045d45415e92c7310f2f5a6",
+    "rendered": "bfcb0f77889fe874c0bda50e6f928fbd8cead6d316d24e1ea318253228f4f6b2"
+  },
+  "lt-stacked": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-stacked.html",
+    "purpose": "speaker stacked",
+    "template": "0108b0049344367b75db1862db1bb90998e624c73862131c3761c5d9d146adef",
+    "midpoint": "8679de38f173f0f64a6081bcd073da51896a2c3463667d41edb9eb19400b83b6",
+    "rendered": "c1d80870b6e815de038299ab1e5c5ba5bc5e8b4537a301f0be3c60ee20b0240f"
+  },
+  "lt-thinstrip": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-thinstrip.html",
+    "purpose": "speaker thinstrip",
+    "template": "492fa10ef2ef72395838336028922353f550b6396e193a0774f2fd442aa642dd",
+    "midpoint": "e60d1232b993154482f5938107d875125b3845290440bc6a7dea782354eee98c",
+    "rendered": "cf35bb2eda46810d477b07905db95748a6966023b87a66dc65f1a8fcaee5bdee"
+  },
+  "lt-titlebar": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-titlebar.html",
+    "purpose": "speaker titlebar",
+    "template": "81224107e3725ccca657214af8b6887fbf3eb0d9565b5f64987b1e062ff6c841",
+    "midpoint": "be22e59700a1b0bf500299428e7a70de984759ee9cad7a48de84c96725edcc09",
+    "rendered": "4083c1deea7533b0670125c4cc59a11e70e95ae43bf789d5dc529cb5eb3efd6e"
+  },
+  "lt-typedname": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-typedname.html",
+    "purpose": "speaker typedname",
+    "template": "5127b9a2763c780c654f18dbc8f9b26e46c118f3374415cb0912e2307bb22c1f",
+    "midpoint": "18a9f82eb684a90c67564ea9804587f752d490007bc621044bf74c27a1af6db0",
+    "rendered": "60b2fd1efd40a029f773f65ba1d171f0f5f5b585c0e2d89bcdc6df64036421a7"
+  },
+  "lt-underbar": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-underbar.html",
+    "purpose": "speaker underbar",
+    "template": "02d7443fe0c0b8937158818c0856b41f734ddc3f5e29a7dcc2c6dfc50868ea28",
+    "midpoint": "8fa4b91e44b398b82f65d6cd7fc05281b8847ee30a9e9ec6c582b780fcecf2f0",
+    "rendered": "6a3e311eb04f9d454e1dbfc041870df578fd57a1ce4d860f0c11cb3ca8eca7cb"
+  },
+  "lt-waveband": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lt-waveband.html",
+    "purpose": "speaker waveband",
+    "template": "8d7b3fdeae5e7a5fceafa2f7ff3330edf08167d664838a5bf031b540f063e83d",
+    "midpoint": "f947163ec288d958cf3bb0b8fba26ddcee48c4950a1ddf74cfb7ae4ba165d18c",
+    "rendered": "903edfd6b878e2173292b505f74df61ec3c84de1d4f18ffe4f4c10e08cf1bf2c"
+  },
+  "overview-orgchart": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-overview-orgchart.html",
+    "purpose": "overview orgchart",
+    "template": "48fcb75da7d6cdc2e722621753e15efeab0c1dc3fb3d84c6499a04b953719054",
+    "midpoint": "e831b666c19adfd3605e384bd9d950822c1df1e2536eb5ea62afe9498a9ec224",
+    "rendered": "ba500ae5b7eb4bf705fe37ff99e146cb9d013af7e89b4978047060facf23e284"
+  },
+  "stat-timer": {
+    "source": "style-library/02-kallaway/cards/tier1/t1-stat-timer.html",
+    "purpose": "stat timer",
+    "template": "64300e9db24ce42cd340694c9bd7e747f143f554323fd216380263ac068391a4",
+    "midpoint": "0121d63ec96543834725e89e9b2e11eff226006f1744060c737f19c3aa1aaee4",
+    "rendered": "a01379aefcfc02274de24b3a7cc65f19e1a4d263b81d7140b67a5273056950bf"
+  },
+  "lb-comparemini": {
+    "source": "style-library/02-kallaway/cards/tier2/t2-lb-comparemini.html",
+    "purpose": "label comparemini",
+    "template": "88d2ea156d347f7b963ca716550e615e63e92d9b416cf72c0777d8720ba9e002",
+    "midpoint": "4fee5248230fe857b25f91329b9d7112a2d61cea5c0e41174e171b9f1d047809",
+    "rendered": "ac77708868f0621f77d788a9bddd4cca54d630b75fb672aa54acbec0da4d8fd8"
+  }
+}
