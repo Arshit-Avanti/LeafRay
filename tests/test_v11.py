@@ -95,6 +95,18 @@ class SpeechProduction(unittest.TestCase):
             self.assertNotIn("{{",html,name)
             self.assertTrue(validate_generated_html_js(html)[0],name)
 
+    def test_review_time_reserve(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from leafray_worker.production_creative import ProductionCreativeRouter
+        with patch("leafray_worker.production_creative.time.monotonic", return_value=0):
+            regular = ProductionCreativeRouter(Path.cwd())
+            speech = ProductionCreativeRouter(Path.cwd(),timed_dialogue=True)
+        with patch("leafray_worker.production_creative.time.monotonic",return_value=620):
+            self.assertEqual(regular._remaining_seconds(),0)
+            self.assertEqual(speech._remaining_seconds(),280)
+            self.assertEqual(speech.requests_remaining,regular.requests_remaining)
+
     def test_critic_requires_evidence(self):
         schema = Draft202012Validator(_eval_schema(40))
         valid = dict(score=75,second=15.3,finding="Title covers plane",fix="reposition_overlay_safe_zone")

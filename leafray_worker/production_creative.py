@@ -35,11 +35,13 @@ class ProductionCreativeRouter:
     }
     _max_requests = 7
 
-    def __init__(self, job_dir: Path, *, source_hashes=None):
+    def __init__(self, job_dir: Path, *, source_hashes=None, timed_dialogue=False):
         self._job_dir = job_dir.resolve(strict=True)
         self._client = OpenRouterPlanner()
         self._counts: dict[str, int] = {}
-        self._deadline = time.monotonic() + 540
+        # A second 43 s composition exceeded the original wall clock while rendering locally.
+        # Preserve the request cap and 300 s for publication inside the 1200 s worker limit.
+        self._deadline = time.monotonic() + (900 if timed_dialogue else 540)
         self._clients = [self._client]
         self._sources = sorted((source_hashes or {}).items())
         if self._sources:

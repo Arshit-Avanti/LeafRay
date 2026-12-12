@@ -767,7 +767,8 @@ async def run_autonomous_production(
     from .production_creative import ProductionCreativeRouter
 
     ai_hub = (
-        ProductionCreativeRouter(ctx.temp_dir, source_hashes=payload.source_hashes)
+        ProductionCreativeRouter(ctx.temp_dir, source_hashes=payload.source_hashes,
+                                 timed_dialogue=any(line.startswith("Timed edit ") for line in payload.intent.prompt.splitlines()))
         if payload.approved_external_review and os.environ.get("LEAFRAY_TEST_OFFLINE_AI") != "1"
         else build_ai_hub(for_production=True)
     )
@@ -920,7 +921,7 @@ async def run_autonomous_production(
                 video_path=staged_b,
                 plan=plan_b,
                 work_dir=ctx.temp_dir / "eval_b",
-                ai_hub=ai_hub if (time.monotonic() - t0) < 515.0 and ai_hub.requests_remaining > 0 else None,
+                ai_hub=ai_hub if (time.monotonic() - t0) < (875.0 if timed else 515.0) and ai_hub.requests_remaining > 0 else None,
                 beats_s=bundle_b["artifacts"].beats_used_s,
                 cut_times_s_override=[ms / 1000.0 for ms in (bundle_b["artifacts"].shot_starts_ms or [])],
             )
