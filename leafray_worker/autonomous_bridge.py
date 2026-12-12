@@ -765,7 +765,7 @@ async def run_autonomous_production(
     from .production_creative import ProductionCreativeRouter
 
     ai_hub = (
-        ProductionCreativeRouter(ctx.temp_dir)
+        ProductionCreativeRouter(ctx.temp_dir, source_hashes=payload.source_hashes)
         if payload.approved_external_review and os.environ.get("LEAFRAY_TEST_OFFLINE_AI") != "1"
         else build_ai_hub(for_production=True)
     )
