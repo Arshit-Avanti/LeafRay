@@ -212,6 +212,8 @@ def _snap_durations_to_beats(plan: AutonomousProductionPlan, beats_s: list[float
     if not beats_s or len(raw_durs_ms) < 2:
         return raw_durs_ms
 
+    from .transcript_edit import frame_grid
+    beats_s = frame_grid(beats_s)
     snapped: list[int] = []
     cursor_s = 0.0
     for idx, dur_ms in enumerate(raw_durs_ms):
@@ -611,10 +613,12 @@ def execute_autonomous_plan(
             eyebrow=layer_dec.eyebrow or plan.niche[:32].upper(),
             headline=layer_dec.headline,
             subline=layer_dec.subline,
+            style_hints=[layer_dec.registry_id] if layer_dec.registry_id else [],
             anchor_xy=(float(target_anchor[0]), float(target_anchor[1])) if target_anchor else None,
         )
         should_author_ai = (
-            ai_authored_budget > 0
+            not layer_dec.registry_id
+            and ai_authored_budget > 0
             and ai_hub is not None
             and layer_dec.style != "kinetic_typography"
             and ai_hub.requests_remaining > 2

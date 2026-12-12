@@ -64,3 +64,23 @@ def transcript_program(asset_id, frame_count, candidates, approved_ids, width=19
         "video_tracks": [{"track_id": "base", "clips": video}],
         "audio_tracks": [{"track_id": "speech", "clips": audio}],
     })
+
+
+def frame_grid(beats):
+    """Quantize steady detected pulses only. Keep measured timings on drift or tool failure."""
+    if not 4 <= len(beats) <= 512:
+        return beats
+    period = (beats[-1] - beats[0]) / (len(beats) - 1)
+    if not .24 <= period <= 1.5 or any(abs(b - beats[0] - i*period) > .035 for i, b in enumerate(beats)):
+        return beats
+    try:
+        run = subprocess.run([_resolve_node_exe(), str(ROOT/"beatgrid.mjs"), "--period", str(period),
+                              "--chapters", "scene:rest", "--fps", "30", "--phase", str(beats[0]),
+                              "--frames-json", "--count", str(len(beats))], check=True, timeout=4,
+                             capture_output=True, text=True, **SAFE_SUBPROCESS_KWARGS)
+        frames = json.loads(run.stdout)
+        if isinstance(frames, list) and len(frames) == len(beats) and all(type(n) is int for n in frames):
+            return [n / 30 for n in frames]
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+        pass
+    return beats

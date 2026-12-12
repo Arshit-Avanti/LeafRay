@@ -170,6 +170,9 @@ def validate_generated_wgsl(wgsl_src: str) -> tuple[bool, list[str]]:
 
 def _synthesize_fallback_html(spec: CreativeAuthorSpec) -> tuple[str, str]:
     """Generate distinct, bespoke GSAP/SVG/Three.js/Anime HTML composition deterministically."""
+    from .cards import CARDS, compose_card
+    if spec.style_hints and spec.style_hints[0] in CARDS and spec.width >= spec.height:
+        return compose_card(spec.style_hints[0], spec)
     w, h, fps, dur = spec.width, spec.height, spec.fps, spec.duration_s
     is_portrait = h > w
     accent = html.escape(spec.accent_hex)

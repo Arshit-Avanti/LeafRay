@@ -822,6 +822,9 @@ async def run_autonomous_production(
     )
     _check_not_cancelled(ctx)
 
+    if isinstance(ai_hub, ProductionCreativeRouter):
+        from leafray_stack.autonomous.cards import select_graphic
+        await asyncio.to_thread(select_graphic, plan_a, intel, prompt_text, ai_hub)
     await ctx.report_progress(0.36, "rendering_preview:multi_engine")
     tl_a, bundle_a = await _materialize_plan_timeline(
         ctx=ctx,

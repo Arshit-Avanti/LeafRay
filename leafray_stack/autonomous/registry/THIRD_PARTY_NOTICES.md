@@ -28,3 +28,9 @@ placeholders. Replace them with your own verified copy before publishing a video
 The three videos in examples/showcase were also explicitly supplied by Nate for
 public inclusion as finished-output references. They retain their existing asset
 rights; inclusion does not grant rights to third-party brands or embedded media.
+
+## LeafRay V10 adaptations
+
+- nateherkai/herk-edit-kit 10511e5af86fc47756ea89803b397422e2d89284. Twelve 02-kallaway tier 2 labels and tokens use system fonts and locally resolved GSAP. Unicode matching added to find-cut-candidates. Beatgrid supports JSON frame output. See LICENSE and PIPELINE-USE-PERMISSION.txt alongside this file.
+- heygen-com/hyperframes 7da3bd2d08d70781dfbd00aa60e9b11bbf62d72a. Banner adapts the lower-third-bild block with local typography, timing, copy and styling.
+- heygen-com/hyperframes-community-skills ba7a0bb6d3567d124c51f6074625043bfe0b32eb. Seam metrics adapt visibility and velocity from vox-explainer for rendered-frame checks. Both HeyGen adaptations use Apache-2.0.txt.
