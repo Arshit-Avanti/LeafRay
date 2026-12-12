@@ -31,6 +31,7 @@ class ProductionCreativeRouter:
         "multimodal_footage_understanding": 1,
         "ai_creative_direction_and_research": 1,
         "multimodal_creative_evaluation": 2,
+        "registry_direction": 1,
     }
     _max_requests = 7
 
@@ -46,6 +47,7 @@ class ProductionCreativeRouter:
         self._blocked = set()
         self._attempts = 0
         self._failed_tasks = set()
+        self._token_total = 0
         self.event_log: list[dict] = []
 
     @property
@@ -83,6 +85,9 @@ class ProductionCreativeRouter:
         review = task_kind == "multimodal_creative_evaluation"
         limit = self._limits.get(task_kind, 1 if task_kind.startswith("autonomous_program_") else 0)
         remaining = self.requests_remaining
+        ceiling = 32000 if review else 20000
+        if self._token_total >= ceiling:
+            return AIProviderResult(False, "ai_unavailable", "", task_kind, error_detail="production_token_budget")
         reserve = 2 - self._counts.get("multimodal_creative_evaluation", 0)
         if (not limit or self._counts.get(task_kind, 0) >= limit or remaining <= (0 if review else reserve)
                 or self._remaining_seconds() < 25 or len(prompt) > 40000):
@@ -116,7 +121,7 @@ class ProductionCreativeRouter:
                 break
             cache_key = None
             if self._sources and task_kind == "multimodal_footage_understanding":
-                cache_key = sha256(json.dumps([self._sources, client.model, messages],
+                cache_key = sha256(json.dumps([self._sources, client.model, schema, messages],
                                               sort_keys=True).encode()).digest()
                 with _cache_lock:
                     if cache_key in _vision_cache:
@@ -124,13 +129,22 @@ class ProductionCreativeRouter:
                                                "task_kind": task_kind, "status": "cache_hit",
                                                "ok": True, "inference": False, "latency_ms": 0})
                         return deepcopy(_vision_cache[cache_key])
+            # Re-evaluate after each failed inference. Reported usage includes prompt tokens.
+            allowance = min(4096, ceiling - self._token_total, max(3800 if review else 800, max_output_tokens))
+            if allowance < 800:
+                error = "production_token_budget"
+                break
+            request = messages
+            if error in {"production_api_schema_mismatch", "planner_response_incomplete", "planner_output_invalid"}:
+                request = [dict(messages[0], content=instructions +
+                                " Include every required field. Use short strings, exact types and enum values."
+                                " Do not include Markdown or extra keys."), messages[1]]
             started = time.monotonic()
             self._attempts += 1
             client.units, client.served_by = 0, ""
             try:
                 with openrouter_transport():
-                    payload = client.complete(messages, max_tokens=min(4096, max(3800 if review else 800,
-                                                                                max_output_tokens)))
+                    payload = client.complete(request, max_tokens=allowance)
                 if not Draft202012Validator(schema).is_valid(payload):
                     raise PlannerUnavailable("production_api_schema_mismatch")
                 error = ""
@@ -147,6 +161,7 @@ class ProductionCreativeRouter:
             except (WorkerError, OSError):
                 error = "production_api_io_unavailable"
                 self._blocked.add(client)
+            self._token_total += client.units
             latency = round((time.monotonic() - started) * 1000)
             self.event_log.append({
                 "provider": "openrouter", "model": client.model, "served_by": client.served_by,

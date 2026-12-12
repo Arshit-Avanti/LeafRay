@@ -1,0 +1,17 @@
+# V10 Day 1
+
+Base 1da9bfe. Existing Python, Node, pinned codecs and AG-02 only. No upgrade.
+
+**VERIFIED** Groq Free Plan and billing-disabled status confirmed by operator. Separate consent limited to one locally synthesized test WAV. The existing Groq probe now restricts speech to its exact hash. Whisper large v3 turbo returned HTTP 200 in 1438 ms. Fourteen words from 0.04 to 8.38 seconds, including video at 2.16 to 2.52 seconds. Hindi and English were imperfectly transcribed into Devanagari. Do not assume verbatim accuracy. No project audio upload enabled.
+
+**VERIFIED** Local transcript_edit.py normalized words and ran Herk's Unicode-adapted detector against a 20 s synthetic repetition. Approved exact duplicate c001 at 0.04 to 10.04 s. ApplicationController scheduled native preview and final, both succeeded, duration 10.000 s. Evidence D:\LeafRayData\temp\v10\transcript-wimwfh7q\proof.json and D:\LeafRayData\temp\v10\words.json. The transcript API requires reviewed candidate IDs. Auto-Editor 9974393 source declares free multi-source limits of 720 x 576. No compatible installed executable. Retain native frame and sample cutting.
+
+**VERIFIED** Studio Create through the Qt button, two synthetic clips, 165.9 s elapsed. Nemotron analyzed motion, Muse Ember selected Herk Pulse and customized “Moving vs. Stationary” in #00D9FF. H.264/AAC, 1920×1080, 30 fps, 3.533 s. Strict decode and A/V sync passed. See D:\LeafRayData\temp\v10-studio-lyt4618x\receipt.json and data\projects\synthetic-v10\outputs\job-1586b2d7e1bca136.mp4 in the same folder. SHA256 2b49bbee09f90574881c8dc653104c3d805dac1ffe707c5c46e0a2ebaa6f2873.
+
+**BLOCKED** Independent AI scoring on this run. Muse returned HTTP 429 and Nemotron failed schema validation. Local evaluation remained available. Five OpenRouter attempts, no other inference endpoint in the production receipt. The final retry guidance and per-attempt usage check were tested offline after the run. The router reserves two review requests, isolates failed models and keys visual cache entries by schema. Gemini policy unchanged.
+
+**VERIFIED** Static audit of all 406 pinned Herk cards in leafray_stack/autonomous/registry/inventory.csv. Twelve adapted and rendered. **UNVERIFIED** 394 remain disabled with unresolved external dependencies. No showcase media included. The registry also offers an Apache-licensed HyperFrames banner. All 13 landscape components passed distinct midpoint, alpha and two-frame visibility checks using community seam metrics. These check visibility and velocity only. Herk beatgrid mapped a steady 2.10 s cut to 2.00 s at 30 fps. Irregular beats retain native timing.
+
+**VERIFIED** Installed HyperFrames 0.10.23 ran check, snapshot at 1.2 s and draft render at 24 fps on the adapted lower third. Studio uses its existing Chromium and FFmpeg path. Local evidence under D:\LeafRayData\temp\v10 includes check2.log, snapshot2.log, render2.log, hf-ready.mp4, sheet.png, cards\metrics.json and per-card proofs. Media remains local.
+
+**Replay** Use the existing worker Python. Four test_v09.py and six test_v10.py tests passed with unittest discovery. Run python -m tests.render_v10_cards --verify-only for retained frames. Run python -m tests.render_v10_transcript to review the saved synthetic proposals before passing --approve c001. Second preview and final proof in transcript-odhd9xud\proof.json. The online Studio test remains opt-in via LEAFRAY_V10_FREE_PROBE=1 for authorized synthetic fixtures.

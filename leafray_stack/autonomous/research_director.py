@@ -80,6 +80,7 @@ class AudioDirection(StrictPlanModel):
 
 
 class MotionGraphicDecision(StrictPlanModel):
+    registry_id: str = ""
     enabled: bool = False
     style: Literal[
         "none",

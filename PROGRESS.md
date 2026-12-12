@@ -61,3 +61,7 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## V09 creative production
 
 **VERIFIED** Two serving providers via OpenRouter, adaptive scene and audio evidence, GSAP SplitText, time-coded preview critique and a corrective Studio render. **UNVERIFIED** A complete run with AI direction and comparable criticism of both candidates. [Evidence and limitations](HANDOVER_V09.md)
+
+## V10 Day 1 — 2026-12-12
+
+**VERIFIED** 13 offline graphics, synthetic Studio Create export with AI-selected Pulse, HyperFrames CLI, timestamped Groq synthetic speech, reviewed native retake export and steady beat alignment. **BLOCKED** Online critic returned a rate limit then invalid structured output. See [HANDOVER_V10.md](HANDOVER_V10.md) for scope and execution evidence.
