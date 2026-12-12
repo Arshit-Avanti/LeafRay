@@ -134,5 +134,10 @@ async def create():
 
 
 if __name__ == "__main__":
+    import os
+    os.environ["QT_QPA_PLATFORM"] = "windows"
     app = QGuiApplication([])
+    from PySide6.QtGui import QFontDatabase
+    if "Segoe UI" not in QFontDatabase.families():
+        raise RuntimeError("Fixture typography unavailable")
     asyncio.run(create())

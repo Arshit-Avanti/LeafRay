@@ -19,7 +19,10 @@ class TimedStudio(unittest.TestCase):
         fixture = Path(os.environ["LEAFRAY_V11_FIXTURE"])
         proof = json.loads((fixture/"proof.json").read_text())
         style = json.loads((fixture/"style.json").read_text())
-        prompt = brief(proof["mapped"], style, "Paper plane versus drone. Preserve the full story and punchline.")
+        prior = os.getenv("LEAFRAY_V11_CRITIQUE")
+        critique = json.loads(Path(prior).read_text())["result"]["creative_evaluation"] if prior else None
+        prompt = brief(proof["mapped"], style, "Paper plane versus drone. Preserve the full story and punchline.",
+                       critique=critique)
         print(prompt, flush=True)
         app = _get_qapp()
         root = Path(mkdtemp(dir=TEMP_BASE, prefix=version+"-studio-"))
@@ -53,7 +56,17 @@ class TimedStudio(unittest.TestCase):
             qc = result["creative_evaluation"]
             print(receipt["seconds"], qc["provider_attempts"], qc["engines_executed"], qc["candidate_scores"])
             self.assertTrue(30000 <= result["total_duration_ms"] <= 60000)
-            self.assertEqual(len(qc["synchronized_plates"]), 3)
+            plates = qc["synchronized_plates"]
+            self.assertEqual(len(plates), 3)
+            request = json.loads(prompt.split("Timed edit ")[1])
+            for event in request["beats"]:
+                if event["kind"] in {"score","price","explain"}:
+                    self.assertTrue(any(p["ms"] == event["ms"] and p["copy"] == event["copy"] for p in plates))
+            if critique and request["clear_at"] is not None:
+                self.assertFalse(any("stat-ring" in p["engine"] for p in plates))
+            self.assertEqual(qc["state"] == "evaluated",
+                             any(e["task_kind"] == "multimodal_creative_evaluation" and e["ok"]
+                                 and e["model"] in qc["evaluator_provider"] for e in qc["provider_attempts"]))
             self.assertIn("strict_decode", result["validation"])
             self.assertEqual(result["production_runtime"]["denied"], 0)
         finally:

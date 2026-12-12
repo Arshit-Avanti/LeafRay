@@ -27,6 +27,7 @@ class Beat(BaseModel):
 
 class Direction(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    clear_at: int | None = Field(default=None, ge=0, le=120000)
     rhythm: list[float] = Field(min_length=1, max_length=12)
     zone: Literal["bottom_left","bottom_right","top_left","top_right","center_lower"]
     color: str = Field(pattern=r"^#[a-fA-F0-9]{6}$")
@@ -67,7 +68,7 @@ def spoken_values(words):
             yield Beat(ms=round(words[start]["start"]*1000),kind="score",copy=f"{total}%")
 
 
-def brief(words, style, title):
+def brief(words, style, title, *, critique=None):
     """Only selected timestamped phrases enter the operator's Studio brief."""
     events = list(spoken_values(words))
     keys = [token(w["text"]) for w in words]
@@ -95,6 +96,11 @@ def brief(words, style, title):
             events.append(Beat(ms=round(word["start"]*1000), kind=event[0], copy=event[1]))
     direction = Direction(rhythm=style["lengths"][:12], zone=style["clear_zone"],
                           color=(style["palette"] or ["#47EAC4"])[0], beats=events[:8])
+    if (critique and critique.get("state") == "evaluated" and critique.get("observations")
+            and critique.get("recommended_refinement") in {"remove_distracting_effects","reposition_or_upgrade_graphics"}):
+        at = round(critique["observations"][0]["timestamp_s"] * 1000)
+        if any(b.ms <= at <= b.ms+2400 for b in direction.beats):
+            direction.clear_at = at
     text = title + "\nTimed edit " + direction.model_dump_json(by_alias=True)
     if len(text) > 600:
         raise ValueError("Shorten the brief or select fewer dialogue events")
@@ -126,6 +132,11 @@ def apply_direction(plan, report, prompt, hub):
                 and len(chosen)<3):
             chosen.append(i)
     chosen.sort()
+    # A validated prior critic can request an unobstructed shot. Never alter spoken values.
+    for i in chosen:
+        beat = beats[i]
+        if direction.clear_at is not None and beat.ms <= direction.clear_at <= beat.ms+2400:
+            options[beat.kind] = ["lb-metric","lb-chipstat"] if beat.kind=="score" else ["lb-callout","lb-pointer"]
     design = {}
     if hub and chosen and hub.requests_remaining > 2:
         props = {}
@@ -137,7 +148,7 @@ def apply_direction(plan, report, prompt, hub):
         schema = {"type":"object","properties":props,"required":list(props),"additionalProperties":False}
         result = hub.request_structured(task_kind="registry_direction", schema=schema, max_output_tokens=2200,
             prompt="Design each numbered timed graphic. Match footage and dialogue. Use a concise factual label "
-                   "and a contrasting accent. Prefer a ring for percentages and a price tag for currency. "
+                   "and a contrasting accent. Keep motion visible. For currency or scores give a descriptive label, never repeat the number. "
                    + json.dumps({"observed":clip.semantic_summary[:280], "motion":clip.camera_motion_class,
                                  "style":direction.model_dump(exclude={"beats"}),
                                  "events":{i:beats[i].model_dump() for i in chosen}}, ensure_ascii=False))
@@ -171,10 +182,13 @@ def apply_direction(plan, report, prompt, hub):
         beat = beats[i]
         look = design.get(str(i),{})
         index = max(j for j,t in enumerate(boundaries) if t<=beat.ms+17)
+        label = look.get("label",beat.kind.title())
+        if token(label) and (token(label) in token(beat.caption) or token(beat.caption) in token(label)):
+            label = ""
         layers.append(MotionGraphicDecision(enabled=True, registry_id=look.get("card",options[beat.kind][0]),
             style="editorial_callout", shot_index=index, cue_ms=beat.ms, headline=beat.caption,
             placement=["opening_beat","mid_callout","climax_accent"][k], safe_zone=direction.zone,
-            subline=look.get("label",beat.kind.title()), accent_hex=look.get("accent",direction.color),
+            subline=label, accent_hex=look.get("accent",direction.color),
             rationale=("AI" if look else "Local")+" design at transcript "+str(beat.ms)+" ms"))
     plan.shots, plan.motion_layers = shots, layers
     plan.motion_graphics = layers[0] if layers else MotionGraphicDecision()
@@ -184,5 +198,7 @@ def apply_direction(plan, report, prompt, hub):
     plan.audio.use_licensed_music = False
     plan.target_duration_s = end/1000
     plan.timed_dialogue = True
+    if direction.clear_at is not None:
+        plan.planning_notes.append(f"Preserve action at {direction.clear_at} ms with a compact overlay.")
     plan.research_reference_principle = "Reference lengths in seconds "+str(direction.rhythm)
     return True

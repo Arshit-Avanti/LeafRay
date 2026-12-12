@@ -61,6 +61,7 @@ class PreparedMotionPlate:
     source_sha256: str = ""
     ai_authored: bool = False
     placement: str = "opening_beat"
+    design_key: tuple[str, ...] = ()
 
 
 @dataclass
@@ -574,8 +575,9 @@ def execute_autonomous_plan(
         target_dur_s = max(1.6, min(2.4, aligned_durs_ms[target_idx] / 1000.0 - 0.12))
         if layer_dec.cue_ms is not None:
             target_dur_s = min(2.4, (exact_timeline_ms-layer_dec.cue_ms)/1000)
+        design_key = (layer_dec.registry_id, layer_dec.subline, layer_dec.accent_hex, layer_dec.eyebrow)
         reused = reuse_by_key.get((layer_dec.placement, layer_dec.style, layer_dec.headline, shot_safe_zone))
-        if reused is not None and reused.duration_ms == round(target_dur_s * 1000):
+        if reused is not None and reused.design_key == design_key and reused.duration_ms == round(target_dur_s * 1000):
             plate_start = layer_dec.cue_ms if layer_dec.cue_ms is not None else shot_starts_ms[target_idx] + (120 if l_idx == 0 else 80)
             motion_plates.append(
                 PreparedMotionPlate(
@@ -587,6 +589,7 @@ def execute_autonomous_plan(
                     headline=layer_dec.headline,
                     style=layer_dec.style,
                     engine=reused.engine,
+                    design_key=design_key,
                     source_sha256=reused.source_sha256,
                     ai_authored=reused.ai_authored,
                     placement=layer_dec.placement,
@@ -643,6 +646,7 @@ def execute_autonomous_plan(
                     headline=layer_dec.headline,
                     style=layer_dec.style,
                     engine=ares.engine,
+                    design_key=design_key,
                     source_sha256=ares.source_sha256,
                     ai_authored=ares.ai_authored,
                     placement=layer_dec.placement,

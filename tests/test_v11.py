@@ -8,7 +8,8 @@ from jsonschema import Draft202012Validator
 
 from leafray_stack.autonomous.cards import EXTRA, ROOT, compose_card
 from leafray_stack.autonomous.creative_programmer import CreativeAuthorSpec, validate_generated_html_js
-from leafray_stack.autonomous.evaluator import _eval_schema
+from leafray_stack.autonomous.evaluator import _eval_schema, apply_bounded_refinement
+from leafray_stack.autonomous.research_director import AutonomousProductionPlan, ShotPlan
 from leafray_stack.autonomous.semantic_direction import apply_direction, brief
 from leafray_stack.autonomous.speech_edit import align_words, semantic_cut
 
@@ -58,6 +59,27 @@ class SpeechProduction(unittest.TestCase):
                          [(1000,"first test the wings"),(5000,"72%"),(10000,"₹499")])
         self.assertEqual(sum(s.out_ms-s.in_ms for s in plan.shots),16000)
         self.assertFalse(plan.audio.beat_sync_cuts)
+
+    def test_critic_compacts_obscuring_graphic(self):
+        plan = AutonomousProductionPlan(niche="sports",sub_niche="race",creative_concept="race",
+            narrative_arc="flight",target_duration_s=16,aspect_ratio="16:9",
+            shots=[ShotPlan(asset_id=ASSET,role="hook",in_ms=0,out_ms=16000)])
+        report = SimpleNamespace(clips=[SimpleNamespace(asset_kind="video",duration_ms=16000,asset_id=ASSET,cuts_ms=[])])
+        words = spoken([(5,"seventy two percent")])
+        style = dict(lengths=[3],clear_zone="bottom_left",palette=["#112233"])
+        apply_direction(plan,report,brief(words,style,"Race"),None)
+        review = SimpleNamespace(recommended_refinement="remove_distracting_effects",
+                                 ai_artistic_critique_active=True,observations=[{"timestamp_s":6.8}])
+        better, changed = apply_bounded_refinement(plan, review)
+        self.assertTrue(changed)
+        self.assertEqual(plan.motion_graphics.registry_id,"stat-ring")
+        self.assertEqual(better.motion_graphics.registry_id,"lb-metric")
+        self.assertEqual(better.shots,plan.shots)
+        self.assertEqual(better.motion_graphics.cue_ms,5000)
+        critique = dict(state="evaluated",observations=review.observations,
+                        recommended_refinement=review.recommended_refinement)
+        apply_direction(plan,report,brief(words,style,"Race",critique=critique),None)
+        self.assertEqual(plan.motion_graphics.registry_id,"lb-metric")
 
     def test_batch_proofs(self):
         report = json.loads((ROOT/"batch-review.json").read_text())

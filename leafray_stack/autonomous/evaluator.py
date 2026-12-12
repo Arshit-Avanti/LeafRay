@@ -546,6 +546,19 @@ def apply_bounded_refinement(
                                        "reorder_story_arc","enhance_sfx_and_jl_bridges"}:
         return plan, False
     updated = plan.model_copy(deep=True)
+    if (plan.timed_dialogue and eval_report.ai_artistic_critique_active and eval_report.observations
+            and fix in {"remove_distracting_effects","reposition_or_upgrade_graphics","reposition_overlay_safe_zone"}):
+        at = round(eval_report.observations[0]["timestamp_s"] * 1000)
+        for index, layer in enumerate(updated.motion_layers):
+            if layer.cue_ms is None or not layer.cue_ms <= at < layer.cue_ms + 2400:
+                continue
+            if layer.registry_id.startswith(("stat-", "section-")):
+                layer.registry_id = "lb-metric" if layer.registry_id.startswith("stat-") else "lb-callout"
+                layer.rationale = f"Compact overlay preserves action at {at} ms"
+                if index == 0:
+                    updated.motion_graphics = layer
+                updated.planning_notes.append(layer.rationale)
+                return updated, True
     if fix in ("tighten_pacing_and_recut", "trim_tail_tighter", "replace_weak_window"):
         # Joining a forward overlap avoids replaying action. Preserve reverse
         # jumps, explicit transitions, distinct assets and deliberate speed changes.
