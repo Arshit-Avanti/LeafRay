@@ -63,7 +63,7 @@ $python = 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe'
 
 ## Operator acceptance
 
-Run `.\Start-LeafRay.ps1` from this worktree. In Studio, create or select a dedicated project with the five hash-verified assets under `D:\LeafRayData\production_evolution\benchmark_001\raw`. Select AI Auto Director and enter exactly **Use this raw footage and edit the video.** Use OpenRouter only if these assets and prompt are approved for that external route. Click Create, review the final video, and compare it to the accepted baseline before promotion. Use **Prepare Thumbnail and Metadata** on the final delivery page. Existing versions and source media stay in place.
+Double-click `Start-LeafRay.cmd` in the V08 checkout or run `.\Start-LeafRay.ps1` there. In Studio, create or select a dedicated project with the five hash-verified assets under `D:\LeafRayData\production_evolution\benchmark_001\raw`. Select AI Auto Director and enter exactly **Use this raw footage and edit the video.** Use OpenRouter only if these assets and prompt are approved for that external route. Click Create, review the final video, and compare it to the accepted baseline before promotion. Use **Prepare Thumbnail and Metadata** on the final delivery page. Existing versions and source media stay in place.
 
 **UNVERIFIED** Operator creative acceptance, the 600-second representative target, direct audio/transcription through an API, broader provider qualification, topic research using authorized external sources, feedback-based strategy learning, and additional renderer adoption.
 

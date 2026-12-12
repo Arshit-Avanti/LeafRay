@@ -14,6 +14,7 @@ DESKTOP_REQUIREMENTS = {
     "PySide6-Addons": "6.12.1",
     "shiboken6": "6.12.1",
     "pydantic": "2.14.4",
+    "jsonschema": "4.26.0",
     "pywin32": "312",
     "httpx": "0.29.0",
 }
