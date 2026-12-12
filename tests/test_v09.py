@@ -54,8 +54,10 @@ class CreativeUpgradeTests(unittest.TestCase):
         self.assertEqual([s.in_ms for s in revised.shots], [0, 4000])
         self.assertEqual(plan.shots[1].in_ms, 0)
         def selected(first, second):
-            return compare_candidates_editorial(eval_a=first, eval_b=second, original_timeline_id="a",
-                alternative_timeline_id="b", original_sha="a", alternative_sha="b", trigger="replace_weak_window")[0]
+            chosen, evidence = compare_candidates_editorial(eval_a=first, eval_b=second, original_timeline_id="a",
+                alternative_timeline_id="b", original_sha="a", alternative_sha="b", trigger="replace_weak_window")
+            self.assertEqual(evidence["review_evidence"]["refined"]["reviewer"], second.evaluator_provider)
+            return chosen
         self.assertFalse(selected(a, replace(a, overall_score=97, evaluator_provider="reviewer B")))
         self.assertTrue(selected(a, replace(a, overall_score=80)))
         local = replace(a, ai_artistic_critique_active=False)

@@ -148,7 +148,9 @@ class OpenRouterPlanner:
             "model": model,
             "messages": messages,
             "max_tokens": max_tokens,
-            "reasoning": {"effort": "low", "exclude": True},
+            "reasoning": ({"max_tokens": 1024, "exclude": True}
+                          if model == _NEMOTRON and max_tokens >= 3000
+                          else {"effort": "low", "exclude": True}),
             "temperature": 0.0,
             "response_format": {"type": "json_object"},
             "provider": {"allow_fallbacks": False, "require_parameters": True,

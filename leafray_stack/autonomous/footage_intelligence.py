@@ -106,7 +106,7 @@ class FootageIntelligenceReport:
     def evidence(self):
         return [{
             "asset_id": c.asset_id,
-            "observed": {"sampled_frames": c.samples, "scene_changes_ms": c.cuts_ms[:64],
+            "observed": {"sampled_frames": c.samples, "duration_ms": c.duration_ms, "scene_changes_ms": c.cuts_ms[:64],
                          "audio_ms": c.audio_telemetry.measured_ms, "levels": c.audio_telemetry.levels,
                          "onsets_ms": c.audio_telemetry.onset_times_ms},
             "inferred": {"camera": c.camera_motion_class, "audio": c.audio_telemetry.audio_character,
@@ -147,7 +147,7 @@ class FootageIntelligenceReport:
                     "cleanest_overlay_zone": c.cleanest_overlay_zone,
                     "color_warmth_rb_diff": round(c.color_warmth_rb_diff, 3),
                     "dominant_hex": c.dominant_hex,
-                    "cuts_ms": c.cuts_ms,
+                    "cuts_ms": c.cuts_ms[:64],
                     "recommended_in_ms": c.recommended_in_ms,
                     "recommended_out_ms": c.recommended_out_ms,
                     "best_windows": [
@@ -405,7 +405,8 @@ for item in spec["assets"]:
         ok, bgr = cap.read()
         if not ok or bgr is None:
             continue
-        ts_ms = int(round((idx / max(1.0, fps)) * 1000.0))
+        pts_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+        ts_ms = round(pts_ms if np.isfinite(pts_ms) and pts_ms > 0 else idx * 1000 / max(1.0, fps))
         sw = 320
         sh = max(2, int(round(bgr.shape[0] * sw / bgr.shape[1])))
         small = cv2.resize(bgr, (sw, sh), interpolation=cv2.INTER_AREA)

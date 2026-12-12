@@ -127,7 +127,9 @@ target_indices = sorted({min(max(0, total_est - 1), int(round(i * max(1, total_e
 # Preserve the opening and ending while inspecting both sides of up to three cuts.
 if total_est >= 12 and cut_times_s:
     fps = float(vstream.average_rate or 30)
-    pairs = {round(t * fps) + d for t in cut_times_s[1:4] for d in (-2, 2)}
+    boundaries = [t for t in cut_times_s if t > 0]
+    selected = [boundaries[i] for i in np.linspace(0, len(boundaries)-1, min(3, len(boundaries)), dtype=int)]
+    pairs = {round(t * fps) + d for t in selected for d in (-2, 2)}
     anchors = {0, total_est - 1} | {i for i in pairs if 0 <= i < total_est}
     for _ in range(12 - len(anchors)):
         ordered = sorted(anchors)
@@ -147,8 +149,9 @@ for frame in container.decode(video=0):
         ts_s = float(frame.pts * vstream.time_base) if frame.pts is not None else (frame_count / float(vstream.average_rate or 30))
         tile = cv2.resize(arr_bgr, (360, max(2, int(round(arr_bgr.shape[0] * 360 / arr_bgr.shape[1])))), interpolation=cv2.INTER_AREA)
         cv2.rectangle(tile, (0, 0), (360, 22), (10, 12, 16), -1)
-        near_cut = any(abs(ts_s - ct) <= 0.35 for ct in cut_times_s)
-        tag = " [CUT]" if near_cut else ""
+        boundary = min((ct for ct in cut_times_s if ct > 0), key=lambda ct: abs(ts_s-ct), default=None)
+        near_cut = boundary is not None and abs(ts_s-boundary) <= 0.15
+        tag = f" [{'BEFORE' if ts_s < boundary else 'AFTER'} {boundary:.2f}s]" if near_cut else ""
         cv2.putText(tile, f"t={ts_s:.2f}s{tag}", (8, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (95, 220, 160) if near_cut else (238, 240, 245), 1, cv2.LINE_AA)
         sampled_for_grid[frame_count] = tile
     if frame_count % 4 == 0:
@@ -237,7 +240,7 @@ def _eval_schema(duration_s: float) -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
-            "overall_score": {"type": "integer"},
+            "overall_score": {"type": "integer", "minimum": 0, "maximum": 100},
             "dimension_scores": {
                 "type": "object",
                 "properties": {
@@ -481,7 +484,9 @@ def evaluate_rendered_video(
             "You are LeafRay's Hostile Senior Post-Production Supervisor & Quality Critic.\n"
             "Do NOT praise source footage beauty or basic H.264/AAC encoding! Score ONLY actual EDITORIAL CONTRIBUTION vs raw clips.\n"
             "Each tile is a full frame. Do not mistake the timestamp header or waveform for letterboxing. "
-            "Inspect the attached 12-panel 4x3 chronological contact sheet ([CUT] labels mark cut frames, bottom bar shows audio waveform, cut lines, and music beats) and compressed audio mix when present.\n"
+            "Inspect the attached 12-panel 4x3 chronological contact sheet (BEFORE/AFTER labels identify paired frames around ONE cut, bottom bar shows audio waveform, cut lines, and music beats) and compressed audio mix when present.\n"
+            f"Shot boundaries in seconds excluding start: {[x for x in cut_times_s if x>0]}. "
+            "Use these exact cut times. Do not infer a second cut from the neighboring panel. "
             f"Concept: {plan.creative_concept}\n"
             f"Reference Principle: {getattr(plan, 'research_reference_principle', '')}\n"
             f"Motion Overlay Safe Zone: {plan.motion_graphics.safe_zone}, Headline: {plan.motion_graphics.headline!r}\n"
@@ -798,6 +803,14 @@ def compare_candidates_editorial(
         "alternative_preview_sha256": alternative_sha,
         "decision": decision,
         "refinement_trigger": trigger,
+        "comparable_reviews": comparable,
+        "review_evidence": {
+            name: {"reviewer": report.evaluator_provider, "ai": report.ai_artistic_critique_active,
+                   "technical_passed": report.technical_passed, "observations": report.observations,
+                   "black_fraction": report.black_frames_fraction, "frozen_gaps": report.frozen_gaps_count,
+                   "integrated_lufs": report.integrated_lufs, "recommended": report.recommended_refinement}
+            for name, report in (("original", eval_a), ("refined", eval_b))
+        },
         "scores": {"original": eval_a.overall_score, "refined": eval_b.overall_score},
         "dimension_comparison": {"original": eval_a.dimension_scores, "refined": eval_b.dimension_scores},
         "editorial_contribution_comparison": {
