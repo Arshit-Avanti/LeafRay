@@ -9,7 +9,13 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from unittest.mock import patch
+
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QPushButton
+
+from leafray_desktop.views.delivery_draft import show_delivery_draft
 
 from leafray_stack.autonomous.evaluator import _TECH_AND_FILMSTRIP_SCRIPT, PY_ENV_PYTHON
 from leafray_worker.application_controller import ApplicationController, ApplicationEditRequest
@@ -61,6 +67,28 @@ class V08DeliveryTests(unittest.TestCase):
             self.assertEqual(draft["metadata"]["visibility"], "private")
             self.assertEqual(draft["metadata"]["title"], "Synthetic Cut")
             self.assertIn(f"{draft['thumbnail_time_ms'] / 1000:.2f} s", draft["metadata"]["thumbnail_concept"])
+
+            app = QApplication.instance() or QApplication([])
+            target = root / "draft.json"
+
+            def save_edited_draft():
+                dialog = app.activeModalWidget()
+                try:
+                    dialog.findChildren(QLineEdit)[0].setText("Edited title")
+                    button = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Save Draft...")
+                    button.click()
+                finally:
+                    dialog.accept()
+
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+                QTimer.singleShot(0, save_edited_draft)
+                show_delivery_draft(None, draft)
+            saved = json.loads(target.read_text(encoding="utf8"))
+            self.assertEqual(saved["title"], "Edited title")
+            self.assertEqual(saved["visibility"], "private")
+            self.assertEqual(saved["video_sha256"], draft["video_sha256"])
+            self.assertEqual(saved["thumbnail_sha256"], draft["thumbnail_sha256"])
+            self.assertNotIn("thumbnail_jpeg", saved)
 
     def test_chapters_follow_rendered_grid_and_require_matching_shots(self):
         clips = [{"asset_id": str(i), "start_frame": frame} for i, frame in enumerate([0, 360, 750])]

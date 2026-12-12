@@ -61,6 +61,8 @@ $python = 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe'
 - **VERIFIED** Review budget e1afad2 and delivery 96bdd62. The draft now checks the render revision hash, derives chapter suggestions from matched cuts and shows audience guidance separately. Inspect suggested titles and timestamps before use. Current web research for SEO is still missing.
 - **VERIFIED** Review now decodes every frame but converts only measurement and sheet samples to BGR. A 60-frame synthetic clip with a single white final frame verified all 60 decoded frames, 15 luma samples and a white last tile following a black tile. Nine V08 tests passed.
 
+- **VERIFIED** Contact sheet fix b95dc06 and launcher ac9a4b2. Start-LeafRay.cmd -Check passed, including jsonschema and the sandboxed probe. The Qt delivery test edited a title and saved a private local JSON draft with the video and thumbnail hashes. Save Draft and Save Thumbnail both require new destinations. This creates no upload permission.
+
 ## Operator acceptance
 
 Double-click `Start-LeafRay.cmd` in the V08 checkout or run `.\Start-LeafRay.ps1` there. In Studio, create or select a dedicated project with the five hash-verified assets under `D:\LeafRayData\production_evolution\benchmark_001\raw`. Select AI Auto Director and enter exactly **Use this raw footage and edit the video.** Use OpenRouter only if these assets and prompt are approved for that external route. Click Create, review the final video, and compare it to the accepted baseline before promotion. Use **Prepare Thumbnail and Metadata** on the final delivery page. Existing versions and source media stay in place.
