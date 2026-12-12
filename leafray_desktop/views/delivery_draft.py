@@ -34,6 +34,12 @@ def show_delivery_draft(parent, draft: dict) -> None:
         f"Thumbnail: {metadata['thumbnail_concept']}"
     )
     layout.addWidget(editor, 1)
+    advice = QLabel()
+    advice.setTextFormat(Qt.TextFormat.PlainText)
+    advice.setWordWrap(True)
+    advice.setText(f"Review the suggested title and chapter marks before use. {metadata['positioning']}\n"
+                   f"Audience suggestion: {metadata['audience']}")
+    layout.addWidget(advice)
     actions = QHBoxLayout()
     save = QPushButton("Save Thumbnail…")
     copy = QPushButton("Copy Draft")

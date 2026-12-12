@@ -64,8 +64,43 @@ def _thumbnail_direction(luma: bytes, seconds: float) -> str:
     )
 
 
-def _metadata(title: str, plan: dict, duration: float, thumbnail_direction: str) -> dict:
+def _chapters(spec: dict, plan: dict, duration: float) -> list[str]:
+    """Derive chapter positions from rendered cuts, never source timestamps."""
+    tracks = spec.get("video_tracks") or []
+    shots = plan.get("storyboard")
+    if duration < 30 or not tracks or not isinstance(shots, list):
+        return []
+    base = next((track for track in tracks if track["track_id"] == "base"), None)
+    if not base or len(base["clips"]) != len(shots):
+        return []
+    rate = spec["output"]["frame_rate"]
+    labels = {"establish": "Overview", "detail": "Details", "hero": "Highlight", "resolve": "Closing"}
+    chapters = ["00:00 Opening"]
+    last = 0
+    for clip, shot in zip(base["clips"], shots):
+        if not isinstance(shot, dict) or not clip.get("asset_id") or shot.get("asset_id") != clip["asset_id"]:
+            return []
+        seconds = clip["start_frame"] * rate["denominator"] // rate["numerator"]
+        name = labels.get(str(shot.get("role")))
+        if (name and seconds - last >= 10 and duration - seconds >= 10
+                and not any(entry.endswith(" " + name) for entry in chapters)):
+            chapters.append(f"{seconds // 60:02d}:{seconds % 60:02d} {name}")
+            last = seconds
+    return chapters if len(chapters) >= 3 else []
+
+
+def _metadata(title: str, plan: dict, duration: float, thumbnail_direction: str, spec: dict) -> dict:
     title = " ".join(title.split())[:100] or "LeafRay video"
+    chapters = _chapters(spec, plan, duration)
+    topic = plan.get("sub_niche")
+    audience = "Check that the opening answers the question suggested by the title."
+    if (plan.get("ai_reasoning_active") is True and str(plan.get("vision_provider")).startswith("openrouter")
+            and isinstance(topic, str) and re.fullmatch(r"[\w ,&'-]{4,85}", topic)):
+        if title.casefold() in {"landscape video", "vertical video", "leafray video", "untitled"}:
+            title = topic.strip() or title
+        insight = plan.get("target_audience_insight")
+        if isinstance(insight, str) and insight.strip():
+            audience = " ".join(insight.split())[:260]
     niche = plan.get("niche")
     if not isinstance(niche, str) or len(niche) > 60 or not re.fullmatch(r"[\w -]+", niche):
         niche = ""
@@ -78,10 +113,17 @@ def _metadata(title: str, plan: dict, duration: float, thumbnail_direction: str)
         tags.append(niche.casefold())
     heading = title.rstrip(".!?")
     description = f"{heading}.\n\nEdited video · {round(duration)} seconds."
+    output = spec.get("output", {})
+    portrait = output.get("height", 0) > output.get("width", 0)
+    positioning = "Lead with the strongest visual in the mobile preview." if portrait else (
+        "Use the full width to show the subject in context."
+    )
+    if chapters:
+        description += "\n\n" + "\n".join(chapters)
     return {
         "title": title, "description": description, "tags": tags,
         "hashtags": ["#" + item for item in tags[:3] if item.isalnum()],
-        "chapters": [], "visibility": "private",
+        "chapters": chapters, "audience": audience, "positioning": positioning, "visibility": "private",
         "thumbnail_concept": thumbnail_direction,
     }
 
@@ -98,6 +140,9 @@ async def prepare_delivery(worker, project_id: str, artifact_id: str) -> dict:
     if not isfinite(duration) or duration <= 0:
         raise WorkerError(WorkerFailure.INVALID_INPUT)
 
+    timeline = worker.timelines.get_timeline(project_id, result["timeline_id"], result["timeline_revision"])
+    if timeline["spec_sha256"] != result["timeline_spec_sha256"]:
+        raise WorkerError(WorkerFailure.DENIED)
     samples = [round(duration * fraction, 3) for fraction in (0.10, 0.32, 0.54, 0.76)]
     with locked_reader(Path(resolved["path"])) as source:
         if fingerprint(source) != artifact["sha256"]:
@@ -121,5 +166,6 @@ async def prepare_delivery(worker, project_id: str, artifact_id: str) -> dict:
         "thumbnail_sha256": sha256(jpeg).hexdigest(), "thumbnail_time_ms": round(chosen * 1000),
         "metadata": _metadata(
             project["name"], result.get("production_plan") or {}, duration, _thumbnail_direction(chosen_pixels, chosen),
+            timeline["spec"],
         ),
     }

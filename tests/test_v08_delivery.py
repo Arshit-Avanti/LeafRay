@@ -13,7 +13,7 @@ from PySide6.QtGui import QImage
 from leafray_worker.application_controller import ApplicationController, ApplicationEditRequest
 from leafray_worker.decoder import BIN
 from leafray_worker.errors import WorkerError
-from leafray_worker.final_delivery import prepare_delivery
+from leafray_worker.final_delivery import _metadata, prepare_delivery
 from leafray_worker.worker import LeafRayWorker
 
 
@@ -59,3 +59,20 @@ class V08DeliveryTests(unittest.TestCase):
             self.assertEqual(draft["metadata"]["visibility"], "private")
             self.assertEqual(draft["metadata"]["title"], "Synthetic Cut")
             self.assertIn(f"{draft['thumbnail_time_ms'] / 1000:.2f} s", draft["metadata"]["thumbnail_concept"])
+
+    def test_chapters_follow_rendered_grid_and_require_matching_shots(self):
+        clips = [{"asset_id": str(i), "start_frame": frame} for i, frame in enumerate([0, 360, 750])]
+        spec = {"output": {"frame_rate": {"numerator": 30, "denominator": 1}},
+                "video_tracks": [{"track_id": "base", "clips": clips}]}
+        plan = {"storyboard": [{"asset_id": str(i), "role": role}
+                               for i, role in enumerate(["hook", "detail", "hero"])],
+                "ai_reasoning_active": True, "vision_provider": "openrouter (fixture)",
+                "sub_niche": "Pour over coffee", "target_audience_insight": "Home brewers"}
+        draft = _metadata("Landscape Video", plan, 40, "", spec)
+        self.assertEqual(draft["chapters"], ["00:00 Opening", "00:12 Details", "00:25 Highlight"])
+        self.assertIn("00:12 Details", draft["description"])
+        self.assertEqual(draft["title"], "Pour over coffee")
+        self.assertEqual(draft["audience"], "Home brewers")
+        self.assertEqual(_metadata("Custom", plan, 29, "", spec)["chapters"], [])
+        clips[1]["asset_id"] = "other"
+        self.assertEqual(_metadata("Custom", plan, 40, "", spec)["chapters"], [])
