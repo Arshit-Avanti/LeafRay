@@ -220,6 +220,8 @@ async def _materialize_plan_timeline(
     cursor_frame = 0
     for idx, (seg, rec) in enumerate(imported_clips):
         imported_frames = max(6, floor(float(rec["duration_seconds"]) * FPS) - 1)
+        if plan.timed_dialogue:
+            imported_frames = round(_stream_duration(rec, "video") * FPS)
         desired_frames = max(6, _snap_frames(seg.duration_ms, minimum=6))
         clip_frames = min(imported_frames, desired_frames)
 
@@ -822,7 +824,10 @@ async def run_autonomous_production(
     )
     _check_not_cancelled(ctx)
 
-    if isinstance(ai_hub, ProductionCreativeRouter):
+    from leafray_stack.autonomous.semantic_direction import apply_direction
+    online = isinstance(ai_hub, ProductionCreativeRouter)
+    timed = await asyncio.to_thread(apply_direction, plan_a, intel, payload.intent.prompt, ai_hub if online else None)
+    if online and not timed:
         from leafray_stack.autonomous.cards import select_graphic
         await asyncio.to_thread(select_graphic, plan_a, intel, prompt_text, ai_hub)
     await ctx.report_progress(0.36, "rendering_preview:multi_engine")
@@ -960,6 +965,10 @@ async def run_autonomous_production(
     )
     creative_eval["provider_attempts"] = list(ai_hub.event_log)
     creative_eval["source_evidence"] = intel.evidence()
+    if timed:
+        creative_eval["synchronized_plates"] = [
+            {"ms": p.start_ms, "engine": p.engine, "copy": p.headline} for p in selected_bundle["artifacts"].motion_plates
+        ]
     master_rep = selected_bundle["artifacts"].audio_lufs_report or {}
     audio_mastering = (
         {

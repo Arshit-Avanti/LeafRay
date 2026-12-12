@@ -85,7 +85,8 @@ class ProductionCreativeRouter:
         review = task_kind == "multimodal_creative_evaluation"
         limit = self._limits.get(task_kind, 1 if task_kind.startswith("autonomous_program_") else 0)
         remaining = self.requests_remaining
-        ceiling = 32000 if review else 20000
+        # Preserve a second independently scored preview, even after a failed review.
+        ceiling = (26500 if not self._counts.get(task_kind) else 32000) if review else 20000
         if self._token_total >= ceiling:
             return AIProviderResult(False, "ai_unavailable", "", task_kind, error_detail="production_token_budget")
         reserve = 2 - self._counts.get("multimodal_creative_evaluation", 0)
@@ -131,7 +132,7 @@ class ProductionCreativeRouter:
                         return deepcopy(_vision_cache[cache_key])
             # Re-evaluate after each failed inference. Reported usage includes prompt tokens.
             allowance = min(4096, ceiling - self._token_total, max(3800 if review else 800, max_output_tokens))
-            if allowance < 800:
+            if allowance < (1600 if review else 800):
                 error = "production_token_budget"
                 break
             request = messages

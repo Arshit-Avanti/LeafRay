@@ -50,7 +50,7 @@ def align_words(words, wav_bytes=None, glossary=None):
         ends = [t for t, onset in nearby if not onset and start+.06 <= t <= hi and abs(t-word["end"]) <= .06]
         if ends:
             end = min(ends, key=lambda t: abs(t-word["end"]))
-        if end <= start:
+        if round(end,3) <= round(start,3):
             raise ValueError("Empty speech interval")
         source = word["text"]
         key = source.rstrip(".,!?।")
@@ -66,6 +66,8 @@ def token(text):
 def semantic_cut(asset_id, frame_count, words, *, protected=(), width=1920, height=1080):
     """Single-speaker take. An ambiguous proposal never authorizes itself."""
     words = normalize_words(words)
+    if any(a["end"] > b["start"] for a,b in zip(words,words[1:])):
+        raise ValueError("Overlapping speech requires review")
     if words[-1]["end"] > frame_count/30 + .034:
         raise ValueError("Transcript exceeds footage")
     spans = []
@@ -125,6 +127,8 @@ def semantic_cut(asset_id, frame_count, words, *, protected=(), width=1920, heig
         if any(a <= mid < b for a,b,_ in merged):
             continue
         shift = sum(b-a for a,b,_ in merged if b <= mid)/30
+        first = max([word["start"]]+[b/30 for _,b,_ in merged if b <= mid])
+        last = min([word["end"], frame_count/30]+[a/30 for a,_,_ in merged if a > mid])
         mapped.append(dict(text=word["text"], source_start=word["start"],
-                           start=round(word["start"]-shift, 3), end=round(word["end"]-shift, 3)))
+                           start=round(first-shift, 3), end=round(last-shift, 3)))
     return program, decisions, mapped

@@ -1,0 +1,188 @@
+"""Compile time-coded dialogue highlights and reference metrics into Studio operations."""
+import json
+import re
+from pydantic import BaseModel, Field, ConfigDict, model_validator
+from typing import Literal
+
+from .cards import CARDS
+from .research_director import MotionGraphicDecision, ShotPlan
+from .speech_edit import token
+
+
+class Beat(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    ms: int = Field(ge=0, le=120000)
+    kind: Literal["explain", "suspense", "reaction", "score", "price", "title", "timer"]
+    caption: str = Field(alias="copy", min_length=1, max_length=26)
+
+
+    @model_validator(mode="after")
+    def validate_value(self):
+        pattern = {"score":r"(?:100|[1-9]\d?)%", "price":r"[₹$£€]\d{1,6}",
+                   "timer":r"\d{1,2}:[0-5]\d"}.get(self.kind)
+        if not self.caption.strip() or (pattern and not re.fullmatch(pattern,self.caption)):
+            raise ValueError("Invalid timed display value")
+        return self
+
+
+class Direction(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    rhythm: list[float] = Field(min_length=1, max_length=12)
+    zone: Literal["bottom_left","bottom_right","top_left","top_right","center_lower"]
+    color: str = Field(pattern=r"^#[a-fA-F0-9]{6}$")
+    beats: list[Beat] = Field(min_length=1, max_length=8)
+
+
+def spoken_values(words):
+    """Recognize simple numeric phrases without replacing words in the transcript."""
+    small = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+    values = {k:i for i,k in enumerate(small)}
+    values.update({k:10*i for i,k in enumerate("zero ten twenty thirty forty fifty sixty seventy eighty ninety".split())})
+    for i,w in enumerate(words):
+        unit = token(w["text"])
+        if unit not in {"percent","rupees","प्रतिशत","रुपये"}:
+            continue
+        start = i
+        while start and i-start < 6 and token(words[start-1]["text"]) in {*values,"hundred","and"}:
+            start -= 1
+        keys = [token(x["text"]) for x in words[start:i]]
+        if keys and keys[0] == "and":
+            keys.pop(0)
+            start += 1
+        total = 0
+        if len(keys)>=2 and keys[1]=="hundred" and 0 < values.get(keys[0],0) < 10:
+            total = 100*values[keys[0]]
+            keys = keys[2:]
+            if keys and keys[0]=="and":
+                keys.pop(0)
+        if len(keys)==2 and values.get(keys[0],0)>=20 and 0<values.get(keys[1],0)<10:
+            total += values[keys[0]]+values[keys[1]]
+        elif len(keys)==1 and keys[0] in values:
+            total += values[keys[0]]
+        elif keys:
+            continue
+        if total and unit in ("rupees","रुपये"):
+            yield Beat(ms=round(words[start]["start"]*1000),kind="price",copy=f"₹{total}")
+        elif 0 < total <= 100:
+            yield Beat(ms=round(words[start]["start"]*1000),kind="score",copy=f"{total}%")
+
+
+def brief(words, style, title):
+    """Only selected timestamped phrases enter the operator's Studio brief."""
+    events = list(spoken_values(words))
+    keys = [token(w["text"]) for w in words]
+    for i, word in enumerate(words):
+        phrase = " ".join(keys[i:i+10])
+        key = keys[i]
+        event = None
+        if phrase.startswith(("wait for it", "रुको", "guess what")):
+            event = ("suspense", "Wait for it")
+        elif key in {"really","wow","अरे","वाह"} and (not i or keys[i-1] != key):
+            event = ("reaction", word["text"])
+        elif key in {"first","पहले","step","how"}:
+            parts = keys[i:i+5]
+            while len(" ".join(parts)) > 26 or (parts and parts[-1] in {"the", "a", "and", "to"}):
+                parts.pop()
+            if parts:
+                event = ("explain", " ".join(parts))
+        elif re.fullmatch(r"[1-9]\d?%|100%", word["text"].strip(".,।")):
+            event = ("score", word["text"].strip(".,।"))
+        elif re.fullmatch(r"[₹$£€]\d{1,6}", word["text"].strip(".,।")):
+            event = ("price", word["text"].strip(".,।"))
+        elif re.fullmatch(r"\d{1,2}:[0-5]\d", word["text"]):
+            event = ("timer", word["text"])
+        if event:
+            events.append(Beat(ms=round(word["start"]*1000), kind=event[0], copy=event[1]))
+    direction = Direction(rhythm=style["lengths"][:12], zone=style["clear_zone"],
+                          color=(style["palette"] or ["#47EAC4"])[0], beats=events[:8])
+    text = title + "\nTimed edit " + direction.model_dump_json(by_alias=True)
+    if len(text) > 600:
+        raise ValueError("Shorten the brief or select fewer dialogue events")
+    return text
+
+
+def apply_direction(plan, report, prompt, hub):
+    match = re.search(r"(?m)^Timed edit (.+)$", prompt)
+    if not match:
+        return False
+    direction = Direction.model_validate_json(match[1])
+    videos = [c for c in report.clips if c.asset_kind == "video"]
+    if len(videos) != 1 or plan.aspect_ratio != "16:9":
+        raise ValueError("Timed edits require one landscape dialogue master")
+    clip = videos[0]
+    end = clip.duration_ms
+    beats = sorted(direction.beats, key=lambda b:b.ms)
+    if end > 120000 or end < 2000 or beats[-1].ms >= end:
+        raise ValueError("Event outside dialogue master")
+    options = {"score":["stat-ring","lb-metric"], "price":["lb-price","lb-callout"],
+               "explain":["lb-infocard","lb-pointer","section-kinetic","lb-callout"],
+               "suspense":["section-reveal-mask","lb-callout"], "reaction":["bubble","lb-quote"],
+               "title":["section-kinetic","section-pill"], "timer":["stat-timer","lb-callout"]}
+    options = {k:[n for n in names if n in CARDS] for k,names in options.items()}
+    priority = sorted(range(len(beats)), key=lambda i:beats[i].kind not in ("price","score","timer","explain"))
+    chosen = []
+    for i in priority:
+        if (end-beats[i].ms >= 2000 and all(abs(beats[i].ms-beats[j].ms)>=2600 for j in chosen)
+                and len(chosen)<3):
+            chosen.append(i)
+    chosen.sort()
+    design = {}
+    if hub and chosen and hub.requests_remaining > 2:
+        props = {}
+        for i in chosen:
+            props[str(i)] = {"type":"object","additionalProperties":False,"required":["card","label","accent"],
+                "properties":{"card":{"enum":options[beats[i].kind]},
+                              "label":{"type":"string","minLength":1,"maxLength":36},
+                              "accent":{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"}}}
+        schema = {"type":"object","properties":props,"required":list(props),"additionalProperties":False}
+        result = hub.request_structured(task_kind="registry_direction", schema=schema, max_output_tokens=2200,
+            prompt="Design each numbered timed graphic. Match footage and dialogue. Use a concise factual label "
+                   "and a contrasting accent. Prefer a ring for percentages and a price tag for currency. "
+                   + json.dumps({"observed":clip.semantic_summary[:280], "motion":clip.camera_motion_class,
+                                 "style":direction.model_dump(exclude={"beats"}),
+                                 "events":{i:beats[i].model_dump() for i in chosen}}, ensure_ascii=False))
+        if result.ok and result.is_real_ai:
+            design = result.payload
+    # Only change framing at a measured scene boundary or speech event. Preserve every source frame.
+    boundaries = [0]
+    targets = sorted(set(clip.cuts_ms + [b.ms for b in beats]))
+    # Keep a reaction or suspense hold independent of graphic placement.
+    critical = [b.ms for b in beats if b.kind in ("reaction","suspense")]
+    while len(boundaries) < 24:
+        desired = boundaries[-1]+max(1800,min(7000,round(direction.rhythm[(len(boundaries)-1)%len(direction.rhythm)]*1000)))
+        choices = [t for t in targets if boundaries[-1]+1600 <= t <= end-1600]
+        if not choices:
+            break
+        near = min(choices,key=lambda t:abs(t-desired))
+        near = min([near]+[t for t in critical if t in choices and t <= near+1300])
+        boundaries.append(round(round(near*.03)*1000/30))
+    shots = []
+    for i,(a,b) in enumerate(zip(boundaries,boundaries[1:]+[end])):
+        beat = next((e for e in beats if a-17 <= e.ms < b-17),None)
+        kind = beat.kind if beat else ""
+        role = "hook" if i==0 else "resolve" if b==end else "hero" if kind in ("price","score") else "detail"
+        shots.append(ShotPlan(asset_id=clip.asset_id,role=role,in_ms=a,out_ms=b,
+            narrative_act={"hook":"opening","hero":"climax","resolve":"resolution"}.get(role,"development"),
+            push_in_zoom={"reaction":1.12,"suspense":1.07,"explain":1.045}.get(kind,1),
+            sfx_cue={"suspense":"riser","reaction":"pop","price":"chime"}.get(kind,"none"),
+            rationale=f"{kind or 'scene'} at {a} ms, dialogue continuity and reference rhythm"))
+    layers = []
+    for k,i in enumerate(chosen):
+        beat = beats[i]
+        look = design.get(str(i),{})
+        index = max(j for j,t in enumerate(boundaries) if t<=beat.ms+17)
+        layers.append(MotionGraphicDecision(enabled=True, registry_id=look.get("card",options[beat.kind][0]),
+            style="editorial_callout", shot_index=index, cue_ms=beat.ms, headline=beat.caption,
+            placement=["opening_beat","mid_callout","climax_accent"][k], safe_zone=direction.zone,
+            subline=look.get("label",beat.kind.title()), accent_hex=look.get("accent",direction.color),
+            rationale=("AI" if look else "Local")+" design at transcript "+str(beat.ms)+" ms"))
+    plan.shots, plan.motion_layers = shots, layers
+    plan.motion_graphics = layers[0] if layers else MotionGraphicDecision()
+    plan.audio.beat_sync_cuts = False
+    plan.audio.preserve_original_audio = True
+    plan.audio.use_contextual_foley = True
+    plan.audio.use_licensed_music = False
+    plan.target_duration_s = end/1000
+    plan.timed_dialogue = True
+    plan.research_reference_principle = "Reference lengths in seconds "+str(direction.rhythm)
+    return True

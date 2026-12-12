@@ -487,7 +487,8 @@ def execute_autonomous_plan(
     engines.extend(["pyloudnorm_r128", "librosa_beats"])
     beats_s = audio_rep.get("beats_s", [])
 
-    aligned_durs_ms = _snap_durations_to_beats(plan, beats_s)
+    aligned_durs_ms = ([s.out_ms-s.in_ms for s in plan.shots] if plan.timed_dialogue
+                       else _snap_durations_to_beats(plan, beats_s))
     exact_timeline_ms = sum(aligned_durs_ms) - sum(
         (s.transition_ms if s.transition_in not in ("CrossZoom", "DirectionalWarp", "custom_glsl") else 0)
         for s in plan.shots[1:]
@@ -571,9 +572,11 @@ def execute_autonomous_plan(
         shot_safe_zone = layer_dec.safe_zone if reuse_plates else (target_clip.cleanest_overlay_zone or layer_dec.safe_zone)
         target_anchor = tuple(target_clip.tracked_anchor_norm[0]) if target_clip.tracked_anchor_norm else None
         target_dur_s = max(1.6, min(2.4, aligned_durs_ms[target_idx] / 1000.0 - 0.12))
+        if layer_dec.cue_ms is not None:
+            target_dur_s = min(2.4, (exact_timeline_ms-layer_dec.cue_ms)/1000)
         reused = reuse_by_key.get((layer_dec.placement, layer_dec.style, layer_dec.headline, shot_safe_zone))
         if reused is not None and reused.duration_ms == round(target_dur_s * 1000):
-            plate_start = shot_starts_ms[target_idx] + (120 if l_idx == 0 else 80)
+            plate_start = layer_dec.cue_ms if layer_dec.cue_ms is not None else shot_starts_ms[target_idx] + (120 if l_idx == 0 else 80)
             motion_plates.append(
                 PreparedMotionPlate(
                     component_id=reused.component_id,
@@ -629,7 +632,7 @@ def execute_autonomous_plan(
         if ares.ok and ares.artifact_path is not None:
             if ares.ai_authored:
                 ai_authored_budget -= 1
-            plate_start = shot_starts_ms[target_idx] + (120 if l_idx == 0 else 80)
+            plate_start = layer_dec.cue_ms if layer_dec.cue_ms is not None else shot_starts_ms[target_idx] + (120 if l_idx == 0 else 80)
             motion_plates.append(
                 PreparedMotionPlate(
                     component_id=ares.component_id,

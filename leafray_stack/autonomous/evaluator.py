@@ -237,41 +237,12 @@ print(json.dumps({
 
 
 def _eval_schema(duration_s: float) -> dict[str, Any]:
-    return {
-        "type": "object",
-        "properties": {
-            "overall_score": {"type": "integer", "minimum": 0, "maximum": 100},
-            "dimension_scores": {
-                "type": "object",
-                "properties": {
-                    "narrative_and_hook_craft": {"type": "integer"},
-                    "pacing_and_rhythm_contribution": {"type": "integer"},
-                    "editorial_visual_craft": {"type": "integer"},
-                    "typography_and_graphic_integration": {"type": "integer"},
-                    "audiovisual_and_sfx_sync": {"type": "integer"},
-                    "concept_and_reference_alignment": {"type": "integer"},
-                },
-            },
-            "observations": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": 3,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "timestamp_s": {"type": "number", "minimum": 0, "maximum": duration_s},
-                        "area": {"type": "string"},
-                        "finding": {"type": "string", "minLength": 8, "maxLength": 160},
-                    },
-                    "required": ["timestamp_s", "area", "finding"],
-                },
-            },
-            "critique_summary": {"type": "string", "minLength": 12, "maxLength": 260},
-            "weaknesses": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 140}},
-            "recommended_refinement": {"type": "string", "enum": list(ALLOWED_REFINEMENTS)},
-        },
-        "required": ["overall_score", "critique_summary", "observations", "weaknesses", "recommended_refinement"],
-    }
+    return {"type":"object", "additionalProperties":False, "properties":{
+        "score":{"type":"integer","minimum":0,"maximum":100},
+        "second":{"type":"number","minimum":0,"maximum":duration_s},
+        "finding":{"type":"string","minLength":8,"maxLength":220},
+        "fix":{"enum":list(ALLOWED_REFINEMENTS)},
+    }, "required":["score","second","finding","fix"]}
 
 
 def _compute_editorial_contribution(plan: AutonomousProductionPlan, tech: dict[str, Any]) -> dict[str, Any]:
@@ -495,10 +466,13 @@ def evaluate_rendered_video(
             f"avg_motion={tech.get('avg_frame_motion_diff')}, LUFS={tech['integrated_lufs']}, peak={tech['true_peak_dbtp']} dBTP, frozen_gaps={tech['frozen_gaps_count']}.\n"
             "Consider narrative, audience, emotion, composition, color, type, pacing, effects and sound. "
             "Choose one executable remedy or none. Put the affected moment first. "
-            "Give one to three concise time-coded observations and at most four actionable weaknesses. "
+            "Return only score, second, finding, fix. State one visible problem at that second. "
             "Keep all timestamps within the video and use only visible or measured evidence.\n"
             "Do NOT hand out 90+ scores lightly; only genuine broadcast-grade multi-layer storytelling earns 86+."
         )
+        if getattr(plan, "timed_dialogue", False):
+            prompt += (" Speech timing is locked. Prefer remove_distracting_effects, soften_vignette, "
+                       "lift_exposure_and_lut, upgrade_color_and_optical or none.")
         audio_list = [audio_prev] if tech.get("audio_preview_ready") and audio_prev.is_file() else None
         res = ai_hub.request_structured(
             task_kind="multimodal_creative_evaluation",
@@ -513,29 +487,17 @@ def evaluate_rendered_video(
             max_output_tokens=1600,
             temperature=0.2,
         )
-        if res.ok and res.is_real_ai and res.payload:
+        from jsonschema import Draft202012Validator
+        if (res.ok and res.is_real_ai and res.payload and
+                Draft202012Validator(_eval_schema(float(tech["duration_s"]))).is_valid(res.payload)):
             ai_active = True
             provider = f"{res.provider} ({res.model})"
-            raw_score = int(res.payload.get("overall_score", base_score))
-            summary = str(res.payload.get("critique_summary") or summary)
-            weaknesses = [str(w) for w in (res.payload.get("weaknesses") or weaknesses)][:6]
-            cand_fix = str(res.payload.get("recommended_refinement") or "none")
-            if cand_fix in ALLOWED_REFINEMENTS:
-                rec_fix = cand_fix
-            raw_dims = res.payload.get("dimension_scores") or {}
-            if isinstance(raw_dims, dict):
-                dim_scores = {
-                    str(k): max(0, min(100, int(v)))
-                    for k, v in raw_dims.items()
-                    if isinstance(v, (int, float))
-                }
-            for obs in (res.payload.get("observations") or [])[:8]:
-                if isinstance(obs, dict) and "finding" in obs:
-                    observations.append({
-                        "timestamp_s": round(float(obs.get("timestamp_s", 0.0)), 2),
-                        "area": str(obs.get("area") or "editorial")[:48],
-                        "finding": str(obs.get("finding") or "")[:200],
-                    })
+            raw_score = int(res.payload["score"])
+            summary = res.payload["finding"]
+            rec_fix = res.payload["fix"]
+            observations.append(dict(timestamp_s=round(res.payload["second"], 3), area="editorial", finding=summary))
+            if rec_fix != "none":
+                weaknesses.append(summary)
             base_score, weaknesses, rec_fix, cal_notes = _calibrate_editorial_score(
                 raw_score=raw_score,
                 dim_scores=dim_scores,
@@ -580,6 +542,9 @@ def apply_bounded_refinement(
 ) -> tuple[AutonomousProductionPlan, bool]:
     """Apply structural within-project editorial refinement (zero cross-project RSI)."""
     fix = eval_report.recommended_refinement
+    if plan.timed_dialogue and fix in {"trim_tail_tighter","replace_weak_window","tighten_pacing_and_recut",
+                                       "reorder_story_arc","enhance_sfx_and_jl_bridges"}:
+        return plan, False
     updated = plan.model_copy(deep=True)
     if fix in ("tighten_pacing_and_recut", "trim_tail_tighter", "replace_weak_window"):
         # Joining a forward overlap avoids replaying action. Preserve reverse
