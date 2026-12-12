@@ -58,6 +58,9 @@ $python = 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe'
 - **VERIFIED** Four OpenRouter task scopes, no other endpoints, no denied operations and no Codex or Antigravity runtime inference. Vision and direction passed. Both review responses were incomplete. The worker retained pending creative acceptance.
 - **BLOCKED** After increasing review capacity to 3800 tokens and bounding observations to the render duration, the live reviewer returned HTTP 429. See D:\LeafRayData\temp\leafray-v08-qc-receipt.json. Resume on an approved synthetic fixture when free quota permits. Seven V08 tests passed including the mocked review budget and timestamp rejection. Nine Assignment 07 and four launcher tests also passed.
 
+- **VERIFIED** Review budget e1afad2 and delivery 96bdd62. The draft now checks the render revision hash, derives chapter suggestions from matched cuts and shows audience guidance separately. Inspect suggested titles and timestamps before use. Current web research for SEO is still missing.
+- **VERIFIED** Review now decodes every frame but converts only measurement and sheet samples to BGR. A 60-frame synthetic clip with a single white final frame verified all 60 decoded frames, 15 luma samples and a white last tile following a black tile. Nine V08 tests passed.
+
 ## Operator acceptance
 
 Run `.\Start-LeafRay.ps1` from this worktree. In Studio, create or select a dedicated project with the five hash-verified assets under `D:\LeafRayData\production_evolution\benchmark_001\raw`. Select AI Auto Director and enter exactly **Use this raw footage and edit the video.** Use OpenRouter only if these assets and prompt are approved for that external route. Click Create, review the final video, and compare it to the accepted baseline before promotion. Use **Prepare Thumbnail and Metadata** on the final delivery page. Existing versions and source media stay in place.

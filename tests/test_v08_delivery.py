@@ -1,6 +1,7 @@
 """Inspect a real sandboxed thumbnail from a completed synthetic final export."""
 
 import asyncio
+import json
 from base64 import b64decode
 from hashlib import sha256
 from pathlib import Path
@@ -10,6 +11,7 @@ import unittest
 
 from PySide6.QtGui import QImage
 
+from leafray_stack.autonomous.evaluator import _TECH_AND_FILMSTRIP_SCRIPT, PY_ENV_PYTHON
 from leafray_worker.application_controller import ApplicationController, ApplicationEditRequest
 from leafray_worker.decoder import BIN
 from leafray_worker.errors import WorkerError
@@ -76,3 +78,30 @@ class V08DeliveryTests(unittest.TestCase):
         self.assertEqual(_metadata("Custom", plan, 29, "", spec)["chapters"], [])
         clips[1]["asset_id"] = "other"
         self.assertEqual(_metadata("Custom", plan, 40, "", spec)["chapters"], [])
+
+    @unittest.skipUnless(PY_ENV_PYTHON.is_file(), "Optional AG-02 environment unavailable")
+    def test_review_sheet_includes_the_final_frame_and_counts_every_frame(self):
+        with TemporaryDirectory(dir=r"D:\LeafRayData\temp", prefix="v08-grid-") as folder:
+            root = Path(folder)
+            video = root / "sample.mp4"
+            subprocess.run([
+                str(BIN / "ffmpeg.exe"), "-v", "error", "-f", "lavfi", "-i",
+                "color=black:s=320x180:r=30:d=2", "-vf", "drawbox=color=white:t=fill:enable='eq(n,59)'",
+                "-c:v", "libx264", str(video),
+            ], check=True, timeout=30)
+            sheet = root / "review.jpg"
+            config = root / "cfg.json"
+            config.write_text(json.dumps({
+                "video_path": str(video), "sheet_path": str(sheet), "audio_preview_wav": str(root / "audio.wav")
+            }), encoding="utf8")
+            proc = subprocess.run([
+                str(PY_ENV_PYTHON), "-B", "-c", _TECH_AND_FILMSTRIP_SCRIPT, str(config),
+                str(Path(__file__).resolve().parents[1]),
+            ], capture_output=True, check=True, timeout=90)
+            report = json.loads(proc.stdout)
+            self.assertEqual(report["frame_count"], 60)
+            self.assertEqual(report["luma_samples_count"], 15)
+            grid = QImage(str(sheet))
+            self.assertFalse(grid.isNull())
+            self.assertGreater(grid.pixelColor(1260, 505).lightness(), 240)
+            self.assertLess(grid.pixelColor(900, 505).lightness(), 16)

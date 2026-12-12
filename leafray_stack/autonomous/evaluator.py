@@ -123,8 +123,14 @@ if total_est <= 0 and container.duration:
 target_indices = sorted({min(max(0, total_est - 1), int(round(i * max(1, total_est - 1) / 11))) for i in range(12)})
 
 for frame in container.decode(video=0):
+    # Decode every frame, but only convert sampled frames. Interleaving a second
+    # sampling grid here would crowd the ending out of the twelve-tile sheet.
+    tile_needed = frame_count in target_indices
+    if not tile_needed and frame_count % 4:
+        frame_count += 1
+        continue
     arr_bgr = frame.to_ndarray(format="bgr24")
-    if frame_count in target_indices or (len(sampled_for_grid) < 12 and frame_count % max(1, total_est // 12) == 0):
+    if tile_needed:
         ts_s = float(frame.pts * vstream.time_base) if frame.pts is not None else (frame_count / float(vstream.average_rate or 30))
         tile = cv2.resize(arr_bgr, (360, max(2, int(round(arr_bgr.shape[0] * 360 / arr_bgr.shape[1])))), interpolation=cv2.INTER_AREA)
         cv2.rectangle(tile, (0, 0), (360, 22), (10, 12, 16), -1)
