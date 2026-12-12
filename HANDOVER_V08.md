@@ -63,6 +63,10 @@ $python = 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe'
 
 - **VERIFIED** Contact sheet fix b95dc06 and launcher ac9a4b2. Start-LeafRay.cmd -Check passed, including jsonschema and the sandboxed probe. The Qt delivery test edited a title and saved a private local JSON draft with the video and thumbnail hashes. Save Draft and Save Thumbnail both require new destinations. This creates no upload permission.
 
+## Regression results
+
+**VERIFIED** Private draft checkpoint 9eb8137. Nine V08 tests passed in 12.662 seconds. The initial broader run had 116 passes, three failures and one skip across 120 tests in 1224.412 seconds. Two jobs were still running at the test deadlines and the loaded discovery test expected an obsolete CapCut version. Windows denied symlink creation (1314). The isolated rerun of all three affected tests passed in 397.371 seconds with original timeouts, including both Studio orientations, hash-checked export, installed CapCut discovery and offline recovery. The full suite has not been repeated on the final commit. Local logs are D:\LeafRayData\temp\leafray-v08-regressions.log and D:\LeafRayData\temp\v08-rerun.log.
+
 ## Operator acceptance
 
 Double-click `Start-LeafRay.cmd` in the V08 checkout or run `.\Start-LeafRay.ps1` there. In Studio, create or select a dedicated project with the five hash-verified assets under `D:\LeafRayData\production_evolution\benchmark_001\raw`. Select AI Auto Director and enter exactly **Use this raw footage and edit the video.** Use OpenRouter only if these assets and prompt are approved for that external route. Click Create, review the final video, and compare it to the accepted baseline before promotion. Use **Prepare Thumbnail and Metadata** on the final delivery page. Existing versions and source media stay in place.

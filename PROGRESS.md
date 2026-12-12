@@ -52,3 +52,7 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## V08 desktop increment · 2026-12-11
 
 **VERIFIED** V08 checks the installed Windows environment, production runs independently of development agents, and the worker prepares a thumbnail plus metadata draft from a verified final export. Live OpenRouter image inference passed on a synthetic fixture. Operator benchmark acceptance remains **UNVERIFIED**. [V08 handover](HANDOVER_V08.md)
+
+## V08 follow-up
+
+**VERIFIED** Studio rendered a synthetic 1080p video in 187 seconds with independent OpenRouter vision and direction. The selected correction scored 74 locally versus 70 for the original. Final-frame review coverage, private local draft export, and the double-click launcher passed focused checks. All three initial regression failures passed on rerun. **BLOCKED** Live AI critic revalidation returned HTTP 429. Operator benchmark acceptance is pending. [Evidence and continuation](HANDOVER_V08.md)
