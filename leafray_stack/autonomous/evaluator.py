@@ -480,6 +480,7 @@ def evaluate_rendered_video(
         prompt = (
             "You are LeafRay's Hostile Senior Post-Production Supervisor & Quality Critic.\n"
             "Do NOT praise source footage beauty or basic H.264/AAC encoding! Score ONLY actual EDITORIAL CONTRIBUTION vs raw clips.\n"
+            "Each tile is a full frame. Do not mistake the timestamp header or waveform for letterboxing. "
             "Inspect the attached 12-panel 4x3 chronological contact sheet ([CUT] labels mark cut frames, bottom bar shows audio waveform, cut lines, and music beats) and compressed audio mix when present.\n"
             f"Concept: {plan.creative_concept}\n"
             f"Reference Principle: {getattr(plan, 'research_reference_principle', '')}\n"
@@ -574,10 +575,32 @@ def apply_bounded_refinement(
 ) -> tuple[AutonomousProductionPlan, bool]:
     """Apply structural within-project editorial refinement (zero cross-project RSI)."""
     fix = eval_report.recommended_refinement
+    updated = plan.model_copy(deep=True)
+    if fix in ("tighten_pacing_and_recut", "trim_tail_tighter", "replace_weak_window"):
+        # Joining a forward overlap avoids replaying action. Preserve reverse
+        # jumps, explicit transitions, distinct assets and deliberate speed changes.
+        merged = []
+        remap = {}
+        for i, shot in enumerate(updated.shots):
+            prev = merged[-1] if merged else None
+            if (prev and prev.asset_id == shot.asset_id and shot.transition_in == "hard_cut"
+                    and prev.in_ms < shot.in_ms <= prev.out_ms - 250 and shot.out_ms > prev.out_ms
+                    and prev.speed_factor == shot.speed_factor and shot.out_ms - prev.in_ms <= 7000):
+                prev.out_ms = shot.out_ms
+            else:
+                merged.append(shot)
+            remap[i] = len(merged)-1
+        if len(merged) < len(updated.shots):
+            updated.shots = merged
+            for layer in updated.motion_layers:
+                if layer.shot_index in remap:
+                    layer.shot_index = remap[layer.shot_index]
+            updated.target_duration_s = min(120, max(.5, sum(
+                (s.out_ms-s.in_ms)/s.speed_factor-s.transition_ms for s in merged) / 1000))
+            updated.planning_notes.append("Joined overlapping source ranges to remove repeated action.")
+            return updated, True
     if fix == "none":
         return plan, False
-
-    updated = plan.model_copy(deep=True)
     if fix in ("replace_weak_window", "remove_distracting_effects"):
         if not eval_report.observations:
             return plan, False

@@ -566,7 +566,7 @@ def execute_autonomous_plan(
 
         target_shot = plan.shots[target_idx]
         target_clip = by_id[target_shot.asset_id]
-        shot_safe_zone = target_clip.cleanest_overlay_zone or layer_dec.safe_zone
+        shot_safe_zone = layer_dec.safe_zone if reuse_plates else (target_clip.cleanest_overlay_zone or layer_dec.safe_zone)
         target_anchor = tuple(target_clip.tracked_anchor_norm[0]) if target_clip.tracked_anchor_norm else None
         target_dur_s = max(1.6, min(2.4, aligned_durs_ms[target_idx] / 1000.0 - 0.12))
         reused = reuse_by_key.get((layer_dec.placement, layer_dec.style, layer_dec.headline, shot_safe_zone))

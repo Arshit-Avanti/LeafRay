@@ -98,8 +98,13 @@ def _is_zero_price(value: object) -> bool:
         return False
 
 
+_NEMOTRON = "nvidia/nemotron-3.5-super-vl:free"
+
+
 class OpenRouterPlanner:
     def __init__(self, model=None):
+        if model not in (None, _OPENROUTER.model, _NEMOTRON):
+            raise PlannerUnavailable("planner_model_unavailable")
         self.model = model or _OPENROUTER.model
         self.served_by = ""
         self.units = 0

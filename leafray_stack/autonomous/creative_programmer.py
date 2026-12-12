@@ -290,7 +290,7 @@ def _synthesize_fallback_html(spec: CreativeAuthorSpec) -> tuple[str, str]:
   .stage {{ position: absolute; inset: 0; display: flex; align-items: {items}; justify-content: {justify}; padding: 68px 84px; }}
   .plate {{ padding: 18px 26px; border-left: 3px solid {accent}; background: linear-gradient(95deg, rgba(12,15,20,0.72), rgba(12,15,20,0.68)); max-width: {int(w * 0.62)}px; }}
   .eyebrow {{ font-family: 'JetBrains Mono', monospace; font-size: 13px; letter-spacing: 0.22em; color: {accent}; text-transform: uppercase; }}
-  .headline {{ font-family: 'Syne', sans-serif; font-weight: 700; font-size: {50 if not is_portrait else 40}px; color: #FAF8F4; line-height: 1.06; margin-top: 4px; }}
+  .headline {{ font-family: 'Syne', sans-serif; font-weight: 700; font-size: {62 if not is_portrait else 46}px; color: #FAF8F4; line-height: 1.06; margin-top: 4px; }}
   .subline {{ font-size: 16px; color: rgba(250,248,244,0.85); margin-top: 6px; }}
   .rule {{ width: 180px; height: 2px; margin-top: 10px; background: {accent}; transform-origin: left center; }}
 </style></head>

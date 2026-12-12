@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 
 from leafray_stack.autonomous.ai_provider import AIProviderResult
 
-from .application_planning import OpenRouterPlanner, PlannerUnavailable, _OPENROUTER
+from .application_planning import OpenRouterPlanner, PlannerUnavailable, _NEMOTRON
 from .errors import WorkerError
 from .local_files import locked_reader
 from .production_runtime import openrouter_transport
@@ -22,7 +22,6 @@ from .production_runtime import openrouter_transport
 # Only successful, schema-checked project-specific visual reports. No images or credentials.
 _vision_cache = OrderedDict()
 _cache_lock = Lock()
-_REVIEW_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 
 
 class ProductionCreativeRouter:
@@ -43,9 +42,10 @@ class ProductionCreativeRouter:
         self._clients = [self._client]
         self._sources = sorted((source_hashes or {}).items())
         if self._sources:
-            self._clients.append(OpenRouterPlanner(_REVIEW_MODEL))
+            self._clients.append(OpenRouterPlanner(_NEMOTRON))
         self._blocked = set()
         self._attempts = 0
+        self._failed_tasks = set()
         self.event_log: list[dict] = []
 
     @property
@@ -105,11 +105,12 @@ class ProductionCreativeRouter:
             {"role": "system", "content": instructions},
             {"role": "user", "content": [{"type": "text", "text": text}, *images] if images else text},
         ]
-        # Prefer the faster qualified visual route for analysis, a separate reviewer for both renders.
-        clients = self._clients[::-1] if review else self._clients
+        # Nemotron passed image recognition but truncated its long review. Prefer
+        # Muse for structured direction and scoring, Nemotron for short visual reports.
+        clients = self._clients[::-1] if task_kind == "multimodal_footage_understanding" else self._clients
         error = "production_api_budget_or_task"
         for client in clients:
-            if client in self._blocked or self._remaining_seconds() < 22:
+            if client in self._blocked or (client, task_kind) in self._failed_tasks or self._remaining_seconds() < 22:
                 continue
             if self.requests_remaining <= (max(0, reserve - 1) if review else reserve):
                 break
@@ -135,6 +136,8 @@ class ProductionCreativeRouter:
                 error = ""
             except PlannerUnavailable as exc:
                 error = str(exc)
+                if error in {"production_api_schema_mismatch", "planner_response_incomplete", "planner_output_invalid"}:
+                    self._failed_tasks.add((client, task_kind))
                 if error.startswith(("planner_free_tier", "planner_credential", "planner_reported_cost",
                                      "planner_returned_different_model", "planner_http_401", "planner_http_402",
                                      "planner_http_403")):
@@ -148,7 +151,7 @@ class ProductionCreativeRouter:
             self.event_log.append({
                 "provider": "openrouter", "model": client.model, "served_by": client.served_by,
                 "task_kind": task_kind, "ok": not error, "latency_ms": latency,
-                "tokens": client.units, "visual_input": bool(images), "inference": not error,
+                "tokens": client.units, "visual_input": bool(images), "inference": bool(client.units) or not error,
                 "status": error or "validated",
             })
             if not error:

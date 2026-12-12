@@ -49,6 +49,6 @@ class StudioCreativeTests(unittest.TestCase):
                                 for c in qc["source_evidence"]))
             self.assertTrue(any("SplitText" in e for e in qc["engines_executed"]))
             self.assertIn("strict_decode", result["validation"])
-            self.assertEqual(result["application_control_runtime"]["denied"], 0)
+            self.assertEqual(result["production_runtime"]["denied"], 0)
         finally:
             _close_window(win, app)
