@@ -30,6 +30,8 @@ ALLOWED_REFINEMENTS = (
     "none",
     "lift_exposure_and_lut",
     "trim_tail_tighter",
+    "replace_weak_window",
+    "remove_distracting_effects",
     "soften_vignette",
     "reposition_overlay_safe_zone",
     "tighten_pacing_and_recut",
@@ -121,6 +123,17 @@ if total_est <= 0 and container.duration:
 
 # Capture 12 chronological frames evenly spaced across duration
 target_indices = sorted({min(max(0, total_est - 1), int(round(i * max(1, total_est - 1) / 11))) for i in range(12)})
+
+# Preserve the opening and ending while inspecting both sides of up to three cuts.
+if total_est >= 12 and cut_times_s:
+    fps = float(vstream.average_rate or 30)
+    pairs = {round(t * fps) + d for t in cut_times_s[1:4] for d in (-2, 2)}
+    anchors = {0, total_est - 1} | {i for i in pairs if 0 <= i < total_est}
+    for _ in range(12 - len(anchors)):
+        ordered = sorted(anchors)
+        a, b = max(zip(ordered, ordered[1:]), key=lambda ab: ab[1]-ab[0])
+        anchors.add((a+b)//2)
+    target_indices = sorted(anchors)
 
 for frame in container.decode(video=0):
     # Decode every frame, but only convert sampled frames. Interleaving a second
@@ -339,9 +352,9 @@ def _calibrate_editorial_score(
             score = 82
             cal_notes.append(f"Capped <=82 because {len(low_dims)} rubric dimensions scored <74: {', '.join(low_dims)}.")
 
-    # Anti-rubber-stamp check against minimal 1:1 raw slideshow playback
+    # Respect a deliberate single take when the reviewer supplies evidence.
     if (
-        contrib["edit_shot_count"] <= contrib["unique_visual_sources"]
+        not observations and contrib["edit_shot_count"] <= contrib["unique_visual_sources"]
         and contrib["motion_plates_active"] == 0
         and contrib["sfx_cues_scheduled"] == 0
         and contrib["dynamic_zoom_or_speed_shots"] == 0
@@ -356,9 +369,9 @@ def _calibrate_editorial_score(
             out_fix = "tighten_pacing_and_recut"
 
     # Guard against unsupported 90+ claims lacking high multi-technique craft or concrete observations
-    if score >= 90 and (contrib["editorial_techniques_count"] < 4 or not observations):
+    if score >= 90 and not observations:
         score = min(score, 84)
-        cal_notes.append("Capped <90: exceptional rating requires >=4 active editorial techniques and time-coded observations.")
+        cal_notes.append("Capped <90: exceptional rating requires time-coded observations.")
 
     luma_count = int(tech.get("luma_samples_count", 0) or 0)
     frozen_cnt = int(tech.get("frozen_gaps_count", 0) or 0)
@@ -451,8 +464,7 @@ def evaluate_rendered_video(
         weaknesses.append("Excessive near-black frames detected.")
     if tech["frozen_gaps_count"] > 4:
         weaknesses.append("Static low-motion intervals detected.")
-    if contrib["edit_shot_count"] <= contrib["unique_visual_sources"] and contrib["unique_visual_sources"] >= 2:
-        weaknesses.append("Sequential 1-shot-per-source pacing underutilizes secondary moments.")
+
 
     rec_fix = (
         "lift_exposure_and_lut" if tech["mean_luma"] < 0.22
@@ -475,6 +487,8 @@ def evaluate_rendered_video(
             f"Measured Editorial Contribution vs Raw Sources:\n{json.dumps(contrib)}\n"
             f"Measured QC Telemetry: duration={tech['duration_s']}s, luma={tech['mean_luma']}, "
             f"avg_motion={tech.get('avg_frame_motion_diff')}, LUFS={tech['integrated_lufs']}, peak={tech['true_peak_dbtp']} dBTP, frozen_gaps={tech['frozen_gaps_count']}.\n"
+            "Consider narrative, audience, emotion, composition, color, type, pacing, effects and sound. "
+            "Choose one executable remedy or none. Put the affected moment first. "
             "Give one to three concise time-coded observations and at most four actionable weaknesses. "
             "Keep all timestamps within the video and use only visible or measured evidence.\n"
             "Do NOT hand out 90+ scores lightly; only genuine broadcast-grade multi-layer storytelling earns 86+."
@@ -560,10 +574,37 @@ def apply_bounded_refinement(
 ) -> tuple[AutonomousProductionPlan, bool]:
     """Apply structural within-project editorial refinement (zero cross-project RSI)."""
     fix = eval_report.recommended_refinement
-    if fix == "none" and eval_report.overall_score >= 88 and eval_report.technical_passed:
+    if fix == "none":
         return plan, False
 
     updated = plan.model_copy(deep=True)
+    if fix in ("replace_weak_window", "remove_distracting_effects"):
+        if not eval_report.observations:
+            return plan, False
+        target = float(eval_report.observations[0]["timestamp_s"]) * 1000
+        cursor = 0.0
+        for index, shot in enumerate(updated.shots):
+            cursor += (shot.out_ms-shot.in_ms)/shot.speed_factor - shot.transition_ms
+            if cursor > target:
+                break
+        if fix == "remove_distracting_effects":
+            shot.effects = []
+            shot.transition_in, shot.transition_ms, shot.sfx_cue = "hard_cut", 0, "none"
+            shot.push_in_zoom = 1.0
+        else:
+            clip = next((c for c in getattr(footage_report, "clips", []) if c.asset_id == shot.asset_id), None)
+            alternatives = [w for w in getattr(clip, "best_windows", []) if w.is_usable and w.duration_ms >= 1500
+                            and all(w.end_ms <= s.in_ms or w.start_ms >= s.out_ms for s in updated.shots
+                                    if s.asset_id == shot.asset_id)]
+            if not alternatives:
+                return plan, False
+            best = max(alternatives, key=lambda w: w.quality_score)
+            span = min(best.duration_ms, shot.out_ms-shot.in_ms)
+            shot.in_ms, shot.out_ms = best.start_ms, best.start_ms + span
+        if updated == plan:
+            return plan, False
+        updated.planning_notes.append(f"{fix} at {target:.0f} ms on shot {index+1}")
+        return updated, True
     if fix == "lift_exposure_and_lut":
         updated.color.lut_intensity = max(0.28, updated.color.lut_intensity - 0.12)
         updated.color.contrast_boost = max(1.00, updated.color.contrast_boost - 0.02)
@@ -677,49 +718,16 @@ def apply_bounded_refinement(
         updated.planning_notes.append("Refinement: activated J/L audio bridges and transition SFX punctuation.")
         return updated, True
 
-    if fix == "tighten_pacing_and_recut" or eval_report.overall_score < 88:
-        new_shots: list[ShotPlan] = []
-        changed = False
-        for i, s in enumerate(updated.shots):
-            span = s.out_ms - s.in_ms
-            if span >= 3200 and len(new_shots) + 1 < 12:
-                mid = s.in_ms + span // 2
-                s1 = s.model_copy(
-                    update={
-                        "out_ms": max(s.in_ms + 1350, mid - 120),
-                        "push_in_zoom": max(s.push_in_zoom, 1.08),
-                    }
-                )
-                s2 = s.model_copy(
-                    update={
-                        "in_ms": mid,
-                        "role": "detail" if s.role in ("establish", "hook") else s.role,
-                        "push_in_zoom": min(1.16, max(1.10, s.push_in_zoom + 0.04)) if i % 2 == 0 else 0.94,
-                        "transition_in": "whip_pan_left" if i % 3 == 0 else ("smoothleft" if i % 2 == 0 else "hard_cut"),
-                        "transition_ms": 260 if (i % 3 == 0 or i % 2 == 0) else 0,
-                        "sfx_cue": "whoosh" if i % 2 == 0 else "pop",
-                        "audio_bridge": "j_cut" if i % 2 == 1 else "l_cut",
-                    }
-                )
-                new_shots.extend([s1, s2])
-                changed = True
-            else:
-                if abs(s.push_in_zoom - 1.0) <= 0.015:
-                    s.push_in_zoom = 1.07 if i % 2 == 0 else 0.95
-                    changed = True
-                if i > 0 and s.transition_in == "hard_cut" and span >= 2000:
-                    s.transition_in = "smoothleft"
-                    s.transition_ms = 260
-                    s.sfx_cue = "whoosh"
-                    changed = True
-                if i > 0 and s.audio_bridge == "none":
-                    s.audio_bridge = "j_cut" if i % 2 == 1 else "l_cut"
-                    changed = True
-                new_shots.append(s)
-        if changed:
-            updated.shots = new_shots[:14]
-            updated.audio.use_contextual_foley = True
-            updated.planning_notes.append(f"Refinement: tightened pacing into {len(updated.shots)} rhythmic cuts + camera motion + SFX.")
+    if fix == "tighten_pacing_and_recut":
+        # Trim one overlong silent visual without manufacturing a new transition or SFX.
+        by_id = {c.asset_id: c for c in getattr(footage_report, "clips", [])}
+        eligible = [s for s in updated.shots if s.out_ms-s.in_ms >= 2200
+                    and getattr(getattr(by_id.get(s.asset_id), "audio_telemetry", None),
+                                "audio_character", "") != "speech_or_foreground_foley"]
+        if eligible:
+            longest = max(eligible, key=lambda s: (s.out_ms-s.in_ms)/s.speed_factor)
+            longest.out_ms -= min(600, (longest.out_ms-longest.in_ms)//7)
+            updated.planning_notes.append("Trimmed a long hold while preserving the original cut order.")
             return updated, True
 
     if fix == "trim_tail_tighter":
@@ -751,17 +759,13 @@ def compare_candidates_editorial(
         and eval_b.black_frames_fraction <= eval_a.black_frames_fraction + 0.01
         and eval_b.frozen_gaps_count <= eval_a.frozen_gaps_count + 1
     )
-    contrib_a = eval_a.editorial_contribution.get("editorial_techniques_count", 0)
-    contrib_b = eval_b.editorial_contribution.get("editorial_techniques_count", 0)
-    measurably_better = (
-        (not eval_a.technical_passed and eval_b.technical_passed)
-        or eval_b.overall_score > eval_a.overall_score
-        or (
-            eval_b.overall_score == eval_a.overall_score
-            and (contrib_b > contrib_a or eval_b.black_frames_fraction < eval_a.black_frames_fraction)
-        )
-    )
-    select_b = bool(no_regression and measurably_better)
+    comparable = (eval_a.evaluator_provider == eval_b.evaluator_provider
+                  and eval_a.ai_artistic_critique_active == eval_b.ai_artistic_critique_active)
+    technical_gain = (eval_b.black_frames_fraction < eval_a.black_frames_fraction
+                      or eval_b.frozen_gaps_count < eval_a.frozen_gaps_count)
+    better = (eval_b.overall_score > eval_a.overall_score if eval_a.ai_artistic_critique_active
+              else technical_gain)
+    select_b = bool(no_regression and (not eval_a.technical_passed or (comparable and better)))
     decision = "selected_refined_reedit" if select_b else "preserved_original_no_improvement"
     evidence = {
         "original_timeline_id": original_timeline_id,
