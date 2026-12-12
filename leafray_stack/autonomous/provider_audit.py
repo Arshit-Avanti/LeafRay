@@ -332,22 +332,29 @@ def test_openai_chat(
     }
 
 
-def test_groq_audio(model_id: str = "whisper-large-v3-turbo", timeout_s: int = 25) -> dict[str, Any]:
-    """Test Groq Whisper free audio transcription on a synthetic 1.0s silent WAV."""
+def test_groq_audio(model_id: str = "whisper-large-v3-turbo", timeout_s: int = 25, *,
+                    synthetic_clip: bytes | None = None, free_plan_confirmed=False,
+                    transfer_authorized=False) -> dict[str, Any]:
+    """The existing silence test or a separately approved synthetic speech fixture."""
+    speech = synthetic_clip is not None
+    if speech:
+        from hashlib import sha256
+        if (free_plan_confirmed is not True or transfer_authorized is not True
+                or model_id != "whisper-large-v3-turbo"
+                or sha256(synthetic_clip).hexdigest() != "854248479a724e5f4045bc6e3e4d2d109a2a22fb54c4d2c6f780eaacce197742"):
+            raise PermissionError("Unapproved audio or account")
     key = read_gemini_credential("LeafRay/Groq")
     if not key:
         return {"ok": False, "error": "missing_credential"}
-    wav_bytes = _synthetic_wav_bytes()
+    wav_bytes = synthetic_clip if speech else _synthetic_wav_bytes()
     boundary = "----LeafRayBoundary7d9f2a"
-    body = (
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="model"\r\n\r\n{model_id}\r\n'
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="response_format"\r\n\r\njson\r\n'
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="file"; filename="probe.wav"\r\n'
-        f"Content-Type: audio/wav\r\n\r\n"
-    ).encode("utf-8") + wav_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    fields = {"model": model_id, "response_format": "json"}
+    if speech:
+        fields.update({"response_format": "verbose_json", "timestamp_granularities[]": "word", "language": "hi"})
+    header = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+                     for name, value in fields.items())
+    body = (header + f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="probe.wav"\r\n'
+            'Content-Type: audio/wav\r\n\r\n').encode() + wav_bytes + f"\r\n--{boundary}--\r\n".encode()
 
     code, data, hdrs, lat, err = _http_json(
         PROVIDER_ENDPOINTS["LeafRay/Groq"]["audio_url"],
@@ -360,6 +367,7 @@ def test_groq_audio(model_id: str = "whisper-large-v3-turbo", timeout_s: int = 2
         timeout_s=timeout_s,
     )
     return {
+        **({"words": data.get("words", [])} if speech and code == 200 else {}),
         "target": "LeafRay/Groq",
         "model": model_id,
         "ok": code == 200,
