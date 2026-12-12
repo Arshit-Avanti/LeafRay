@@ -388,6 +388,7 @@ for item in spec["assets"]:
     mid_frame = None
     lk_pts = None
     tracked_norm = []
+    type_zones = {}
     zone_votes = {}
     warmth_vals = []
     flow_vec_sum = [0.0, 0.0]
@@ -415,6 +416,16 @@ for item in spec["assets"]:
         luma = float(gray.mean() / 255.0)
         cstd = float(gray.std() / 255.0)
         warmth_vals.append(float((small[...,2].mean() - small[...,0].mean()) / 255.0))
+        # Candidate text rows: clusters of small aligned glyph-like contours.
+        glyphs = {}
+        for contour in cv2.findContours(cv2.Canny(gray, 65, 145), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            x,y,w,h = cv2.boundingRect(contour)
+            if 2 <= w <= 19 and 3 <= h <= 18:
+                key = (round((y+h)/5), "left" if x < sw/2 else "right")
+                glyphs[key] = glyphs.get(key, 0)+1
+        if glyphs and max(glyphs.values()) >= 4:
+            row, side = max(glyphs, key=glyphs.get)
+            type_zones[ts_ms] = ("top_" if row*5 < sh/2 else "bottom_")+side
         z = cleanest_corner_zone(gray)
         zone_votes[z] = zone_votes.get(z, 0) + 1
 
@@ -469,7 +480,7 @@ for item in spec["assets"]:
             strip_tiles.append(labeled)
     cap.release()
 
-    info["samples"] = [{"ms": int(t), "motion": round(float(m),2), "luma": round(float(l),3),
+    info["samples"] = [{"ms": int(t), "possible_type_zone": type_zones.get(t), "motion": round(float(m),2), "luma": round(float(l),3),
                         "quality": round(float(q),2)} for t, _, l, _, m, _, q in frame_scores]
     if strip_tiles:
         while len(strip_tiles) < 4:
