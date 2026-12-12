@@ -98,8 +98,16 @@ def _is_zero_price(value: object) -> bool:
         return False
 
 
+_NEMOTRON = "nvidia/nemotron-3.5-super-vl:free"
+
+
 class OpenRouterPlanner:
-    def __init__(self):
+    def __init__(self, model=None):
+        if model not in (None, _OPENROUTER.model, _NEMOTRON):
+            raise PlannerUnavailable("planner_model_unavailable")
+        self.model = model or _OPENROUTER.model
+        self.served_by = ""
+        self.units = 0
         self._verified_route = None
 
     def _preflight(self):
@@ -111,7 +119,7 @@ class OpenRouterPlanner:
         key = _json_response("/api/v1/key", secret).get("data")
         if not isinstance(key, dict) or key.get("is_free_tier") is not True:
             raise PlannerUnavailable("planner_free_tier_unverified")
-        model = _OPENROUTER.model
+        model = self.model
         catalog = _json_response(f"/api/v1/model/{model}", secret).get("data")
         if not isinstance(catalog, dict) or catalog.get("id") != model or not model.endswith(":free"):
             raise PlannerUnavailable("planner_model_unavailable")
@@ -140,7 +148,9 @@ class OpenRouterPlanner:
             "model": model,
             "messages": messages,
             "max_tokens": max_tokens,
-            "reasoning": {"effort": "low", "exclude": True},
+            "reasoning": ({"max_tokens": 1024, "exclude": True}
+                          if model == _NEMOTRON and max_tokens >= 3000
+                          else {"effort": "low", "exclude": True}),
             "temperature": 0.0,
             "response_format": {"type": "json_object"},
             "provider": {"allow_fallbacks": False, "require_parameters": True,
@@ -148,6 +158,8 @@ class OpenRouterPlanner:
         }
         reply = _json_response("/api/v1/chat/completions", secret, payload)
         try:
+            self.served_by = str(reply.get("provider") or "")[:48]
+            self.units = int(reply.get("usage", {}).get("total_tokens") or 0)
             reported_model = reply["model"]
             audited_model_ids = {model}
             if isinstance(canonical, str) and canonical.startswith(model.removesuffix(":free") + "-"):

@@ -765,7 +765,7 @@ async def run_autonomous_production(
     from .production_creative import ProductionCreativeRouter
 
     ai_hub = (
-        ProductionCreativeRouter(ctx.temp_dir)
+        ProductionCreativeRouter(ctx.temp_dir, source_hashes=payload.source_hashes)
         if payload.approved_external_review and os.environ.get("LEAFRAY_TEST_OFFLINE_AI") != "1"
         else build_ai_hub(for_production=True)
     )
@@ -956,6 +956,7 @@ async def run_autonomous_production(
         cand_b_score=cand_b_score,
     )
     creative_eval["provider_attempts"] = list(ai_hub.event_log)
+    creative_eval["source_evidence"] = intel.evidence()
     master_rep = selected_bundle["artifacts"].audio_lufs_report or {}
     audio_mastering = (
         {

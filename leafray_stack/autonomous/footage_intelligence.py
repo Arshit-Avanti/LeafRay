@@ -41,6 +41,8 @@ class AudioTelemetry:
     spectral_centroid_hz: float = 0.0
     onset_times_ms: list[int] = field(default_factory=list)
     audio_character: str = "silent"
+    measured_ms: int = 0
+    levels: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -79,6 +81,7 @@ class ClipIntelligence:
     shot_scale: str = ""
     narrative_beats: list[str] = field(default_factory=list)
     usable_quality_score: float = 0.5
+    samples: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -99,6 +102,19 @@ class FootageIntelligenceReport:
     master_sheet_path: str = ""
     story_order_hint: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+
+    def evidence(self):
+        return [{
+            "asset_id": c.asset_id,
+            "observed": {"sampled_frames": c.samples, "duration_ms": c.duration_ms, "scene_changes_ms": c.cuts_ms[:64],
+                         "audio_ms": c.audio_telemetry.measured_ms, "levels": c.audio_telemetry.levels,
+                         "onsets_ms": c.audio_telemetry.onset_times_ms},
+            "inferred": {"camera": c.camera_motion_class, "audio": c.audio_telemetry.audio_character,
+                         "visual_summary": c.semantic_summary, "progression": c.temporal_progression,
+                         "subjects": c.detected_subjects, "lighting": c.lighting_mood, "scale": c.shot_scale},
+            "uncertain": ["speech untranscribed", "events between samples"] +
+                         ([] if c.semantic_summary else ["no semantic coverage"]),
+        } for c in self.clips]
 
     def to_compact_dict(self) -> dict[str, Any]:
         return {
@@ -131,7 +147,7 @@ class FootageIntelligenceReport:
                     "cleanest_overlay_zone": c.cleanest_overlay_zone,
                     "color_warmth_rb_diff": round(c.color_warmth_rb_diff, 3),
                     "dominant_hex": c.dominant_hex,
-                    "cuts_ms": c.cuts_ms,
+                    "cuts_ms": c.cuts_ms[:64],
                     "recommended_in_ms": c.recommended_in_ms,
                     "recommended_out_ms": c.recommended_out_ms,
                     "best_windows": [
@@ -143,6 +159,8 @@ class FootageIntelligenceReport:
                         }
                         for w in c.best_windows
                     ],
+                    "weak_samples_ms": [x["ms"] for x in c.samples if x["quality"] < 0.18][:8],
+                    "audio_coverage_ms": c.audio_telemetry.measured_ms,
                     "audio_character": c.audio_telemetry.audio_character,
                     "audio_rms_dbfs": c.audio_telemetry.rms_dbfs,
                     "audio_onsets_ms": c.audio_telemetry.onset_times_ms[:12],
@@ -205,7 +223,7 @@ def analyze_audio_stream(src_path, aid, is_external):
     tel = {"rms_dbfs": -70.0, "peak_dbfs": -70.0, "integrated_lufs": -70.0, "spectral_centroid_hz": 0.0, "onset_times_ms": [], "audio_character": "silent"}
     try:
         rc = subprocess.run(
-            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-t", "12.0", "-i", str(src_path), "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(tmp_wav)],
+            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-t", "120.0", "-i", str(src_path), "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(tmp_wav)],
             capture_output=True, **SAFE_SUBPROCESS_KWARGS
         ).returncode
         if rc != 0 or not tmp_wav.is_file():
@@ -241,6 +259,10 @@ def analyze_audio_stream(src_path, aid, is_external):
             "spectral_centroid_hz": round(centroid, 1),
             "onset_times_ms": onset_ms,
             "audio_character": char,
+            "measured_ms": round(len(y)*1000/sr),
+            "levels": [{"ms": round(i*1000/sr),
+                        "rms_dbfs": round(float(20*np.log10(max(1e-6, np.sqrt(np.mean(y[i:i+2*sr]**2))))), 1)}
+                       for i in range(0, len(y), 2*sr)],
         }
         # Draw compact waveform panel
         pw, ph = 640, 120
@@ -253,7 +275,7 @@ def analyze_audio_stream(src_path, aid, is_external):
                 h_bar = max(1, int(a_max * (ph // 2 - 14)))
                 cv2.line(panel, (x, ph//2 - h_bar), (x, ph//2 + h_bar), (110, 195, 240), 1)
         for om in onset_ms:
-            ox = int((om / 12000.0) * pw)
+            ox = int((om * sr / (1000 * len(y))) * pw)
             if 0 <= ox < pw:
                 cv2.line(panel, (ox, 16), (ox, ph-16), (95, 200, 145), 1)
         cv2.putText(panel, f"{aid[:16]} ({char}) RMS={rms_db:.1f}dB C={int(centroid)}Hz", (10, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (230, 235, 242), 1, cv2.LINE_AA)
@@ -273,6 +295,11 @@ def analyze_audio_stream(src_path, aid, is_external):
         tmp_wav.unlink(missing_ok=True)
     return tel
 
+from concurrent.futures import ThreadPoolExecutor
+audio_pool = ThreadPoolExecutor(max_workers=1)
+audio_jobs = {a["asset_id"]: audio_pool.submit(analyze_audio_stream, pathlib.Path(a["path"]),
+              a["asset_id"], a["asset_kind"] == "audio") for a in spec["assets"]
+              if a["asset_kind"] == "audio" or a["has_audio"]}
 for item in spec["assets"]:
     aid = item["asset_id"]
     p = pathlib.Path(item["path"])
@@ -294,8 +321,6 @@ for item in spec["assets"]:
         results.append(info)
         continue
 
-    if kind == "audio" or info["has_audio"]:
-        info["audio_telemetry"] = analyze_audio_stream(p, aid, is_external=(kind == "audio"))
     if kind == "audio":
         results.append(info)
         continue
@@ -318,6 +343,9 @@ for item in spec["assets"]:
             cv2.imwrite(str(thumb), cv2.resize(img, (min(w, 640), max(2, int(round(h * min(w, 640) / w)))), interpolation=cv2.INTER_AREA), [int(cv2.IMWRITE_JPEG_QUALITY), 84])
             info["sample_frame_paths"] = [str(thumb)]
             info["filmstrip_grid_path"] = str(thumb)
+            frame = cv2.resize(img, (640, 360), interpolation=cv2.INTER_AREA)
+            cv2.putText(frame, aid, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255,255,255), 2)
+            master_rows.append(frame)
         results.append(info)
         continue
 
@@ -350,6 +378,10 @@ for item in spec["assets"]:
     total_frames = max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or max(1, int(fps * (info["duration_ms"] / 1000.0)))))
     sample_count = min(24, max(8, info["duration_ms"] // 420))
     indices = sorted({int(round(i * (total_frames - 1) / max(1, sample_count - 1))) for i in range(sample_count)})
+    # Both sides of representative scene changes, bounded independently of duration.
+    cuts = [cuts_ms[i] for i in np.linspace(0, len(cuts_ms)-1, min(10, len(cuts_ms)), dtype=int)]
+    indices = sorted(set(indices) | {min(total_frames-1, max(0, round((cut+offset)*fps/1000)))
+                                     for cut in cuts for offset in (-100, 100)})
     frame_scores = []
     prev_small = None
     prev_vec = None
@@ -362,6 +394,10 @@ for item in spec["assets"]:
 
     # Pick 4 chronological positions across the video for filmstrip grid
     strip_picks = sorted({indices[0], indices[len(indices)//3], indices[(2*len(indices))//3], indices[-1]})
+    if cuts:
+        center = cuts[len(cuts)//2]
+        strip_picks = sorted({indices[0], indices[-1], *[min(indices, key=lambda i: abs(i*1000/fps-center-offset))
+                                                         for offset in (-100, 100)]})
     strip_tiles = []
 
     for idx in indices:
@@ -369,7 +405,8 @@ for item in spec["assets"]:
         ok, bgr = cap.read()
         if not ok or bgr is None:
             continue
-        ts_ms = int(round((idx / max(1.0, fps)) * 1000.0))
+        pts_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+        ts_ms = round(pts_ms if np.isfinite(pts_ms) and pts_ms > 0 else idx * 1000 / max(1.0, fps))
         sw = 320
         sh = max(2, int(round(bgr.shape[0] * sw / bgr.shape[1])))
         small = cv2.resize(bgr, (sw, sh), interpolation=cv2.INTER_AREA)
@@ -432,6 +469,8 @@ for item in spec["assets"]:
             strip_tiles.append(labeled)
     cap.release()
 
+    info["samples"] = [{"ms": int(t), "motion": round(float(m),2), "luma": round(float(l),3),
+                        "quality": round(float(q),2)} for t, _, l, _, m, _, q in frame_scores]
     if strip_tiles:
         while len(strip_tiles) < 4:
             strip_tiles.append(strip_tiles[-1].copy())
@@ -446,7 +485,7 @@ for item in spec["assets"]:
         band = np.full((band_h, strip_1x4.shape[1], 3), (18, 22, 28), dtype=np.uint8)
         cv2.putText(
             band,
-            f"CLIP {len(master_rows)+1} id={aid} | dur={info['duration_ms']}ms | {info['camera_motion_class']}:{info['flow_direction']} | pk={info['peak_action_ms']}ms",
+            f"CLIP {len(master_rows)+1} id={aid} | dur={info['duration_ms']}ms | chronological samples",
             (10, 18),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.48,
@@ -493,13 +532,17 @@ for item in spec["assets"]:
         seg_len = min(4000, max(1800, dur // 3))
         candidates = []
         thirds = [(0, dur // 3, "early_establish"), (dur // 3, (2 * dur) // 3, "peak_action_mid"), ((2 * dur) // 3, dur, "late_resolve")]
-        for t_lo, t_hi, label in thirds:
+        bounds = [0] + cuts_ms + [dur]
+        scenes = [(a,b,"scene") for a,b in zip(bounds, bounds[1:]) if b-a>=1500]
+        for t_lo, t_hi, label in (scenes if cuts_ms and scenes else thirds):
             sub = [x for x in frame_scores if t_lo <= x[0] <= t_hi]
             if not sub:
                 continue
             peak_pt = max(sub, key=lambda x: x[6])
             w_start = max(0, min(dur - seg_len, int(peak_pt[0]) - seg_len // 2))
-            w_end = min(dur, w_start + seg_len)
+            if label == "scene":
+                w_start = max(t_lo, min(w_start, t_hi - seg_len))
+            w_end = min(t_hi if label == "scene" else dur, w_start + seg_len)
             if w_end - w_start >= 1500:
                 candidates.append({
                     "start_ms": int(w_start),
@@ -521,13 +564,17 @@ for item in spec["assets"]:
             })
         best = max(candidates, key=lambda c: c["quality_score"])
         info["recommended_in_ms"], info["recommended_out_ms"] = best["start_ms"], best["end_ms"]
-        info["best_windows"] = candidates
+        info["best_windows"] = sorted(candidates, key=lambda w: -w["quality_score"])[:6]
     else:
         info["recommended_in_ms"] = 0
         info["recommended_out_ms"] = min(info["duration_ms"], 4200)
 
     results.append(info)
 
+audio_pool.shutdown(wait=True)
+for clip in results:
+    if clip["asset_id"] in audio_jobs:
+        clip["audio_telemetry"] = audio_jobs[clip["asset_id"]].result()
 wave_sheet_path = ""
 if waveform_panels:
     wgrid = np.vstack(waveform_panels[:4])
@@ -537,15 +584,17 @@ if waveform_panels:
 
 master_sheet_path = ""
 if master_rows:
-    target_w = master_rows[0].shape[1]
+    target_w = 1000
     norm_rows = []
-    for row in master_rows[:6]:
+    for row in master_rows[:12]:
         if row.shape[1] != target_w:
             nh = max(2, int(round(row.shape[0] * target_w / row.shape[1])))
             row = cv2.resize(row, (target_w, nh), interpolation=cv2.INTER_AREA)
         norm_rows.append(row)
     ms_path = out_dir / "master_clips_contact_sheet.jpg"
-    cv2.imwrite(str(ms_path), np.vstack(norm_rows), [int(cv2.IMWRITE_JPEG_QUALITY), 86])
+    for i in range(0, len(norm_rows), 6):
+        dest = ms_path if i == 0 else out_dir / "second_sheet.jpg"
+        cv2.imwrite(str(dest), np.vstack(norm_rows[i:i+6]), [int(cv2.IMWRITE_JPEG_QUALITY), 86])
     master_sheet_path = str(ms_path)
 
 print(json.dumps({"clips": results, "waveform_sheet_path": wave_sheet_path, "master_sheet_path": master_sheet_path, "audio_preview_wav": audio_preview_wav}))
@@ -667,7 +716,7 @@ def analyze_project_footage(
             best_windows=best_wins,
             sample_frame_paths=c.get("sample_frame_paths", []),
             filmstrip_grid_path=c.get("filmstrip_grid_path", ""),
-            audio_telemetry=atel,
+            audio_telemetry=atel, samples=c.get("samples", []),
             usable_quality_score=c.get("usable_quality_score", 0.6),
         )
         clips.append(ci)
@@ -707,7 +756,11 @@ def analyze_project_footage(
         visual_clips = [c for c in clips if c.asset_kind in ("video", "image")]
         if master_sheet and Path(master_sheet).is_file():
             image_paths.append(Path(master_sheet))
-            frame_map_lines.append("image[0] = labeled chronological 1x4 filmstrips for ALL visual clips:")
+            second = frames_dir / "second_sheet.jpg"
+            if second.is_file():
+                image_paths.append(second)
+            visual_clips = visual_clips[:12]
+            frame_map_lines.append("Labeled stills and chronological filmstrips (samples only):")
             for vc in visual_clips:
                 frame_map_lines.append(
                     f"  * asset_id={vc.asset_id}: dur={vc.duration_ms}ms, "
@@ -725,7 +778,7 @@ def analyze_project_footage(
                         f"motion={vc.camera_motion_class} ({vc.flow_direction}), peak_action={vc.peak_action_ms}ms, "
                         f"safe_zone={vc.cleanest_overlay_zone}, audio={vc.audio_telemetry.audio_character}"
                     )
-        if wave_sheet and Path(wave_sheet).is_file() and len(image_paths) < 8:
+        if wave_sheet and Path(wave_sheet).is_file() and len(image_paths) < 2:
             image_paths.append(Path(wave_sheet))
             frame_map_lines.append(f"- audio_waveforms_and_onsets: image[{len(image_paths) - 1}]")
         if audio_prev and Path(audio_prev).is_file():
@@ -738,7 +791,7 @@ def analyze_project_footage(
                 f"Optional User Prompt: {user_prompt!r}\n"
                 "Media mapping:\n" + "\n".join(frame_map_lines) + "\n"
                 "Audio summary:\n" + audio_env + "\n"
-                "Provide exact asset_ids in causal story_order_hint (setup/prep -> process -> climax action -> finished reveal) and describe real subjects, lighting mood, shot scale, temporal progression, and best narrative beats without inventing unseen objects."
+                "Describe only visible samples, timestamp the progression in seconds, flag uncertainty. Provide exact asset_ids in causal story_order_hint (setup/prep -> process -> climax action -> finished reveal) and describe real subjects, lighting mood, shot scale, temporal progression, and best narrative beats without inventing unseen objects."
             )
             vres = ai_hub.request_structured(
                 task_kind="multimodal_footage_understanding",
@@ -750,7 +803,7 @@ def analyze_project_footage(
                 effort="medium",
                 escalation_effort="low",
                 multimodal_authorized=multimodal_authorized,
-                max_output_tokens=2200,
+                max_output_tokens=3600,
                 temperature=0.2,
             )
             if vres.ok and vres.is_real_ai and vres.payload:

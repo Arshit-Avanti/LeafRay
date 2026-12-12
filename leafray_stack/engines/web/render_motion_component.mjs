@@ -19,6 +19,7 @@ const sharp = require(path.join(NODE_STACK, "node_modules/sharp"));
 
 const VENDOR_FONTS_DIR = path.resolve(__dirname, "motion/editorial_callout/vendor/fonts");
 const VENDOR_VIRTUAL_MAP = {
+  "vendor/SplitText.min.js": path.join(NODE_STACK, "node_modules/gsap/dist/SplitText.min.js"),
   "vendor/gsap.min.js": path.join(NODE_STACK, "node_modules/gsap/dist/gsap.min.js"),
   "vendor/three.module.js": path.join(NODE_STACK, "node_modules/three/build/three.module.js"),
   "vendor/three.core.js": path.join(NODE_STACK, "node_modules/three/build/three.core.js"),

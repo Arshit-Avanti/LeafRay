@@ -23,7 +23,7 @@ class ProductionAudit:
 
     def snapshot(self) -> dict:
         return {
-            "policy": "leafray_independent_production_v08",
+            "policy": "leafray_independent_production_v09",
             "processes": dict(self.processes),
             "endpoints": dict(self.endpoints),
             "denied": self.denied,

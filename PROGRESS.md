@@ -56,3 +56,8 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## V08 follow-up
 
 **VERIFIED** Studio rendered a synthetic 1080p video in 187 seconds with independent OpenRouter vision and direction. The selected correction scored 74 locally versus 70 for the original. Final-frame review coverage, private local draft export, and the double-click launcher passed focused checks. All three initial regression failures passed on rerun. **BLOCKED** Live AI critic revalidation returned HTTP 429. Operator benchmark acceptance is pending. [Evidence and continuation](HANDOVER_V08.md)
+
+
+## V09 creative production
+
+**VERIFIED** Two serving providers via OpenRouter, adaptive scene and audio evidence, GSAP SplitText, time-coded preview critique and a corrective Studio render. **UNVERIFIED** A complete run with AI direction and comparable criticism of both candidates. [Evidence and limitations](HANDOVER_V09.md)
