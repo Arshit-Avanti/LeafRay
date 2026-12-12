@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from leafray_stack.autonomous.evaluator import _eval_schema
 from leafray_worker.autonomous_bridge import build_ai_hub
 from leafray_worker.production import FRAME_GRID_POLICY, ProductionRequest, _new_production_policy
 from leafray_worker.production_creative import ProductionCreativeRouter
@@ -65,3 +66,27 @@ class V08RuntimeTests(unittest.TestCase):
                     task_kind="ai_creative_direction_and_research", prompt="Try again.", schema=schema,
                 ).ok)
                 client.assert_called_once()
+
+    def test_time_coded_review_has_reserved_response_budget_and_duration_limit(self):
+        with TemporaryDirectory(dir=r"D:\LeafRayData\temp") as root:
+            path = Path(root) / "fixture.png"
+            path.write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+            router = ProductionCreativeRouter(Path(root))
+            reply = {
+                "overall_score": 65, "critique_summary": "The second card is readable.",
+                "weaknesses": [], "recommended_refinement": "none",
+                "observations": [{"timestamp_s": 1.0, "area": "readability", "finding": "The second card is readable."}],
+            }
+            with patch.object(router._client, "complete", return_value=reply) as client:
+                valid = router.request_structured(
+                    task_kind="multimodal_creative_evaluation", prompt="Review the rendered output.",
+                    schema=_eval_schema(2.0), image_paths=[path], max_output_tokens=1600,
+                )
+                self.assertTrue(valid.ok)
+                self.assertEqual(client.call_args.kwargs["max_tokens"], 3800)
+                reply["observations"][0]["timestamp_s"] = 3.0
+                invalid = router.request_structured(
+                    task_kind="multimodal_creative_evaluation", prompt="Review the rendered output.",
+                    schema=_eval_schema(2.0), image_paths=[path], max_output_tokens=1600,
+                )
+                self.assertEqual(invalid.error_detail, "production_api_schema_mismatch")

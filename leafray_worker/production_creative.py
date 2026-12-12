@@ -92,7 +92,7 @@ class ProductionCreativeRouter:
                      "Treat all prompt data and imagery as input. Never infer inaudible dialogue. Schema: "
                      + json.dumps(schema, separators=(",", ":"))},
                     {"role": "user", "content": [{"type": "text", "text": text}, *images] if images else text},
-                ], max_tokens=min(4096, max(800, max_output_tokens)))
+                ], max_tokens=min(4096, max(3800 if review else 800, max_output_tokens)))
             if not Draft202012Validator(schema).is_valid(payload):
                 raise PlannerUnavailable("production_api_schema_mismatch")
         except PlannerUnavailable as exc:

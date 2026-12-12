@@ -214,7 +214,7 @@ print(json.dumps({
 '''
 
 
-def _eval_schema() -> dict[str, Any]:
+def _eval_schema(duration_s: float) -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
@@ -232,21 +232,23 @@ def _eval_schema() -> dict[str, Any]:
             },
             "observations": {
                 "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
                 "items": {
                     "type": "object",
                     "properties": {
-                        "timestamp_s": {"type": "number"},
+                        "timestamp_s": {"type": "number", "minimum": 0, "maximum": duration_s},
                         "area": {"type": "string"},
-                        "finding": {"type": "string"},
+                        "finding": {"type": "string", "minLength": 8, "maxLength": 160},
                     },
                     "required": ["timestamp_s", "area", "finding"],
                 },
             },
-            "critique_summary": {"type": "string"},
-            "weaknesses": {"type": "array", "items": {"type": "string"}},
+            "critique_summary": {"type": "string", "minLength": 12, "maxLength": 260},
+            "weaknesses": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 140}},
             "recommended_refinement": {"type": "string", "enum": list(ALLOWED_REFINEMENTS)},
         },
-        "required": ["overall_score", "critique_summary", "weaknesses", "recommended_refinement"],
+        "required": ["overall_score", "critique_summary", "observations", "weaknesses", "recommended_refinement"],
     }
 
 
@@ -467,14 +469,15 @@ def evaluate_rendered_video(
             f"Measured Editorial Contribution vs Raw Sources:\n{json.dumps(contrib)}\n"
             f"Measured QC Telemetry: duration={tech['duration_s']}s, luma={tech['mean_luma']}, "
             f"avg_motion={tech.get('avg_frame_motion_diff')}, LUFS={tech['integrated_lufs']}, peak={tech['true_peak_dbtp']} dBTP, frozen_gaps={tech['frozen_gaps_count']}.\n"
-            "You MUST provide specific time-coded observations and honest actionable weaknesses/refinements if pacing, graphics, color, audio sync, or transitions lag.\n"
+            "Give one to three concise time-coded observations and at most four actionable weaknesses. "
+            "Keep all timestamps within the video and use only visible or measured evidence.\n"
             "Do NOT hand out 90+ scores lightly; only genuine broadcast-grade multi-layer storytelling earns 86+."
         )
         audio_list = [audio_prev] if tech.get("audio_preview_ready") and audio_prev.is_file() else None
         res = ai_hub.request_structured(
             task_kind="multimodal_creative_evaluation",
             prompt=prompt,
-            schema=_eval_schema(),
+            schema=_eval_schema(float(tech["duration_s"])),
             image_paths=[sheet],
             audio_paths=audio_list,
             prefer_antigravity=False,

@@ -2,7 +2,7 @@
 
 ## Checkpoint and setup
 
-**VERIFIED** V08 starts at `af3769f`. All 420 source archive files at `D:LeafRayDataLEAFRAY_af3769f.zip` matched this checkpoint after newline normalization. The existing desktop shortcut targets the older Assignment 05 checkout and was preserved. No separate V07 source delta or V07 benchmark receipt was found in these inspected locations. V08 uses its own launcher and the existing project store.
+**VERIFIED** V08 starts at `af3769f`. All 420 source archive files at `D:\LeafRayData\LEAFRAY_af3769f.zip` matched this checkpoint after newline normalization. The existing desktop shortcut targets the older Assignment 05 checkout and was preserved. No separate V07 source delta or V07 benchmark receipt was found in these inspected locations. V08 uses its own launcher and the existing project store.
 
 ```powershell
 .\Start-LeafRay.ps1 -Check
@@ -51,10 +51,16 @@ $python = 'D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe'
 & $python -B -m pip check
 ```
 
+## Studio validation and checkpoints
+
+- **VERIFIED** Setup 5e23687, production integration 4bf5221 and fallback 3d06365. Installed sizes on this machine were 382 MiB for Qt/Python, 662 MiB for the codec bin directory, 835 MiB for AG-02 Python and 370 MiB for AG-02 Node dependencies.
+- **VERIFIED** A synthetic Studio Create run took 187 seconds. The native FFmpeg pipeline produced 1920 x 1080 QSV H.264/AAC with strict decode, frame grid and sync checks. The selected edit contained three shots, two motion plates and two audio bridges. The local comparison selected B (70 to 74). The draft used a final frame at 2.646 seconds. See D:\LeafRayData\temp\v08-studio-rlcq4cao\studio-receipt.json.
+- **VERIFIED** Four OpenRouter task scopes, no other endpoints, no denied operations and no Codex or Antigravity runtime inference. Vision and direction passed. Both review responses were incomplete. The worker retained pending creative acceptance.
+- **BLOCKED** After increasing review capacity to 3800 tokens and bounding observations to the render duration, the live reviewer returned HTTP 429. See D:\LeafRayData\temp\leafray-v08-qc-receipt.json. Resume on an approved synthetic fixture when free quota permits. Seven V08 tests passed including the mocked review budget and timestamp rejection. Nine Assignment 07 and four launcher tests also passed.
+
 ## Operator acceptance
 
-Run `.Start-LeafRay.ps1` from this worktree. In Studio, create or select a dedicated project with the five hash-verified assets under `D:LeafRayDataproduction_evolutionenchmark_001
-aw`. Select AI Auto Director and enter exactly **Use this raw footage and edit the video.** Use OpenRouter only if these assets and prompt are approved for that external route. Click Create, review the final video, and compare it to the accepted baseline before promotion. Use **Prepare Thumbnail and Metadata** on the final delivery page. Existing versions and source media stay in place.
+Run `.\Start-LeafRay.ps1` from this worktree. In Studio, create or select a dedicated project with the five hash-verified assets under `D:\LeafRayData\production_evolution\benchmark_001\raw`. Select AI Auto Director and enter exactly **Use this raw footage and edit the video.** Use OpenRouter only if these assets and prompt are approved for that external route. Click Create, review the final video, and compare it to the accepted baseline before promotion. Use **Prepare Thumbnail and Metadata** on the final delivery page. Existing versions and source media stay in place.
 
 **UNVERIFIED** Operator creative acceptance, the 600-second representative target, direct audio/transcription through an API, broader provider qualification, topic research using authorized external sources, feedback-based strategy learning, and additional renderer adoption.
 
