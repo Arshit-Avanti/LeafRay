@@ -956,6 +956,7 @@ async def run_autonomous_production(
         cand_b_score=cand_b_score,
     )
     creative_eval["provider_attempts"] = list(ai_hub.event_log)
+    creative_eval["source_evidence"] = intel.evidence()
     master_rep = selected_bundle["artifacts"].audio_lufs_report or {}
     audio_mastering = (
         {

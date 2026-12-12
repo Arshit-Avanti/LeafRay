@@ -7,6 +7,8 @@ for Gemini fallback/routine duties; never disguises offline fallback as AI reaso
 
 from __future__ import annotations
 
+import re
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -236,6 +238,10 @@ def _clamp_window(
     if explicit_in_ms is not None and 0 <= explicit_in_ms <= max(0, dur - span):
         return explicit_in_ms, min(dur, explicit_in_ms + span)
 
+    if start_bias == "recommended_window" and clip.cuts_ms:
+        for window in sorted(clip.best_windows, key=lambda w: -w.quality_score):
+            if window.is_usable and window.duration_ms >= 1300:
+                return window.start_ms, min(window.end_ms, window.start_ms + span)
     if start_bias == "peak_action" and clip.peak_action_ms > 0:
         in_ms = max(0, min(dur - span, clip.peak_action_ms - span // 2))
         return in_ms, min(dur, in_ms + span)
@@ -259,6 +265,14 @@ def _clamp_window(
     return in_ms, min(dur, in_ms + span)
 
 
+def _requested_title(prompt, report):
+    match = re.search(r'(?im)^\s*(?:opening title|title)\s*:\s*"([^"\n]{1,64})"\s*$', prompt)
+    if match and match[1].strip():
+        return MotionGraphicDecision(enabled=True, style="kinetic_typography", headline=match[1].strip(),
+                                     safe_zone=report.recommended_global_safe_zone,
+                                     rationale="Operator supplied the exact opening title.")
+
+
 def _offline_deterministic_plan(
     report: FootageIntelligenceReport,
     catalog: ResourceCatalog,
@@ -273,16 +287,18 @@ def _offline_deterministic_plan(
         raise ValueError("Cannot construct a visual production plan without video or image assets.")
 
     ranked = sorted(visuals, key=lambda c: c.usable_quality_score, reverse=True)
-    hook = ranked[0]
+    contextual = any(word in template_id for word in ("podcast", "documentary", "educat", "tutorial", "interview"))
+    hook = visuals[0] if contextual else ranked[0]
     others = [c for c in visuals if c.asset_id != hook.asset_id]
     ordered = [hook, *others]
 
+    title = _requested_title(user_prompt, report)
     # When multiple multi-window beats exist, slice secondary detail re-cuts cleanly across clips
     sequence_entries: list[tuple[ClipIntelligence, str, int, str]] = []
     desired_total = float(target_duration_s or max(14.0, min(22.0, len(ordered) * 3.8)))
     for i, clip in enumerate(ordered):
         in_ms, out_ms = _clamp_window(clip, int(round((desired_total * 1000.0) / max(1, len(ordered)))), "recommended_window")
-        sequence_entries.append((clip, "recommended_window", out_ms - in_ms, "hard_cut" if i == 0 else ("smoothleft" if i % 2 == 1 else "fade")))
+        sequence_entries.append((clip, "recommended_window", out_ms - in_ms, "hard_cut"))
 
     shots: list[ShotPlan] = []
     roles = ["hook", "establish", "detail", "hero", "resolve"]
@@ -306,9 +322,9 @@ def _offline_deterministic_plan(
                 stabilize=clip.camera_shake_index > 0.35,
                 transition_in=t_kind,  # type: ignore[arg-type]
                 transition_ms=t_ms,
-                effects=["grain", "sharpen"],
+                effects=[],
                 audio_bridge="j_cut" if i > 0 and clip.has_audio else "none",
-                sfx_cue="whoosh" if (i > 0 and t_kind != "hard_cut") else ("sub_impact" if i == max(1, n - 2) else "none"),
+                sfx_cue="none",
                 rationale="Deterministic classical fallback: sharpest temporal windows & continuity cuts.",
             )
         )
@@ -331,14 +347,14 @@ def _offline_deterministic_plan(
         ai_reasoning_active=False,
         shots=shots,
         color=ColorDirection(lut_filename=lut.filename if lut else "natural_cinematic_v1.cube", lut_intensity=0.45),
-        audio=AudioDirection(use_licensed_music=True, use_contextual_foley=True, mood_tags=["warm", "editorial"], beat_sync_cuts=True),
-        motion_graphics=MotionGraphicDecision(
+        audio=AudioDirection(use_licensed_music=not contextual, use_contextual_foley=False, mood_tags=["warm", "editorial"], beat_sync_cuts=True),
+        motion_graphics=title or MotionGraphicDecision(
             enabled=False,
             style="none",
             safe_zone=report.recommended_global_safe_zone,  # type: ignore[arg-type]
             rationale="Motion overlays omitted during offline fallback to avoid generic placeholders.",
         ),
-        motion_layers=[],
+        motion_layers=[title] if title else [],
         planning_notes=[note, f"Prompt hint recorded: {user_prompt[:80]}"],
     )
 
@@ -381,7 +397,7 @@ def plan_creative_production(
         f"Editorial guidance (adapt to the available evidence): {editorial_guidance or {}}\n"
         f"User Prompt: {user_prompt!r}\n"
         f"Target Duration Override: {target_duration_s}\n"
-        f"Footage Intelligence Report:\n{report.to_compact_dict()}\n"
+        f"Footage Intelligence Report:\n{json.dumps(report.to_compact_dict(), separators=(',', ':'))}\n"
         f"Verified Resource Catalog:\n{catalog.summary_for_director()}\n"
     )
     effort_lvl = "medium"
@@ -530,6 +546,10 @@ def plan_creative_production(
         if single.enabled:
             parsed_layers.append(single)
 
+    title = _requested_title(user_prompt, report)
+    if title:
+        parsed_layers = [title] + [layer for layer in parsed_layers if layer.placement != "opening_beat"
+                                   and layer.headline != title.headline][:2]
     primary_mg = (
         parsed_layers[0]
         if parsed_layers
