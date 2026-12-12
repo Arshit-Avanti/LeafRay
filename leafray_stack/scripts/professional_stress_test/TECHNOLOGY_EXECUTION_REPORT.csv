@@ -1,0 +1,132 @@
+Tech_ID,Name,Category,Version,Stress_Test_Execution_Class,Registry_Status,Reason_Or_Evidence
+tech.ffmpeg,FFmpeg,A - Core Video Production,9.1-full_build (gyan.dev),EXECUTED_SUCCESSFULLY,Integrated into LeafRay,"Executed: trimming, scaling, VidStab, lut3d, sidechaincompress, H.264/AAC mux"
+tech.ffprobe,FFprobe,A - Core Video Production,9.1-full_build (gyan.dev),EXECUTED_SUCCESSFULLY,Integrated into LeafRay,Executed: stream/duration/frame-count probing across all sources & masters
+tech.hyperframes,HyperFrames,A - Core Video Production,0.10.23,EXECUTED_SUCCESSFULLY,Integration-ready (Codex contract + 4 VP9 alpha components tested),Executed: HTML lint (0 errors) + HyperFrames timeline structure across 8 overlays
+tech.remotion,Remotion,A - Core Video Production,4.0.549,UNAVAILABLE_OR_BLOCKED,License-restricted,Prefer Apache-2.0 HyperFrames as default commercial path unless team <= 3.
+tech.mlt,MLT Framework,A - Core Video Production,Cataloged,UNAVAILABLE_DEFERRED,Deferred,FFmpeg + LeafRay CompositionSpec supersedes MLT for Milestone A/B.
+tech.gstreamer,GStreamer,A - Core Video Production,Cataloged,UNAVAILABLE_DEFERRED,Deferred,Deferred until live device capture/streaming is needed.
+tech.libopenshot,libopenshot,A - Core Video Production,Cataloged,UNAVAILABLE_DEFERRED,Deferred,Superseded by FFmpeg + CompositionSpec.
+tech.vapoursynth,VapourSynth,A - Core Video Production,FFmpeg demuxer compiled (--enable-vapoursynth),UNAVAILABLE_DEFERRED,Identified,FFmpeg input hook present; standalone Python runtime deferred.
+tech.pyav,PyAV,A - Core Video Production,19.0.2,EXECUTED_SUCCESSFULLY,Tested,Executed: frame-exact WebGPU decode & strict final-master frame verification
+tech.moviepy,MoviePy,A - Core Video Production,Identified,UNAVAILABLE_DEFERRED,Identified,Redundant with FFmpeg compiler + PyAV; kept lightweight.
+tech.gsap,GSAP,B - Motion Graphics and Animation,3.15.1,EXECUTED_SUCCESSFULLY,Tested,"Executed: masked reveals, SVG stroke draw, LK HUD tween across 8 overlays"
+tech.threejs,Three.js,B - Motion Graphics and Animation,0.187.0,EXECUTED_SUCCESSFULLY,Tested,Executed: WebGL2 metallic gold orbital arc inside 9:16 & 16:9 closing endplates
+tech.pixijs,PixiJS,B - Motion Graphics and Animation,8.23.0,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.animejs,Anime.js,B - Motion Graphics and Animation,5.0.0,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.motion_canvas,Motion Canvas,B - Motion Graphics and Animation,3.17.2,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.lottie,Lottie (lottie-web),B - Motion Graphics and Animation,5.13.0,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.p5js,p5.js,B - Motion Graphics and Animation,2.4.0,AVAILABLE_BUT_UNUSED,Newly installed (isolated node_stack),Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.d3js,D3.js,B - Motion Graphics and Animation,7.9.2,AVAILABLE_BUT_UNUSED,Tested,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.motion,Motion (Framer Motion),B - Motion Graphics and Animation,Cataloged,UNAVAILABLE_DEFERRED,Identified,Used only if React/Remotion path is selected; GSAP preferred in vanilla HTML.
+tech.theatrejs,Theatre.js,B - Motion Graphics and Animation,0.7.2,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.skia,Skia,C - Vector Graphics and Compositing,Chromium 2D Canvas engine,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.resvg,resvg (@resvg/resvg-js),C - Vector Graphics and Compositing,2.6.2,EXECUTED_SUCCESSFULLY,Tested,Executed: SVG vector brand mark rasterization in TECH_EFFECTS_STRESS_SHEET.png
+tech.thorvg,ThorVG,C - Vector Graphics and Compositing,1.1.4,AVAILABLE_BUT_UNUSED,Newly installed (isolated node_stack),Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.rlottie,rlottie,C - Vector Graphics and Compositing,Cataloged,UNAVAILABLE_DEFERRED,Identified,Lottie C++ alternative; lottie-web installed.
+tech.cairo,Cairo,C - Vector Graphics and Compositing,FFmpeg 9.1 built-in (--enable-cairo),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.paperjs,Paper.js,C - Vector Graphics and Compositing,0.17.0,UNAVAILABLE_DEFERRED,Identified,Vector bezier path morphing.
+tech.fabricjs,Fabric.js,C - Vector Graphics and Compositing,Cataloged,UNAVAILABLE_DEFERRED,Identified,Interactive collage canvas candidate.
+tech.konva,Konva.js,C - Vector Graphics and Compositing,10.13.0,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.svgjs,SVG.js,C - Vector Graphics and Compositing,3.2.8,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.tiny_skia,tiny-skia,C - Vector Graphics and Compositing,Bundled inside resvg,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.frei0r,frei0r,D - Advanced VFX and Transitions,FFmpeg compile flag only (--enable-frei0r; 0 DLL plugins on host),UNAVAILABLE_DEFERRED,Incomplete / Deferred (host plugins absent; MIT GLSL/WGSL & native FFmpeg prioritized for AppContainer safety),Do not mark functional; AppContainer restricts untrusted third-party DLL loading.
+tech.gl_transitions,GL Transitions,D - Advanced VFX and Transitions,3.7.0,EXECUTED_SUCCESSFULLY,Integration-ready (tested via Chromium WebGL runner),Executed (WebGL2 GLSL runner): moving-frame GLSL transitions via MIT shaders
+tech.lygia,LYGIA,D - Advanced VFX and Transitions,1.4.1 (uninstalled),UNAVAILABLE_OR_BLOCKED,License-restricted,Section 24 gate: replaced by LeafRay original MIT GLSL shaders.
+tech.regl,regl,D - Advanced VFX and Transitions,2.1.1,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.glslify,glslify,D - Advanced VFX and Transitions,7.1.1,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.openfx,OpenFX,D - Advanced VFX and Transitions,Standard 1.4,UNAVAILABLE_OR_BLOCKED,Blocked,Arbitrary third-party native .ofx plugins blocked by security boundary.
+tech.vidstab,VidStab,D - Advanced VFX and Transitions,FFmpeg 9.1 built-in (--enable-libvidstab),EXECUTED_SUCCESSFULLY,Already available,Executed: 2-pass vidstabdetect + vidstabtransform on closing 7487669 serve shot
+tech.libplacebo,libplacebo,D - Advanced VFX and Transitions,FFmpeg 9.1 built-in (--enable-libplacebo),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.zimg,zimg,D - Advanced VFX and Transitions,FFmpeg 9.1 built-in (--enable-libzimg),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.avisynth,AviSynth+,D - Advanced VFX and Transitions,FFmpeg demuxer hook (--enable-avisynth),UNAVAILABLE_DEFERRED,Identified,Superseded by Python/FFmpeg/OpenCV pipeline.
+tech.opencv,OpenCV (opencv-python),E - Footage Analysis and Image Processing,5.1.0.95,EXECUTED_SUCCESSFULLY,Integration-ready (tested in engines/python/footage_cv.py),"Executed: Farneback optical flow, LK 2D point tracking, K-means palette, Laplacian sharpness"
+tech.pyscenedetect,PySceneDetect,E - Footage Analysis and Image Processing,0.7.4,EXECUTED_SUCCESSFULLY,Integration-ready (tested in engines/python/footage_cv.py),Executed: shot boundary analysis across all 10 source camera clips
+tech.scikit_image,scikit-image,E - Footage Analysis and Image Processing,0.26.0,EXECUTED_SUCCESSFULLY,Tested,Executed: SSIM & flash-safety QC verification
+tech.numpy,NumPy,E - Footage Analysis and Image Processing,2.5.5,EXECUTED_SUCCESSFULLY,Tested,Executed: array frame/audio DSP transforms
+tech.scipy,SciPy,E - Footage Analysis and Image Processing,1.18.1,EXECUTED_SUCCESSFULLY,Tested,Executed: spectral & audio analytics backing librosa/colour
+tech.pillow,Pillow,E - Footage Analysis and Image Processing,13.0.0,EXECUTED_SUCCESSFULLY,Tested,Executed: high-DPI contact sheet compositing
+tech.imagemagick,ImageMagick,E - Footage Analysis and Image Processing,Cataloged,UNAVAILABLE_DEFERRED,Deferred,Covered by Pillow + OpenCV + @resvg/resvg-js.
+tech.libvips,libvips,E - Footage Analysis and Image Processing,Cataloged,UNAVAILABLE_DEFERRED,Deferred,High-speed image tiling when 4K+ image batches are added.
+tech.imageio,imageio,E - Footage Analysis and Image Processing,2.38.2,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.mahotas,Mahotas,E - Footage Analysis and Image Processing,Cataloged (C++ wheel sparse on Win Py3.12),UNAVAILABLE_DEFERRED,Deferred,Texture features handled via scikit-image/OpenCV without C++ build tools.
+tech.opencolorio,OpenColorIO,F - Professional Color Science,FFmpeg C++ + PyOpenColorIO 2.6.0,EXECUTED_SUCCESSFULLY,Newly installed & functionally tested (isolated py_env),Executed: PyOpenColorIO 2.6 exposure matrix verification render
+tech.aces,ACES (Academy Color Encoding System),F - Professional Color Science,ACES 1.3 / 2.0 spec,UNAVAILABLE_DEFERRED,Identified,Rec.709/zscale/OCIO pipeline target for future wide-gamut workflows.
+tech.openimageio,OpenImageIO,F - Professional Color Science,Cataloged,UNAVAILABLE_DEFERRED,Deferred,Heavy native EXR VFX pipeline deferred until EXR pass.
+tech.openexr,OpenEXR,F - Professional Color Science,3.5.5,EXECUTED_SUCCESSFULLY,Newly installed & functionally tested (isolated py_env),Executed: HDR float32 EXR write & readback reference frame
+tech.little_cms,Little CMS (lcms2),F - Professional Color Science,FFmpeg 9.1 (--enable-lcms2) & Pillow,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.libraw,LibRaw,F - Professional Color Science,rawpy 0.28.0 (LibRaw 0.22.2),AVAILABLE_BUT_UNUSED,Newly installed & import-verified (isolated py_env),Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.colour_science,Colour Science (Python),F - Professional Color Science,0.4.7,EXECUTED_SUCCESSFULLY,Identified,Executed: CIELAB Delta-E 2000 skin preservation check (mean dE=2.43 <= 8.0)
+tech.libpng,libpng,F - Professional Color Science,Bundled in FFmpeg & Pillow,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.libjpeg_turbo,libjpeg-turbo,F - Professional Color Science,Bundled in Pillow/OpenCV,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.libwebp,libwebp,F - Professional Color Science,FFmpeg 9.1 (--enable-libwebp) & Pillow,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.librosa,librosa,G - Professional Sound Processing,1.0.1,EXECUTED_SUCCESSFULLY,Integration-ready (tested in engines/python/audio_mastering.py),Executed: 100.45 BPM beat-grid extraction driving all 8 commercial cuts
+tech.rubberband,Rubber Band,G - Professional Sound Processing,FFmpeg 9.1 built-in (--enable-librubberband),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.soundtouch,SoundTouch,G - Professional Sound Processing,Cataloged,UNAVAILABLE_DEFERRED,Identified,LGPL pitch/tempo alternative to GPL Rubber Band.
+tech.essentia,Essentia,G - Professional Sound Processing,Cataloged,UNAVAILABLE_OR_BLOCKED,License-restricted,Avoid AGPL obligation by using librosa (ISC) + scipy + FFmpeg.
+tech.aubio,aubio,G - Professional Sound Processing,Cataloged,UNAVAILABLE_DEFERRED,Deferred,Beat/pitch covered by librosa/scipy without GPL wheel compilation.
+tech.sox,SoX,G - Professional Sound Processing,Cataloged,UNAVAILABLE_DEFERRED,Deferred,FFmpeg audio filtergraph + numpy/scipy cover DSP cleanly.
+tech.libsoxr,libsoxr,G - Professional Sound Processing,FFmpeg 9.1 built-in (--enable-libsoxr),EXECUTED_SUCCESSFULLY,Already available,Executed: high-quality 48kHz audio resampling (aresample=48000:resampler=soxr)
+tech.libsamplerate,libsamplerate,G - Professional Sound Processing,Cataloged,UNAVAILABLE_DEFERRED,Identified,Covered by libsoxr.
+tech.speexdsp,SpeexDSP,G - Professional Sound Processing,FFmpeg libs (--enable-libspeex),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.libebur128,libebur128 / FFmpeg loudnorm,G - Professional Sound Processing,FFmpeg loudnorm/ebur128 + pyloudnorm 0.2.0,EXECUTED_SUCCESSFULLY,Newly installed & functionally tested (isolated py_env),Executed: pyloudnorm EBU R128 -14.0 LUFS verification & in-memory normalization
+tech.ladspa,LADSPA,H - Audio Engineering,FFmpeg compile flag only (--enable-ladspa; 0 DLL plugins on host),UNAVAILABLE_OR_BLOCKED,Incomplete / Blocked by AppContainer DLL policy (built-in FFmpeg DSP used instead),Built-in FFmpeg highpass/afftdn/eq/acompressor/loudnorm/alimiter replaces third-party LADSPA DLLs cleanly.
+tech.lv2,LV2,H - Audio Engineering,Spec / Plugin ABI,UNAVAILABLE_OR_BLOCKED,Blocked,Untrusted native plugin loading blocked.
+tech.vamp,Vamp Plugin SDK,H - Audio Engineering,Spec,UNAVAILABLE_DEFERRED,Deferred,Audio feature extraction handled in Python.
+tech.juce,JUCE,H - Audio Engineering,Framework 8,UNAVAILABLE_OR_BLOCKED,License-restricted,Avoid GPL/paid JUCE dependency in Python worker.
+tech.miniaudio,miniaudio,H - Audio Engineering,C header lib,UNAVAILABLE_DEFERRED,Identified,Qt Multimedia handles desktop preview audio cleanly.
+tech.portaudio,PortAudio,H - Audio Engineering,Cataloged,UNAVAILABLE_DEFERRED,Deferred,Not needed for offline render + Qt playback.
+tech.libsndfile,libsndfile,H - Audio Engineering,0.14.0,UNAVAILABLE_DEFERRED,Identified,Stdlib wave + FFmpeg cover 24-bit/16-bit PCM cleanly.
+tech.fftw,FFTW,H - Audio Engineering,FFmpeg/SciPy pocketfft covers FFT,UNAVAILABLE_OR_BLOCKED,License-restricted,Replaced cleanly by SciPy BSD pocketfft.
+tech.kissfft,KissFFT,H - Audio Engineering,BSD C lib,UNAVAILABLE_DEFERRED,Identified,Permissive C FFT if needed.
+tech.opus_tools,opus-tools,H - Audio Engineering,FFmpeg libopus compiled,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.libass,libass,I - Typography and Subtitles,FFmpeg 9.1 built-in (--enable-libass),AVAILABLE_BUT_UNUSED,Tested,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.harfbuzz,HarfBuzz,I - Typography and Subtitles,FFmpeg 9.1 (--enable-libharfbuzz) & Chromium,EXECUTED_SUCCESSFULLY,Already available,Executed: Chromium & FFmpeg text shaping
+tech.freetype,FreeType,I - Typography and Subtitles,FFmpeg 9.1 (--enable-libfreetype) & Pillow,EXECUTED_SUCCESSFULLY,Already available,Executed: Pillow font rasterization & FFmpeg font shaping
+tech.fonttools,FontTools,I - Typography and Subtitles,4.69.1,AVAILABLE_BUT_UNUSED,Integration-ready (tested codepoint coverage gate),Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.noto_fonts,Noto Fonts / Windows Nirmala UI,I - Typography and Subtitles,Windows Nirmala.ttc + Segoe + SIL OFL Noto manifest,EXECUTED_SUCCESSFULLY,Tested,Executed: SIL OFL Instrument Serif / Inter / JetBrains Mono webfont bundle
+tech.pango,Pango,I - Typography and Subtitles,Chromium/GTK layout alternative,UNAVAILABLE_DEFERRED,Identified,Covered by HarfBuzz+libass & Chromium CSS text layout.
+tech.icu,ICU (Unicode BiDi/Segmentation),I - Typography and Subtitles,Built into Chromium & Windows,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.fribidi,FriBidi,I - Typography and Subtitles,FFmpeg 9.1 built-in (--enable-libfribidi),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.pysubs2,pysubs2,I - Typography and Subtitles,1.9.1,AVAILABLE_BUT_UNUSED,Integration-ready (tested in engines/python/typography_captions.py),Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.subtitle_edit,Subtitle Edit CLI,I - Typography and Subtitles,Cataloged,UNAVAILABLE_DEFERRED,Deferred,pysubs2 + libass handle subtitle generation natively in Python.
+tech.qsv,Intel Quick Sync Video,J - Graphics and Hardware Acceleration,Intel Driver 32.0.101.8331,EXECUTED_SUCCESSFULLY,Integrated into LeafRay,Executed: h264_qsv hardware acceleration test & render
+tech.onevpl,Intel oneVPL,J - Graphics and Hardware Acceleration,FFmpeg 9.1 built-in (--enable-libvpl),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.d3d11,Direct3D 11,J - Graphics and Hardware Acceleration,Windows 11 26H2,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.d3d11va,D3D11VA,J - Graphics and Hardware Acceleration,FFmpeg 9.1 built-in (--enable-d3d11va),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.angle,ANGLE,J - Graphics and Hardware Acceleration,Bundled in Chrome/Edge/WebView2,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.wgpu,wgpu,J - Graphics and Hardware Acceleration,wgpu 0.33.0,EXECUTED_SUCCESSFULLY,Newly installed & GPU-tested (isolated py_env),Executed: real Vulkan WGSL compute filmic shader on Shots 1 & 5 (Intel Graphics)
+tech.vulkan,Vulkan,J - Graphics and Hardware Acceleration,FFmpeg 9.1 (--enable-vulkan),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.opengl,OpenGL / WebGL2,J - Graphics and Hardware Acceleration,Driver 4.6 + WebGL2 via ANGLE,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.webgpu,WebGPU,J - Graphics and Hardware Acceleration,wgpu 0.33.0 WGSL + Chrome WebGPU,EXECUTED_SUCCESSFULLY,Newly installed & functionally tested,Executed: WGSL Filmic Post shader pass + split comparison proof
+tech.chromium,Chromium / Chrome / Edge Headless,J - Graphics and Hardware Acceleration,Installed Chrome & Edge + Playwright cache,EXECUTED_SUCCESSFULLY,Tested,Executed: isolated offline headless Chromium CDP capture across 8 alpha overlays & 2 WebGL transitions
+tech.libx264,libx264,K - Professional Encoding and Export,FFmpeg 9.1 built-in (--enable-libx264),EXECUTED_SUCCESSFULLY,Integrated into LeafRay,Available / fallback path verified
+tech.libx265,libx265,K - Professional Encoding and Export,FFmpeg 9.1 built-in (--enable-libx265),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.svt_av1,SVT-AV1 (libsvtav1),K - Professional Encoding and Export,FFmpeg 9.1 built-in (--enable-libsvtav1),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.libaom,libaom,K - Professional Encoding and Export,FFmpeg 9.1 built-in (--enable-libaom),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.libvpx,libvpx,K - Professional Encoding and Export,FFmpeg 9.1 built-in (--enable-libvpx),EXECUTED_SUCCESSFULLY,Tested,Executed: libvpx-vp9 yuva420p transparent alpha WebM overlays
+tech.libopus,libopus,K - Professional Encoding and Export,FFmpeg 9.1 built-in (--enable-libopus),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.flac,FLAC,K - Professional Encoding and Export,FFmpeg 9.1 built-in,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.gpac,GPAC (MP4Box),K - Professional Encoding and Export,Cataloged,UNAVAILABLE_DEFERRED,Deferred,FFmpeg mov/mp4 muxer covers faststart/fragmentation cleanly.
+tech.bento4,Bento4,K - Professional Encoding and Export,Cataloged,UNAVAILABLE_DEFERRED,Deferred,HLS/DASH packaging deferred.
+tech.mkvtoolnix,MKVToolNix,K - Professional Encoding and Export,Cataloged,UNAVAILABLE_DEFERRED,Deferred,FFmpeg Matroska muxer handles MKV natively.
+tech.otio,OpenTimelineIO,L - Quality Control and Interoperability,0.18.1,EXECUTED_SUCCESSFULLY,Integration-ready (tested in engines/python/interchange_otio.py),Executed: exported commercial timeline to PRODUCTION_TIMELINE.otio
+tech.mediainfo,MediaInfo (pymediainfo),L - Quality Control and Interoperability,7.0.1,EXECUTED_SUCCESSFULLY,Integration-ready (tested in engines/python/interchange_otio.py),Executed: multi-stream container validation on both final MP4s
+tech.vmaf,VMAF (libvmaf),L - Quality Control and Interoperability,FFmpeg 9.1 built-in (--enable-libvmaf),UNAVAILABLE_DEFERRED,Deferred,"Per Section 06, deterministic PSNR/SSIM/frame-integrity checks prioritized."
+tech.qctools,QCTools,L - Quality Control and Interoperability,Cataloged,UNAVAILABLE_DEFERRED,Deferred,FFmpeg signalstats filter provides core frame QC metrics without QCTools GUI.
+tech.exiftool,ExifTool,L - Quality Control and Interoperability,Cataloged,UNAVAILABLE_DEFERRED,Deferred,Stripping camera EXIF GPS metadata handled safely via FFmpeg `-map_metadata -1`.
+tech.bwf_metaedit,BWF MetaEdit,L - Quality Control and Interoperability,Cataloged,UNAVAILABLE_DEFERRED,Deferred,Broadcast WAV chunk compliance when BWF export is added.
+tech.playwright,Playwright,L - Quality Control and Interoperability,1.65.2,EXECUTED_SUCCESSFULLY,Tested,Executed: deterministic browser control driving CDP frames
+tech.puppeteer,Puppeteer,L - Quality Control and Interoperability,Cataloged,UNAVAILABLE_DEFERRED,Deferred,Avoid duplicate headless browser driver.
+tech.libyuv,libyuv,L - Quality Control and Interoperability,Bundled inside Chromium & PyAV/FFmpeg,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.openjpeg,OpenJPEG,L - Quality Control and Interoperability,FFmpeg 9.1 built-in (--enable-libopenjpeg),AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.pydantic,Pydantic,Support - Data Contracts,2.14.4,AVAILABLE_BUT_UNUSED,Integrated into LeafRay,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.sqlite,SQLite (WAL),Support - Persistence,3.12.10,AVAILABLE_BUT_UNUSED,Integrated into LeafRay,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.ssim_psnr,FFmpeg/skimage SSIM & PSNR,Support - Quality Control,FFmpeg built-in + skimage,AVAILABLE_BUT_UNUSED,Tested,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.pytest,pytest,Support - Verification,9.2.0,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.hypothesis,Hypothesis,Support - Property Testing,6.170.33,AVAILABLE_BUT_UNUSED,Installed,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.psutil,psutil,Support - Telemetry & Benchmarks,7.2.2,AVAILABLE_BUT_UNUSED,Tested,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.svg_glsl_wasm,SVG / GLSL / WebAssembly / Web Workers,Support - Web Standards,Web Standards,AVAILABLE_BUT_UNUSED,Already available,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.pyside6,PySide6,Support - Desktop UI,6.12.1 (stage00c),AVAILABLE_BUT_UNUSED,Integrated into LeafRay,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.mcp_sdk,MCP Python SDK,Support - Agent Protocol,1.30.0 (stage00c),AVAILABLE_BUT_UNUSED,Integrated into LeafRay,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.blender_excluded,Blender,Excluded Policy Item,EXCLUDED,AVAILABLE_BUT_UNUSED,Not applicable,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial
+tech.typescript,TypeScript,Support - Component Contracts,7.0.2,AVAILABLE_BUT_UNUSED,Newly installed & functionally tested,Not selected to avoid duplicate engines or over-stylizing luxury coffee commercial

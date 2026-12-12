@@ -1,0 +1,96 @@
+{
+  "schema_version": "1.0",
+  "studio_principles": {
+    "manvsmachine_precision": "Hard-surface industrial sculpture, razor specular rim highlights, zero wasted UI boxes, kinetic timing locked tightly to transient audio percussion.",
+    "tendril_materiality": "Tactile glass/metal/mineral realism, moody chiaroscuro lighting sculpturing form out of shadow rather than lighting everything evenly.",
+    "ordinary_folk_story_flow": "Continuous match-cut metamorphosis where shapes & letterforms evolve into subsequent scenes rather than hard resetting slides.",
+    "buck_kinetic_character": "Deliberate anticipation, overshoot squash-and-stretch, organic paper/grain tactility, alternating high-energy cadence and poised silence.",
+    "territory_editorial_worldbuilding": "Hairline architectural registration ticks, fine cartographic terrain contours, restrained typography anchored in negative space without SaaS dashboard cards."
+  },
+  "strict_anti_slop_rules": [
+    "No generic SaaS blue gradient backdrops.",
+    "No floating glass dashboard stat cards or progress-bar widgets masquerading as film.",
+    "No SMPTE test bars or lavfi color test patterns inside creative benchmark deliverables.",
+    "No meaningless drifting sphere fields without focal motivation.",
+    "No gratuitous transitions; every cut/morph earns its rhythmic or narrative beat."
+  ],
+  "benchmarks": [
+    {
+      "id": "benchmark_a_luxury_perfume_16x9",
+      "title": "NOCTURNE IV — Essence of Obsidian & Amber",
+      "format": "1920x1080 (16:9), 8.0s @ 30fps",
+      "references": ["Tendril", "ManvsMachine"],
+      "palette": ["#070606", "#1C140E", "#D6A860", "#F6EFE6"],
+      "typography": {"display": "Cormorant Garamond Variable", "editorial_sub": "Instrument Serif Italic", "micro": "JetBrains Mono"},
+      "lighting_and_color": "Low-key obsidian studio, swept champagne-gold spot + Fresnel silhouette rim + basalt caustic floor reflections + analog warm halation.",
+      "storyboard": [
+        {"t": "0.0-2.4s", "shot": "Silhouette Awakening", "motion": "Sweeping narrow rim spotlight glides slowly across fluted glass ribs out of deep velvet black; soft crystal resonance swell."},
+        {"t": "2.4-5.4s", "shot": "Sculptural 3/4 Hero Reveal", "motion": "Camera orbits smoothly from side rim into hero 3/4 reveal as brushed brass collar and suspended amber fragrance core catch overhead warm softbox; baseline-masked 'NOCTURNE IV' rises smoothly."},
+        {"t": "5.4-8.0s", "shot": "Poised Editorial Rest", "motion": "Flacon settles off-center right leaving generous obsidian negative space left; hairline brass rule draws under italic subtitle 'Distilled Stillness'."}
+      ],
+      "sound_design": "55Hz velvet drone + crystal ping harmonics at 1.1s & 2.6s + warm subtle room tail (-16 LUFS)."
+    },
+    {
+      "id": "benchmark_b_sports_commercial_9x16",
+      "title": "APEX STRIDE 01 — Defy Drag",
+      "format": "1080x1920 (9:16), 7.5s @ 30fps",
+      "references": ["ManvsMachine", "Nike Kinetic Campaigns"],
+      "palette": ["#090A0C", "#17191E", "#DCFF2E", "#F5F5F2"],
+      "typography": {"display": "Barlow Condensed ExtraBold Italic", "micro": "JetBrains Mono"},
+      "lighting_and_color": "High-contrast asphalt dark stage with sharp volt rim lighting, directional speed streaks, and zero soft gradients.",
+      "storyboard": [
+        {"t": "0.0-1.6s", "shot": "Percussive Kinetic Cold Open", "motion": "Locked 132 BPM brutalist type hits ('STRIDE.' / 'FASTER.' / 'NO DRAG.') slicing diagonally across dark grain."},
+        {"t": "1.6-4.8s", "shot": "3D Aero-Sole Sculptural Sweep", "motion": "Three.js sculpted aerodynamic carbon lattice wing sweeps dynamically at low tracking angles while crisp volt speed planes rush past on every drum transient."},
+        {"t": "4.8-5.5s", "shot": "Vacuum Silence Breath", "motion": "Music drops out completely to stark pulse heartbeat while camera locks extreme tight rim detail."},
+        {"t": "5.5-7.5s", "shot": "Impact Finale Lockup", "motion": "Heavy sub drop hits 'APEX 01' stacked lockup with razor volt slash wipe cleanly settling."}
+      ],
+      "sound_design": "132 BPM punchy sub-kick + crisp metallic transient ticks + turbine air whoosh + 0.7s dead-stop silence breath before closing slam (-13 LUFS)."
+    },
+    {
+      "id": "benchmark_c_kinetic_type_16x9",
+      "title": "Form Follows Rhythm — Kinetic Typography Essay",
+      "format": "1920x1080 (16:9), 8.0s @ 30fps",
+      "references": ["Ordinary Folk", "BUCK"],
+      "palette": ["#F2ECE1", "#151514", "#D83B1F", "#46634D"],
+      "typography": {"display_serif": "Instrument Serif", "avant_display": "Syne Variable", "mono": "JetBrains Mono"},
+      "lighting_and_color": "Matte tactile bone cardstock with organic paper fiber texture, print halftone accents, and crisp ink polarity inversions.",
+      "storyboard": [
+        {"t": "0.0-2.2s", "shot": "Ink Drop -> Anticipation Word", "motion": "Vermilion ink dot drops -> expands with elastic overshoot into oversized serif 'FORM' squeezing downward before snapping upright."},
+        {"t": "2.2-4.6s", "shot": "Letterform Portal Match-Cut", "motion": "Circular counter zooms smoothly full-bleed flipping into midnight ink world; radial rotating spoke words ('TIME', 'WEIGHT', 'BREATH') spin in orbital unison."},
+        {"t": "4.6-6.3s", "shot": "Asymmetric Split Diagonal Cut", "motion": "Spokes collapse cleanly into vertical crimson divider tearing canvas into asymmetrical Syne variable-weight pulsing typography."},
+        {"t": "6.3-8.0s", "shot": "Editorial Manifesto Close", "motion": "Clears smoothly back to sunlit paper texture with fine Swiss-grid corner ticks and poised italic closing line: 'Every frame earns its cut.'"}
+      ],
+      "sound_design": "Acoustic woodblock/marimba plucks + paper brush sweeps + resonant warm chord settle."
+    },
+    {
+      "id": "benchmark_d_restaurant_ad_9x16",
+      "title": "KAVIR ROASTERY — Fire, Steam & Crema",
+      "format": "1080x1920 (9:16), 8.0s @ 30fps",
+      "references": ["Boutique Culinary & Specialty Coffee Commercials"],
+      "palette": ["#160E09", "#3B2112", "#C9752A", "#F7EFE2"],
+      "typography": {"display": "Cormorant Garamond Italic Variable", "hindi_accent": "Noto Sans Devanagari Variable", "sans": "Inter"},
+      "lighting_and_color": "Candlit amber highlights, rich dark roast espresso browns, organic fluid shader crema texture, soft golden halation glow — strictly ZERO SMPTE bars.",
+      "storyboard": [
+        {"t": "0.0-2.7s", "shot": "Macro Crema Swirl Shader", "motion": "Custom GLSL fluid domain-warped crema & roasted espresso swirl rings inside dark ceramic cup rim with rising organic steam trails."},
+        {"t": "2.7-5.3s", "shot": "3D Amber Pour & Carafe Specular", "motion": "Warm dissolve into Three.js glistening golden-amber stream pouring into faceted glass carafe with swirling floor caustics."},
+        {"t": "5.3-8.0s", "shot": "Culinary Editorial Sign-Off", "motion": "Soft linen bottom band sweeps smoothly unveiling serif 'Single Origin · Slow Roasted' alongside Hindi accent 'ताज़ा अरोमा · हर घूँट में'."}
+      ],
+      "sound_design": "Warm micro-bubble simmer texture + subtle ceramic clink + soft acoustic guitar-like harmonic plucks (-14 LUFS)."
+    },
+    {
+      "id": "benchmark_e_documentary_editorial_16x9",
+      "title": "ABOVE THE MONSOON — Hydrological Atlas",
+      "format": "1920x1080 (16:9), 8.5s @ 30fps",
+      "references": ["Territory Studio", "Archival Documentary Essays"],
+      "palette": ["#0C0F13", "#EAE3D2", "#C99E4E", "#B63A2E"],
+      "typography": {"display": "Cormorant Garamond Variable", "cartography": "JetBrains Mono Variable", "editorial": "Instrument Serif Italic"},
+      "lighting_and_color": "Slate charcoal topographic relief lit obliquely from low sun angle, etched brass elevation iso-lines, misty depth fog, zero SaaS widgets.",
+      "storyboard": [
+        {"t": "0.0-3.3s", "shot": "Procedural 3D Topographic Ridge Flyover", "motion": "Three.js multi-octave FBM mountain ridgeline shaded with oblique tungsten sunlight and glowing brass iso-elevation contours under rolling mist."},
+        {"t": "3.3-6.0s", "shot": "Cartographic Wind-Vector Atlas", "motion": "Camera tilts top-down dissolving cleanly into crisp SVG isobar arcs, monsoon wind vector arrows, and Territory-style coordinate hairlines."},
+        {"t": "6.0-8.5s", "shot": "Broadcast Essay Title Card", "motion": "Terrain recedes into misty silhouette as clean hairline brass rule reveals 'ABOVE THE MONSOON — Ep. IV'."}
+      ],
+      "sound_design": "Distant atmospheric rain/wind lowbed + contemplative felt-piano intervals + subtle mechanical reticle ticks (-16 LUFS)."
+    }
+  ]
+}

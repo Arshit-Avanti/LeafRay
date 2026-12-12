@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
 import shiboken6
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -49,6 +50,7 @@ class UnifiedStudioView(QWidget):
     cancel_production_requested = Signal()
     retry_production_requested = Signal()
     new_creation_requested = Signal()
+    prepare_delivery_requested = Signal(str, str)
     export_artifact_requested = Signal(str, str, str)  # project_id, artifact_id, dest_path
     open_advanced_requested = Signal(str)  # tab key ("media"|"analysis"|"timeline"|"styles")
     open_projects_requested = Signal()
@@ -235,6 +237,13 @@ class UnifiedStudioView(QWidget):
             "Optionally describe your hook, story focus, audience, or mood — or leave blank for AI Auto Director..."
         )
         s3.addWidget(self._prompt_edit)
+        self._external_review = QCheckBox("Use OpenRouter for this approved production")
+        self._review_asset_ids: tuple[str, ...] = ()
+        self._external_review.setToolTip(
+            "Allow the brief and derived still images from this run to go to OpenRouter. "
+            "Use only synthetic or approved public material."
+        )
+        s3.addWidget(self._external_review)
 
         self._opt_drawer = CollapsibleSection(
             "Optional Creative, Niche & Delivery Overrides",
@@ -289,7 +298,7 @@ class UnifiedStudioView(QWidget):
         apply_glass_shadow(self._create_btn, blur=24, y_offset=8, alpha=42)
         self._create_btn.clicked.connect(self._emit_create_video)
 
-        cta_note = QLabel("Automatically runs supported preparation, analysis, assembly, and local QSV/CPU render stages.")
+        cta_note = QLabel("Creates, checks, and exports your edit locally. Try “fast pacing,” “slow pacing,” or “no transitions.”")
         cta_note.setObjectName("MutedText")
         cta_note.setWordWrap(True)
         cta_wrap.addWidget(self._create_btn)
@@ -441,18 +450,15 @@ class UnifiedStudioView(QWidget):
         rcl = QVBoxLayout(rev_card)
         rcl.setContentsMargins(20, 18, 20, 18)
         rcl.setSpacing(10)
-        rt = QLabel("Quality Inspection & Natural Revisions")
+        rt = QLabel("Quality Review")
         rt.setFont(rounded_display_font(14))
         rcl.addWidget(rt)
         self._del_qc_lbl = QLabel(
-            "Local AppContainer render & SHA-256 verification passed. "
-            "Autonomous natural-language revision prompts ('Make intro stronger', 'Cinematic color', "
-            "'Add captions') activate once Codex's creative revision engine is integrated."
+            "The worker verifies the rendered video and its SHA-256. See the production log for the review performed."
         )
         self._del_qc_lbl.setObjectName("MutedText")
         self._del_qc_lbl.setWordWrap(True)
         rcl.addWidget(self._del_qc_lbl)
-        rcl.addWidget(StatusBadge("AI Revisions & Captions: Planned (Codex Backend)", "planned"))
         right_del.addWidget(rev_card)
 
         yt_card = QFrame()
@@ -462,28 +468,23 @@ class UnifiedStudioView(QWidget):
         ycl.setContentsMargins(20, 18, 20, 18)
         ycl.setSpacing(10)
         yt_hdr = QHBoxLayout()
-        yt_title = QLabel("Optional Publishing (Separated)")
+        yt_title = QLabel("YouTube Delivery")
         yt_title.setFont(rounded_display_font(14))
         yt_hdr.addWidget(yt_title, 1)
         yt_hdr.addWidget(StatusBadge("Publishing Offline / Disabled", "planned"))
         ycl.addLayout(yt_hdr)
 
         yt_note = QLabel(
-            "Your video is saved locally with zero YouTube account required. "
-            "When authorized YouTube integration ships, uploads default strictly to Private."
+            "Prepare a thumbnail and editable metadata draft from the final video. "
+            "The draft uses private visibility."
         )
         yt_note.setObjectName("MutedText")
         yt_note.setWordWrap(True)
         ycl.addWidget(yt_note)
 
-        self._yt_vis = QComboBox()
-        self._yt_vis.addItems(["Private (Default)", "Unlisted", "Public"])
-        self._yt_vis.setEnabled(False)
-        ycl.addWidget(self._yt_vis)
-
-        yt_btn = QPushButton("Authorize Private Upload (Unavailable)")
-        yt_btn.setEnabled(False)
-        ycl.addWidget(yt_btn)
+        self._prepare_delivery_btn = QPushButton("Prepare Thumbnail and Metadata")
+        self._prepare_delivery_btn.clicked.connect(self._on_prepare_delivery)
+        ycl.addWidget(self._prepare_delivery_btn)
         right_del.addWidget(yt_card)
         right_del.addStretch(1)
 
@@ -533,7 +534,7 @@ class UnifiedStudioView(QWidget):
             self._s1_title.setText("1 · Reference footage or audio (optional for generation)")
             self._s3_title.setText("3 · Describe the video to generate")
             self._prompt_edit.setPlaceholderText(
-                "Describe scenes, visual mood, pacing, and story (requires future Codex generation engine if no footage is uploaded)..."
+                "Describe scenes, visual mood, pacing, and story (generative video is currently unavailable)..."
             )
             self.select_template("custom-video-generation")
         else:
@@ -633,6 +634,10 @@ class UnifiedStudioView(QWidget):
         intent: dict[str, Any] | None,
         assets: list[dict[str, Any]],
     ) -> None:
+        asset_ids = tuple(sorted(asset["asset_id"] for asset in assets))
+        if project_id != self._project_id or asset_ids != self._review_asset_ids:
+            self._external_review.setChecked(False)
+        self._review_asset_ids = asset_ids
         self._project_id = project_id
         if project_id:
             self._hero.set_context_label(f"Active: {project_name} · {len(assets)} clips · 11 Adaptive Styles")
@@ -716,6 +721,11 @@ class UnifiedStudioView(QWidget):
             "render_quality_preset": self._preset_combo.currentText(),
         }
 
+    def take_external_review_approval(self) -> bool:
+        approved = self._external_review.isChecked()
+        self._external_review.setChecked(False)
+        return approved
+
     def _emit_create_video(self) -> None:
         self.create_video_requested.emit(self.collect_intent(), self._mode)
 
@@ -731,12 +741,29 @@ class UnifiedStudioView(QWidget):
             art = run["artifact"]
             self._last_artifact = art
             self._last_artifact_path = run["artifact_path"]
+            self._prepare_delivery_btn.setEnabled(art.get("mode") == "final")
             dur = format_ms(art.get("total_duration_ms")) if art.get("total_duration_ms") else "-"
-            enc = "Intel Quick Sync (H.264)" if art.get("encoder") == "h264_qsv" else "CPU Fallback (H.264)"
+            enc = "Intel Quick Sync (H.264)" if art.get("encoder") == "h264_qsv" else "CPU (H.264)"
             self._del_specs_lbl.setText(
                 f"Duration: {dur}  ·  Resolution: {art.get('width', '-')}×{art.get('height', '-')} ({run.get('aspect_ratio')})  ·  "
                 f"Encoder: {enc}  ·  Size: {format_bytes(art.get('size_bytes'))}  ·  SHA-256: {art['sha256'][:12]}..."
             )
+            evaluation = art.get("creative_evaluation") or {}
+            acceptance = art.get("acceptance") or {}
+            attempts = evaluation.get("provider_attempts") or []
+            accepted_calls = sum(event.get("ok") is True for event in attempts)
+            notes = [
+                "Video validation passed.",
+                "Creative API review completed." if evaluation.get("state") == "evaluated"
+                else "Creative review pending operator review." if acceptance.get("creative") == "pending"
+                else "Local technical and editorial checks completed.",
+            ]
+            if evaluation.get("refinement_attempted"):
+                notes.append("Selected the corrected preview." if evaluation.get("refinement_selected")
+                             else "Retained the original preview after comparison.")
+            if attempts:
+                notes.append(f"OpenRouter validated {accepted_calls} of {len(attempts)} task responses.")
+            self._del_qc_lbl.setText(" ".join(notes))
             self._del_player.load_media(run["artifact_path"], label="Finished Video")
             self._phase_stack.setCurrentIndex(2)
             self._scroll.verticalScrollBar().setValue(0)
@@ -759,10 +786,7 @@ class UnifiedStudioView(QWidget):
         self._act_badge.set_status(btxt, bvar)
 
         stages = run.get("stages", [])
-        done_cnt = sum(1 for s in stages if s["status"] == "succeeded")
-        sup_cnt = sum(1 for s in stages if s["status"] != "planned")
-        pct = int(round((done_cnt / max(1, sup_cnt)) * 100)) if status == "running" else (100 if status == "succeeded" else 0)
-        self._act_progress.setValue(pct)
+        self._act_progress.setValue(run.get("progress", 0))
 
         err = run.get("error_message")
         self._act_err_lbl.setText(err or "")
@@ -789,13 +813,15 @@ class UnifiedStudioView(QWidget):
                 "failed": "failed",
                 "cancelled": "cancelled",
                 "planned": "planned",
+                "skipped": "planned",
             }.get(st["status"], "pending")
             label_map = {
                 "succeeded": "Completed",
                 "running": "In Progress",
                 "failed": "Blocked",
                 "cancelled": "Cancelled",
-                "planned": "Planned (Codex)",
+                "planned": "Planned",
+                "skipped": "Skipped",
                 "pending": "Queued",
             }
             rl.addWidget(StatusBadge(label_map.get(st["status"], st["status"]), st_badge_var))
@@ -803,6 +829,10 @@ class UnifiedStudioView(QWidget):
 
         decs = run.get("decisions", [])
         self._decisions_lbl.setText("Production Log: " + "  |  ".join(decs) if decs else "")
+
+    def _on_prepare_delivery(self) -> None:
+        if self._last_artifact:
+            self.prepare_delivery_requested.emit(self._last_artifact["project_id"], self._last_artifact["artifact_id"])
 
     def _on_download_copy(self) -> None:
         if not self._last_artifact:

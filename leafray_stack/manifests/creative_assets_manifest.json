@@ -1,0 +1,307 @@
+{
+  "schema_version": "1.0",
+  "generated_by": "leafray_stack/scripts/build_creative_assets.py",
+  "zero_cost_compliance": true,
+  "third_party_copyrighted_media": false,
+  "counts": {
+    "luts": 13,
+    "audio_sfx_beds": 6,
+    "glsl_shaders": 6
+  },
+  "luts": [
+    {
+      "asset_id": "lut.natural_cinematic_v1",
+      "title": "LeafRay Natural Cinematic",
+      "file": "creative_assets/luts/natural_cinematic_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Cinematic / General",
+      "guidance": "Balanced midtone contrast, soft highlight roll-off, neutral natural skin preservation.",
+      "avoid": "Avoid on clinical medical footage needing strict diagnostic white accuracy.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "c5810d837ebcb1f2bd79b0d95e3c412b891f614a5a55b1ac0ad6c149e95f2517"
+    },
+    {
+      "asset_id": "lut.luxury_warm_editorial_v1",
+      "title": "LeafRay Luxury Gold Editorial",
+      "file": "creative_assets/luts/luxury_warm_editorial_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Luxury / Fashion / Jewelry",
+      "guidance": "Rich shadow separation, subtle golden midtones, cream highlight roll-off, protected skin.",
+      "avoid": "Avoid on budget flash-sale promos or cool industrial tech.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "54d5e90b36f4ab5bf2be2aeae1cdbfa66fa2c3dca90f06f2b4e4aa501cc3f195"
+    },
+    {
+      "asset_id": "lut.restaurant_appetizing_v1",
+      "title": "LeafRay Culinary Appetizing Warmth",
+      "file": "creative_assets/luts/restaurant_appetizing_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Restaurant & Food / Cafe",
+      "guidance": "Boosts warm crust/caramel clarity, avoids sickly green casts, preserves fresh herb saturation.",
+      "avoid": "Avoid pushing greens toward cyan/teal which makes food look unappetizing.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "06086bc3370cc391465fe3b1ecba90b11f5b71943aec414aa5284faba5b9801b"
+    },
+    {
+      "asset_id": "lut.documentary_neutral_archive_v1",
+      "title": "LeafRay Documentary Truthful",
+      "file": "creative_assets/luts/documentary_neutral_archive_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Documentary / Journalism",
+      "guidance": "Ultra-restrained tone curve preserving archival reality and accurate skin/environment hues.",
+      "avoid": "Do not swap for stylized teal-orange grades on factual documentaries.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "7ef58f0f486d896a4b5290a120d6808bad5a1694cd9fa0eaa2ff875729b84b0e"
+    },
+    {
+      "asset_id": "lut.fashion_soft_film_v1",
+      "title": "LeafRay Fashion Editorial Fade",
+      "file": "creative_assets/luts/fashion_soft_film_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Fashion / Lifestyle",
+      "guidance": "Slightly lifted silver-gelatin shadows with controlled garment color fidelity.",
+      "avoid": "Avoid heavy saturation boost on neon fabrics.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "bf9dc8728fbcc284f010f78a69a943b7f12d003fdeb3b434411f0cb097b53a35"
+    },
+    {
+      "asset_id": "lut.travel_golden_hour_v1",
+      "title": "LeafRay Travel Sunlit Vista",
+      "file": "creative_assets/luts/travel_golden_hour_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Travel & Culture / Real Estate Exterior",
+      "guidance": "Crisp sky dynamic range, gentle golden sunlight warmth, pleasing foliage balance.",
+      "avoid": "Avoid over-warming indoor overcast interiors.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "9229ace323c091c87631967c4e5bdf8c75d0ecd73689ad9cb45ac3a20e85288a"
+    },
+    {
+      "asset_id": "lut.automotive_steel_crisp_v1",
+      "title": "LeafRay Automotive Crisp Steel",
+      "file": "creative_assets/luts/automotive_steel_crisp_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Automotive / Tech Hardware",
+      "guidance": "Cool specular precision on chrome/paint with punchy road blacks.",
+      "avoid": "Avoid using unmasked cool shift on close-up portraits.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "9e3ada6906668dce7799a6012999d0cac896dc1c36e3370f0504a2262919231e"
+    },
+    {
+      "asset_id": "lut.fitness_kinetic_punch_v1",
+      "title": "LeafRay Fitness Dynamic Punch",
+      "file": "creative_assets/luts/fitness_kinetic_punch_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Fitness & Sports",
+      "guidance": "Energetic micro-contrast and crisp athletic clarity with skin tone guard.",
+      "avoid": "Keep skin_protect enabled to avoid harsh red sweat hues.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "0518175e9483be9d523ab9975bb45bb05fe820ec96dab25ce594ee97f1298be6"
+    },
+    {
+      "asset_id": "lut.corporate_clean_studio_v1",
+      "title": "LeafRay Corporate Clean Balanced",
+      "file": "creative_assets/luts/corporate_clean_studio_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Corporate / SaaS / B2B",
+      "guidance": "Neutral crisp studio balance tailored for office lighting, screens, and brand logos.",
+      "avoid": "Avoid heavy film fade that softens UI text contrast.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "15659c55b8ca10c8f16f7429897f3f817f501872027c8cf2a9e83b69b5c2f233"
+    },
+    {
+      "asset_id": "lut.educational_legible_v1",
+      "title": "LeafRay Educational Clarity",
+      "file": "creative_assets/luts/educational_legible_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Educational / Tutorial / Podcast",
+      "guidance": "Neutral daylight clarity prioritizing speaker eye contact and whiteboard/screen legibility.",
+      "avoid": "Do not lower highlights aggressively on bright slides.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "68ecda8a7b1992799d6af9bc3804460f03931f727172c1d8eaf5b88cf23c9778"
+    },
+    {
+      "asset_id": "lut.personal_brand_warmth_v1",
+      "title": "LeafRay Creator Flattering Warmth",
+      "file": "creative_assets/luts/personal_brand_warmth_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Personal Branding / Talking Head",
+      "guidance": "Flattering neutral-warm key light roll-off keeping skin healthy and inviting.",
+      "avoid": "Avoid green/cyan shadow cast.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "2538d7a5bbb5213df010c01b1eeaf31d83da53e65d3147ba276067eefe8bdca8"
+    },
+    {
+      "asset_id": "lut.product_true_color_v1",
+      "title": "LeafRay E-Commerce True Product",
+      "file": "creative_assets/luts/product_true_color_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Commercial Ads / E-Commerce",
+      "guidance": "Neutral gamma & clean brightness preserving exact advertised product SKU colors.",
+      "avoid": "Never apply creative color casts when color fidelity of merchandise matters.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "3e5572837d4d8f3aa5276902f145202190e73172e27da212174b571e273f360f"
+    },
+    {
+      "asset_id": "lut.high_energy_vivid_v1",
+      "title": "LeafRay High-Energy Modern Pop",
+      "file": "creative_assets/luts/high_energy_vivid_v1.cube",
+      "format": "Adobe .cube 3D LUT (17x17x17)",
+      "input_colorspace": "Rec.709 / sRGB SDR",
+      "skin_tone_preserved": true,
+      "target_niches": "Viral Shorts / High-Energy Motion",
+      "guidance": "Saturated mobile-screen pop built for 9:16 social retention without blown whites.",
+      "avoid": "Avoid stacking atop already heavily graded footage.",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "commercial_use": true,
+      "sha256": "70e1f17886264b8e3021971fcd832fbdb8718934b3e2cc0c94a58ee6b91e5224"
+    }
+  ],
+  "audio": [
+    {
+      "asset_id": "sfx.whoosh_clean_045s",
+      "file": "creative_assets/audio/whoosh_clean_045s.wav",
+      "use_case": "Whip-pan, kinetic card entrance, and short-form hook cut",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "sha256": "4ae4321281121c1d02cafb7e0f751cee067d469dd4ec5b40612663bd51b2c48f",
+      "duration_s": 0.45,
+      "sample_rate": 48000,
+      "peak_dbfs": -4.6,
+      "rms_dbfs": -17.29
+    },
+    {
+      "asset_id": "sfx.sub_impact_090s",
+      "file": "creative_assets/audio/sub_impact_090s.wav",
+      "use_case": "Product hero reveal, headline beat drop, scene opening anchor",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "sha256": "f5b11ffae7571803a2caf4c2ef9851c1c20b9c1e3aec808f11a0ab4a8f940020",
+      "duration_s": 0.9,
+      "sample_rate": 48000,
+      "peak_dbfs": -1.34,
+      "rms_dbfs": -14.13
+    },
+    {
+      "asset_id": "sfx.kinetic_riser_180s",
+      "file": "creative_assets/audio/kinetic_riser_180s.wav",
+      "use_case": "Pre-drop build leading into reveal or transition cut",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "sha256": "0c7e410fabf3de2cc3e3a494cc16f397f116cc11d8812895d1c5070c2982e7be",
+      "duration_s": 1.8,
+      "sample_rate": 48000,
+      "peak_dbfs": -2.94,
+      "rms_dbfs": -15.71
+    },
+    {
+      "asset_id": "sfx.callout_chime_065s",
+      "file": "creative_assets/audio/callout_chime_065s.wav",
+      "use_case": "Educational label reveal, metric badge, subtle notification",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "sha256": "2aacc4e0694211ba0215de3fdd05af5680af83bd7c53b4a78f0a7a7f8860016f",
+      "duration_s": 0.65,
+      "sample_rate": 48000,
+      "peak_dbfs": -5.27,
+      "rms_dbfs": -21.17
+    },
+    {
+      "asset_id": "sfx.tactile_pop_014s",
+      "file": "creative_assets/audio/tactile_pop_014s.wav",
+      "use_case": "Animated bullet list or kinetic caption emphasis pop",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "sha256": "7b3a9c87bd628dcd7d5a3083e20e55c5545f24228f85cb8641b74a335a51afd5",
+      "duration_s": 0.14,
+      "sample_rate": 48000,
+      "peak_dbfs": -4.48,
+      "rms_dbfs": -17.46
+    },
+    {
+      "asset_id": "bed.warm_ambient_600s",
+      "file": "creative_assets/audio/warm_ambient_600s.wav",
+      "use_case": "Loopable warm harmonic background bed suitable for ducked dialogue mixes",
+      "license": "CC0-1.0 (Procedural LeafRay)",
+      "sha256": "aea2cd92ed927f85b24f08c920a4fe1b4083fb416980f3569233aa8f66666060",
+      "duration_s": 6.0,
+      "sample_rate": 48000,
+      "peak_dbfs": -11.67,
+      "rms_dbfs": -20.45
+    }
+  ],
+  "shaders": [
+    {
+      "asset_id": "shader.chromatic_pulse_transition",
+      "file": "creative_assets/shaders/chromatic_pulse_transition.glsl",
+      "license": "MIT (LeafRay Original)",
+      "commercial_use": true,
+      "sha256": "7c3d05eb3720de125c11b0bc942af96bd8a113ce6a11b083d568953b74e71aad"
+    },
+    {
+      "asset_id": "shader.directional_luma_wipe",
+      "file": "creative_assets/shaders/directional_luma_wipe.glsl",
+      "license": "MIT (LeafRay Original)",
+      "commercial_use": true,
+      "sha256": "eb6363752f5c371753bc7b4ac9757e94bf624d4f5ee1a3a208da45f3dc3e1785"
+    },
+    {
+      "asset_id": "shader.film_halation_glow",
+      "file": "creative_assets/shaders/film_halation_glow.glsl",
+      "license": "MIT (LeafRay Original)",
+      "commercial_use": true,
+      "sha256": "a7d054352121de0326e3856bd61b936bb4dc750f68d572c7d797feacaaf5d34b"
+    },
+    {
+      "asset_id": "shader.liquid_wave_dissolve",
+      "file": "creative_assets/shaders/liquid_wave_dissolve.glsl",
+      "license": "MIT (LeafRay Original)",
+      "commercial_use": true,
+      "sha256": "ad74b30be199ad931aafaf3058353ff274da09d157ea6ae518304143a7657711"
+    },
+    {
+      "asset_id": "shader.split_panel_parallax",
+      "file": "creative_assets/shaders/split_panel_parallax.glsl",
+      "license": "MIT (LeafRay Original)",
+      "commercial_use": true,
+      "sha256": "80057a6203b4ebe683d0334ab5f34a8a7e7230e9308d43528486bc501ab6ac2c"
+    },
+    {
+      "asset_id": "shader.whip_pan_blur",
+      "file": "creative_assets/shaders/whip_pan_blur.glsl",
+      "license": "MIT (LeafRay Original)",
+      "commercial_use": true,
+      "sha256": "c883c931ba996c412b64ef72664424265d032a54e6067f5d197f3931eaf2586e"
+    }
+  ]
+}

@@ -2,15 +2,19 @@
 
 import argparse
 import asyncio
+from datetime import datetime, timedelta, timezone
 import getpass
 import json
 import os
+import secrets
 from pathlib import Path
 import sys
 import threading
 
 from pydantic import ValidationError
 
+from .components import component_catalog, import_reviewed_overlay
+from .creative_advice import CreativeSignals, FreeTierGrant, GeminiFreeAdvice, advice_schema
 from .db import Database
 from .composition import Canvas, CompositionSpec, FrameRate
 from .decoder import BIN, PINS, setup_decoder_profile
@@ -23,7 +27,10 @@ from .ipc import (
     remove_endpoint_descriptor,
     write_endpoint_descriptor,
 )
-from .local_files import check_data_root, fingerprint, locked_reader
+from .local_files import check_data_root, fingerprint, locked_directory, locked_reader
+from .production import ProductionRequest, production_status, submit_production
+from .production_program import CompositionProgram
+from .templates import CreativeIntent
 from .timeline import ASPECT_PRESETS, ClipTransform, OutputProfile, TRANSITION_KINDS, TransitionSpec
 from .worker import LeafRayWorker
 
@@ -37,8 +44,56 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--data-root", type=Path, default=Path(r"D:\LeafRayData"))
     sub = parser.add_subparsers(dest="command", required=True)
 
+    sub.add_parser("application-discover", help="Discover supported Windows applications and their integration status.")
+    p_capcut = sub.add_parser("application-launch-capcut", help="Open the installed CapCut Desktop application.")
+    p_capcut.add_argument("--authorize", action="store_true", help="Authorize local CapCut launch and Proton verification.")
+    p_capcut.add_argument("--confirm-eligibility", action="store_true",
+                          help="Confirm CapCut is permitted in the computer's actual location and for the account.")
+    p_capcut.add_argument("--connect-vpn", action="store_true", help="Authorize use of Proton's configured connection.")
+    p_vpn = sub.add_parser("application-vpn", help="Observe Proton VPN or use its authorized Connect control.")
+    p_vpn.add_argument("--authorize", action="store_true", help="Authorize Proton TLS verification and optional connect.")
+    p_vpn.add_argument("--connect", action="store_true")
+    p_vpn.add_argument("--require-non-india", action="store_true")
+    p_vpn.add_argument("--capture-window", action="store_true", help="Collect a screenshot digest from Proton's window.")
+    p_vpn.add_argument("--watch-seconds", type=int, choices=range(121), metavar="0..120", default=0)
+
+    p_app = sub.add_parser("application-run", help="Submit a typed edit session with explicit engine routing.")
+    p_app.add_argument("--project-id", required=True)
+    p_app.add_argument("--request-id", required=True)
+    p_app.add_argument("--instructions", required=True, type=Path)
+    p_app.add_argument("--wait", action="store_true")
+    sub.add_parser("application-schema", help="Print the local edit session schema.")
+    sub.add_parser("application-providers", help="List API-only creative planner availability.")
+    p_planner = sub.add_parser("application-plan", help="Request a structured plan for an approved fixture.")
+    p_planner.add_argument("--provider", required=True, help="Audited Windows Generic Credential target.")
+    p_planner.add_argument("--brief", required=True, type=Path)
+    p_planner.add_argument("--approved-fixture", action="store_true")
+
     sub.add_parser("health", help="Initialize DB if needed and print worker health.")
     sub.add_parser("setup-decoder", help="Create the zero-capability Windows AppContainer decoder profile and verify pinned codecs.")
+
+    sub.add_parser("antigravity-probe", help="Check one included-quota Antigravity nonce with no project data.")
+    sub.add_parser("production-components", help="List runtime component contracts and availability.")
+    sub.add_parser("production-program-schema", help="Print the validated V2 production program schema.")
+    overlay = sub.add_parser("import-reviewed-overlay", help="Import a hash-pinned AG-02 alpha fixture into a disposable project.")
+    overlay.add_argument("--project-id", required=True)
+    overlay.add_argument("--component-id", required=True)
+
+    sub.add_parser("creative-advice-schema", help="Print the JSON contract for the manual Antigravity handoff.")
+    advice = sub.add_parser("creative-advice", help="Request one structured suggestion for approved fixture metadata.")
+    advice.add_argument("--signals", type=Path, required=True, help="Local CreativeSignals JSON.")
+    advice.add_argument("--approved-fixture", required=True, choices=["approved_synthetic", "approved_public"])
+    advice.add_argument("--confirmed-billing-disabled", required=True, action="store_true",
+                        help="Attest that the designated key belongs to a currently eligible Free tier project.")
+    production = sub.add_parser("produce", help="Queue analysis, an editable timeline, and a validated video.")
+    production.add_argument("--project-id", required=True)
+    production.add_argument("--asset-id", action="append", default=[])
+    production.add_argument("--brief", type=Path, help="Local CreativeIntent JSON.")
+    production.add_argument("--advice", type=Path, help="Optional structured creative advice JSON.")
+    production.add_argument("--program", type=Path, help="Optional local V2 composition program JSON.")
+    production.add_argument("--request-id", default=None)
+    production.add_argument("--cpu", action="store_true")
+    production.add_argument("--wait", action="store_true")
 
     p_proj = sub.add_parser("create-project", help="Create a disposable local project.")
     p_proj.add_argument("--project-id", required=True)
@@ -203,6 +258,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--endpoint-file", type=Path, default=None)
 
     p_dsrv = sub.add_parser("desktop-serve", help="Run parent-authenticated Desktop Named Pipe IPC server.")
+    p_vgem = sub.add_parser("verify-gemini-routes", help="Independently verify dual Gemini 3.8 Flash credentials without exposing secrets.")
+    p_vgem.add_argument("--billing-disabled-confirmed", nargs="*", default=[], help="Confirmed billing-disabled target names.")
+    p_vgem.add_argument("--live-test", action="store_true", help="Run synthetic live check only on confirmed billing-disabled targets.")
     p_dsrv.add_argument("--pipe-name", required=True)
     return parser
 
@@ -229,9 +287,102 @@ def _read_edit_json(path: Path) -> object:
         raise WorkerError(WorkerFailure.INVALID_INPUT) from None
 
 
+def _application_command(args) -> int:
+    from .control_runtime import local_runtime
+
+    # Load the deterministic controller under the same deny-by-default boundary.
+    with local_runtime():
+        from .application_controller import ApplicationController, ApplicationEditRequest, UnsupportedEdit
+
+        controller = ApplicationController()
+    if args.command == "application-schema":
+        print(json.dumps(ApplicationEditRequest.model_json_schema(), indent=2))
+        return 0
+    if args.command == "application-discover":
+        with local_runtime():
+            evidence = controller.discover()
+        print(json.dumps(evidence, indent=2))
+        return 0
+    if args.command in {"application-providers", "application-plan"}:
+        from dataclasses import asdict
+
+        from .application_planning import (
+            PROVIDERS, ApplicationCreativeBrief, PlannerUnavailable, plan_application_edit,
+        )
+
+        if args.command == "application-providers":
+            print(json.dumps([asdict(provider) for provider in PROVIDERS], indent=2))
+            return 0
+        try:
+            brief = ApplicationCreativeBrief.model_validate(_read_edit_json(args.brief))
+            plan = plan_application_edit(args.provider, brief, approved_fixture=args.approved_fixture)
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        except PlannerUnavailable as exc:
+            print(json.dumps({"status": "blocked", "reason": str(exc)}), file=sys.stderr)
+            return 2
+        print(plan.model_dump_json(indent=2))
+        return 0
+    if args.command == "application-launch-capcut":
+        with local_runtime() as runtime:
+            report = controller.launch_capcut(
+                authorized=args.authorize, eligible=args.confirm_eligibility, connect_vpn=args.connect_vpn,
+            )
+        print(json.dumps({**report, "runtime": runtime.snapshot()}, indent=2))
+        return 0 if report["status"] in {"ready", "already_open"} else 2
+    if args.command == "application-vpn":
+        from dataclasses import asdict
+        import time
+
+        from leafray_stack.autonomous.proton_vpn import ProtonVpnController
+
+        if (args.connect or args.capture_window) and not args.authorize:
+            raise WorkerError(WorkerFailure.DENIED)
+        with local_runtime() as runtime:
+            vpn = ProtonVpnController(authorized=args.authorize)
+            status = (vpn.ensure_connected(require_non_india=args.require_non_india)
+                      if args.connect else vpn.observe(require_non_india=args.require_non_india))
+            observations = [asdict(status)]
+            deadline = time.monotonic() + args.watch_seconds
+            recovery_available = args.connect
+            while status.connected and time.monotonic() < deadline:
+                time.sleep(min(5, max(0, deadline - time.monotonic())))
+                status = vpn.observe(require_non_india=args.require_non_india)
+                observations.append(asdict(status))
+                remaining = deadline - time.monotonic()
+                if not status.connected and recovery_available and remaining > 1:
+                    recovery_available = False
+                    status = vpn.ensure_connected(
+                        timeout_s=min(remaining, 25), require_non_india=args.require_non_india,
+                    )
+                    observations.append(asdict(status))
+            window = vpn.capture_window() if args.capture_window else None
+        print(json.dumps({"observations": observations, "window": window, "runtime": runtime.snapshot()}, indent=2))
+        return 0 if status.connected else 2
+    try:
+        request = ApplicationEditRequest.model_validate(_read_edit_json(args.instructions))
+        with local_runtime():
+            worker = LeafRayWorker(data_root=args.data_root) if controller.route(request).scheduled_engine else None
+            report = controller.submit(worker, args.project_id, args.request_id, request)
+    except ValidationError:
+        raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+    except UnsupportedEdit as exc:
+        print(json.dumps({"status": "blocked", "route": controller.route(request).receipt(), "reason": str(exc)}))
+        return 2
+    if args.wait and report["jobs"]:
+        report["jobs"] = asyncio.run(controller.run_jobs(worker, report["jobs"]))
+        report["status"] = ("succeeded" if all(j["status"] == "succeeded" for j in report["jobs"])
+                            else "incomplete")
+    print(json.dumps(report, indent=2))
+    return 0 if report["status"] in {"submitted", "succeeded"} else 2
+
+
 def main(argv: list[str] | None = None) -> int:
     configure_worker_logging()
     args = build_parser().parse_args(argv)
+    if args.command in {"application-discover", "application-vpn", "application-schema",
+                        "application-run", "application-providers", "application-plan", "application-launch-capcut"}:
+        return _application_command(args)
     if args.command == "setup-decoder":
         setup_decoder_profile()
         verified = {}
@@ -249,7 +400,86 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"restored": True, "integrity_ok": restored.integrity_check()}))
         return 0
 
+    if args.command == "antigravity-probe":
+        from .antigravity import probe_included_antigravity
+
+        check_data_root(args.data_root)
+        scratch = args.data_root / "temp"
+        with locked_directory(scratch, create=True):
+            result = asyncio.run(probe_included_antigravity(scratch))
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "production-program-schema":
+        print(json.dumps(CompositionProgram.model_json_schema(), indent=2))
+        return 0
+
+    if args.command == "production-components":
+        print(json.dumps(component_catalog(), indent=2))
+        return 0
+
+    if args.command == "creative-advice-schema":
+        print(json.dumps(advice_schema(), indent=2))
+        return 0
+
+    if args.command == "verify-gemini-routes":
+        from leafray_stack.autonomous.ai_provider import verify_dual_gemini_configurations
+        rep = verify_dual_gemini_configurations(
+            confirmed_billing_disabled_targets=tuple(args.billing_disabled_confirmed),
+            live_test=bool(args.live_test),
+        )
+        print(json.dumps(rep, indent=2))
+        return 0
+
+    if args.command == "creative-advice":
+        try:
+            signals = CreativeSignals.model_validate(_read_edit_json(args.signals))
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        grant = FreeTierGrant(datetime.now(timezone.utc) + timedelta(minutes=5), 1, args.approved_fixture)
+        provider = GeminiFreeAdvice(grant)
+        try:
+            receipt = asyncio.run(provider.advise(signals))
+        except WorkerError:
+            if provider.diagnostic:
+                print(json.dumps({"provider": "gemini-developer-api", "diagnostic": provider.diagnostic}),
+                      file=sys.stderr)
+            raise
+        print(json.dumps({
+            "provider": receipt.provider, "model": receipt.model,
+            "input_tokens": receipt.input_tokens, "output_tokens": receipt.output_tokens,
+        }), file=sys.stderr)
+        print(receipt.advice.model_dump_json())
+        return 0
+
     worker = LeafRayWorker(data_root=args.data_root)
+
+    if args.command == "import-reviewed-overlay":
+        asset = asyncio.run(import_reviewed_overlay(worker.media, args.project_id, args.component_id))
+        print(json.dumps(asset, indent=2))
+        return 0
+
+    if args.command == "produce":
+        try:
+            intent = CreativeIntent.model_validate(_read_edit_json(args.brief)) if args.brief else CreativeIntent()
+            req = ProductionRequest.model_validate({
+                "asset_ids": args.asset_id, "intent": intent, "prefer_qsv": not args.cpu,
+                "creative_advice": _read_edit_json(args.advice) if args.advice else None,
+                "program": _read_edit_json(args.program) if args.program else None,
+            })
+            request_id = args.request_id or secrets.token_hex(16)
+            if not 8 <= len(request_id) <= 80 or not request_id.isascii() or not all(
+                c.isalnum() or c in "-_" for c in request_id
+            ):
+                raise WorkerError(WorkerFailure.INVALID_INPUT)
+        except ValidationError:
+            raise WorkerError(WorkerFailure.INVALID_INPUT) from None
+        job = submit_production(worker, args.project_id, req, request_id)
+        if args.wait:
+            _wait_worker(worker, timeout_seconds=1800.0)
+        status = production_status(worker, args.project_id, job["job_id"])
+        print(json.dumps(status, indent=2))
+        return int(args.wait and status["job"]["status"] != "succeeded")
 
     if args.command == "health":
         print(json.dumps(worker.health(), indent=2))
@@ -450,7 +680,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(worker.scheduler.get_job(args.job_id), indent=2))
         return 0
     if args.command == "job-cancel":
-        print(json.dumps(worker.scheduler.request_cancel(args.job_id, project_id=args.project_id), indent=2))
+        print(json.dumps(worker.cancel_job(args.job_id, project_id=args.project_id), indent=2))
         return 0
     if args.command == "issue-grant":
         grant = worker.permissions.issue_grant(

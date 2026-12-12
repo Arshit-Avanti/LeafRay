@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <title>LeafRay Multilingual Animated Captions (Devanagari + Hinglish Alpha Overlay)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1080px; height: 1920px; overflow: hidden;
+      background: transparent;
+      font-family: "Nirmala UI", "Noto Sans Devanagari", "Segoe UI", Arial, sans-serif;
+    }
+    #root {
+      position: relative; width: 1080px; height: 1920px; overflow: hidden;
+      background: transparent;
+    }
+    /* Safe center-lower mobile zone (y: 1220..1500, avoiding 9:16 bottom caption/right chrome) */
+    .caption-zone {
+      position: absolute;
+      left: 72px; right: 148px; bottom: 380px;
+      display: flex; flex-direction: column; align-items: center; gap: 16px;
+    }
+    .speaker-pill {
+      padding: 8px 22px; border-radius: 999px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1.5px solid rgba(56, 189, 248, 0.55);
+      color: #7DD3FC; font-size: 22px; font-weight: 700; letter-spacing: 0.08em;
+      box-shadow: 0 12px 26px rgba(2, 6, 23, 0.35);
+    }
+    .caption-plate {
+      padding: 24px 32px;
+      border-radius: 28px;
+      background: rgba(10, 15, 28, 0.84);
+      border: 1.5px solid rgba(255, 255, 255, 0.24);
+      box-shadow: 0 22px 48px rgba(2, 6, 23, 0.45);
+      text-align: center;
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 16px;
+    }
+    .word {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 14px;
+      font-size: 48px;
+      line-height: 1.42; /* Generous Devanagari matra vertical clearance */
+      font-weight: 800;
+      color: rgba(255, 255, 255, 0.62);
+      background: transparent;
+    }
+    .word.active {
+      color: #FFFFFF;
+      background: rgba(29, 155, 240, 0.92);
+      box-shadow: 0 8px 22px rgba(29, 155, 240, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1080" data-height="1920" data-duration="4" data-fps="30">
+    <div class="caption-zone">
+      <div class="speaker-pill" id="speakerPill">HINDI + HINGLISH · SYNCED</div>
+      <div class="caption-plate" id="captionPlate"></div>
+    </div>
+  </div>
+
+  <script src="vendor/gsap.min.js"></script>
+  <script>
+    (function () {
+      const cues = [
+        { word: "AI", start: 0.15, end: 0.55 },
+        { word: "ऑटो", start: 0.55, end: 0.95 },
+        { word: "डायरेक्टर", start: 0.95, end: 1.45 },
+        { word: "हर", start: 1.45, end: 1.80 },
+        { word: "फ़्रेम", start: 1.80, end: 2.25 },
+        { word: "बनाए", start: 2.25, end: 2.65 },
+        { word: "शानदार,", start: 2.65, end: 3.10 },
+        { word: "clean", start: 3.10, end: 3.40 },
+        { word: "aur", start: 3.40, end: 3.65 },
+        { word: "studio-ready.", start: 3.65, end: 4.00 }
+      ];
+
+      const plate = document.getElementById("captionPlate");
+      const els = cues.map((c) => {
+        const span = document.createElement("span");
+        span.className = "word";
+        span.textContent = c.word;
+        plate.appendChild(span);
+        return { span, ...c };
+      });
+
+      const state = { t: 0 };
+      function updateWords(sec) {
+        for (const item of els) {
+          const isOn = sec >= item.start && sec < item.end;
+          const past = sec >= item.end;
+          if (isOn) {
+            item.span.classList.add("active");
+            item.span.style.transform = "scale(1.08)";
+            item.span.style.color = "#FFFFFF";
+          } else {
+            item.span.classList.remove("active");
+            item.span.style.transform = "scale(1.0)";
+            item.span.style.color = past ? "#F8FAFC" : "rgba(255,255,255,0.58)";
+          }
+        }
+      }
+      updateWords(0);
+
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#speakerPill", { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "power2.out" }, 0.05)
+        .fromTo("#captionPlate", { y: 28, opacity: 0, scale: 0.94 }, { y: 0, opacity: 1, scale: 1, duration: 0.4, ease: "back.out(1.4)" }, 0.08)
+        .to(state, {
+          t: 4.0, duration: 4.0, ease: "none",
+          onUpdate: function () { updateWords(state.t); }
+        }, 0);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["root"] = tl;
+    })();
+  </script>
+</body>
+</html>

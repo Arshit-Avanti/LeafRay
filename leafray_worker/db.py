@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+import time
 from typing import Iterator
 
 from .errors import WorkerError, WorkerFailure
@@ -277,13 +278,24 @@ class Database:
 
     def connect(self) -> sqlite3.Connection:
         """Open a configured SQLite connection with foreign keys and busy timeout."""
-        conn = sqlite3.connect(self.db_path, timeout=10.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
-        return conn
+        conn = sqlite3.connect(self.db_path, timeout=15.0, isolation_level=None)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 15000;")
+            conn.execute("PRAGMA foreign_keys = ON;")
+            for attempt in range(5):
+                try:
+                    conn.execute("PRAGMA journal_mode = WAL;")
+                    break
+                except sqlite3.OperationalError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.05 * (attempt + 1))
+            conn.execute("PRAGMA synchronous = NORMAL;")
+            return conn
+        except Exception:
+            conn.close()
+            raise
 
     @contextmanager
     def write_transaction(self) -> Iterator[sqlite3.Connection]:

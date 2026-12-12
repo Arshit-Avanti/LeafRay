@@ -7,9 +7,12 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import patch
 
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 
+import leafray_worker.autonomous_bridge  # noqa: F401
 from leafray_desktop.main_window import MainWindow
 from leafray_desktop.theme import apply_studio_theme
 
@@ -63,6 +66,13 @@ def _pump(app: QApplication, seconds: float = 0.05) -> None:
         time.sleep(0.015)
 
 
+def _close_window(win: MainWindow, app: QApplication) -> None:
+    win.close()
+    win.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
 class AG01AcceptanceTests(unittest.TestCase):
     def setUp(self) -> None:
         TEMP_BASE.mkdir(parents=True, exist_ok=True)
@@ -74,11 +84,14 @@ class AG01AcceptanceTests(unittest.TestCase):
         self.clip1 = _make_clip(self.fixtures / "clip1.mp4", source="testsrc2", freq=440, duration=2.0)
         self.clip2 = _make_clip(self.fixtures / "clip2.mp4", source="smptebars", freq=660, duration=2.0)
         self.wav1 = _make_wav(self.fixtures / "bgm.wav", duration=1.5)
+        self._no_ai_env = patch.dict(os.environ, {"LEAFRAY_TEST_OFFLINE_AI": "1"})
+        self._no_ai_env.start()
 
     def tearDown(self) -> None:
+        self._no_ai_env.stop()
         self._tmp.cleanup()
 
-    def _wait_for_production(self, win: MainWindow, app: QApplication, timeout_s: float = 110.0) -> dict:
+    def _wait_for_production(self, win: MainWindow, app: QApplication, timeout_s: float = 180.0) -> dict:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             app.processEvents()
@@ -146,9 +159,7 @@ class AG01AcceptanceTests(unittest.TestCase):
             self.assertEqual(snap_l["artifact"]["height"], 1080)
             self.assertEqual(win._studio_view._phase_stack.currentIndex(), 2)
         finally:
-            win.close()
-            win.deleteLater()
-            _pump(app, 0.35)
+            _close_window(win, app)
 
     def test_c_navigation_and_restart_recovery_and_e_manual_tools(self) -> None:
         app = _get_qapp()
@@ -181,22 +192,23 @@ class AG01AcceptanceTests(unittest.TestCase):
             snap = self._wait_for_production(win, app)
             self.assertEqual(snap["status"], "succeeded")
         finally:
-            win.close()
-            _pump(app, 0.15)
+            _close_window(win, app)
 
         # Simulate application restart -> Test C recovery preserves delivery screen & artifact
         win2 = MainWindow(data_root=self.data_root)
         try:
             win2.show()
-            _pump(app, 0.25)
-            rec = win2._coordinator.snapshot()
+            rec = self._wait_for_production(win2, app, timeout_s=10)
             self.assertEqual(rec["status"], "succeeded")
             self.assertEqual(rec["project_id"], "ag01-rec")
             self.assertEqual(win2._studio_view._phase_stack.currentIndex(), 2)
+            dest = self.root / "recovered.mp4"
+            receipt = win2._bridge.call_sync("artifact_export_copy", {
+                "project_id": "ag01-rec", "artifact_id": rec["artifact"]["artifact_id"], "dest_path": str(dest),
+            })
+            self.assertEqual(hashlib.sha256(dest.read_bytes()).hexdigest(), receipt["sha256"])
         finally:
-            win2.close()
-            win2.deleteLater()
-            _pump(app, 0.35)
+            _close_window(win2, app)
 
     def test_d_failure_and_unavailable_capability_handling(self) -> None:
         app = _get_qapp()
@@ -232,6 +244,4 @@ class AG01AcceptanceTests(unittest.TestCase):
             win._settings_view._seg.set_current("providers", emit=True)
             _pump(app, 0.05)
         finally:
-            win.close()
-            win.deleteLater()
-            _pump(app, 0.35)
+            _close_window(win, app)

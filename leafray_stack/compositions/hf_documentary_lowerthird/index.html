@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>LeafRay Documentary Attribution & D3 Metric Overlay (16:9 Alpha)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px; height: 1080px; overflow: hidden;
+      background: transparent;
+      font-family: "Segoe UI", Arial, sans-serif;
+    }
+    #root {
+      position: relative; width: 1920px; height: 1080px; overflow: hidden;
+      background: transparent;
+    }
+    .lower-third {
+      position: absolute; left: 88px; bottom: 88px;
+      display: flex; align-items: stretch;
+      border-radius: 22px; overflow: hidden;
+      background: rgba(255, 255, 255, 0.94);
+      border: 1.5px solid rgba(15, 23, 42, 0.08);
+      box-shadow: 0 24px 54px rgba(2, 10, 28, 0.35);
+    }
+    .lt-accent { width: 12px; background: linear-gradient(180deg, #38BDF8 0%, #0968E0 100%); }
+    .lt-body { padding: 20px 30px; }
+    .lt-kicker { font-size: 16px; font-weight: 800; letter-spacing: 0.12em; color: #0968E0; }
+    .lt-name { font-size: 38px; font-weight: 800; color: #0F172A; margin-top: 2px; }
+    .lt-role { font-size: 22px; font-weight: 500; color: #475569; margin-top: 2px; }
+
+    .d3-card {
+      position: absolute; right: 88px; top: 84px; width: 520px;
+      padding: 24px 28px; border-radius: 24px;
+      background: rgba(15, 23, 42, 0.90);
+      border: 1.5px solid rgba(125, 211, 252, 0.30);
+      color: #FFFFFF;
+      box-shadow: 0 28px 60px rgba(2, 8, 22, 0.42);
+    }
+    .d3-title { font-size: 22px; font-weight: 800; color: #FFFFFF; }
+    .d3-sub { font-size: 16px; font-weight: 500; color: #94A3B8; margin: 4px 0 14px; }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1920" data-height="1080" data-duration="4" data-fps="30">
+    <div class="lower-third" id="lowerThird">
+      <div class="lt-accent"></div>
+      <div class="lt-body">
+        <div class="lt-kicker">VERIFIED TELEMETRY BENCHMARK</div>
+        <div class="lt-name">LeafRay Production Pipeline</div>
+        <div class="lt-role">AppContainer H.264/AAC · Zero Cloud Lock-In</div>
+      </div>
+    </div>
+
+    <div class="d3-card" id="d3Card">
+      <div class="d3-title">Encode Speedup vs Baseline</div>
+      <div class="d3-sub">D3.js Deterministic Data Visualization</div>
+      <svg id="chartSvg" width="464" height="190" viewBox="0 0 464 190"></svg>
+    </div>
+  </div>
+
+  <script src="vendor/gsap.min.js"></script>
+  <script src="vendor/d3.min.js"></script>
+  <script>
+    (function () {
+      const data = [
+        { label: "CPU x264", val: 42, fill: "#64748B" },
+        { label: "Proxy 540p", val: 74, fill: "#38BDF8" },
+        { label: "Intel QSV", val: 96, fill: "#1D9BF0" }
+      ];
+      const svg = d3.select("#chartSvg");
+      const x = d3.scaleLinear().domain([0, 100]).range([0, 290]);
+      const rows = svg.selectAll("g.row").data(data).enter().append("g")
+        .attr("class", "row")
+        .attr("transform", (_, i) => `translate(0, ${18 + i * 56})`);
+
+      rows.append("text").attr("x", 0).attr("y", 26).attr("fill", "#E2E8F0").attr("font-size", 18).attr("font-weight", 700).text(d => d.label);
+      rows.append("rect").attr("x", 122).attr("y", 6).attr("width", 290).attr("height", 28).attr("rx", 8).attr("fill", "rgba(255,255,255,0.08)");
+      const bars = rows.append("rect").attr("x", 122).attr("y", 6).attr("width", 0).attr("height", 28).attr("rx", 8).attr("fill", d => d.fill);
+      const valTxt = rows.append("text").attr("x", 422).attr("y", 26).attr("fill", "#7DD3FC").attr("font-size", 18).attr("font-weight", 800).text("0");
+
+      const anim = { p: 0 };
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#lowerThird", { x: -80, opacity: 0 }, { x: 0, opacity: 1, duration: 0.65, ease: "power3.out" }, 0.15)
+        .fromTo("#d3Card", { y: -40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: "back.out(1.4)" }, 0.30)
+        .to(anim, {
+          p: 1, duration: 1.4, ease: "power3.out",
+          onUpdate: function () {
+            bars.attr("width", d => x(d.val * anim.p));
+            valTxt.text(d => Math.round(d.val * anim.p));
+          }
+        }, 0.55)
+        .to("#lowerThird", { y: 30, opacity: 0, duration: 0.45, ease: "power2.in" }, 3.45)
+        .to("#d3Card", { y: -20, opacity: 0, duration: 0.45, ease: "power2.in" }, 3.45);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["root"] = tl;
+    })();
+  </script>
+</body>
+</html>

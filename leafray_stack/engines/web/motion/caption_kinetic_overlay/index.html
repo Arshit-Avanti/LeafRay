@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <title>LeafRay Bilingual Kinetic Captions v1 (Alpha Transparent 9:16)</title>
+  <style>
+    @font-face { font-family: 'Inter'; src: url('./vendor/fonts/Inter-Variable.ttf') format('truetype'); font-weight: 400 800; }
+    @font-face { font-family: 'Noto Sans Devanagari'; src: url('./vendor/fonts/NotoSansDevanagari-Variable.ttf') format('truetype'); font-weight: 400 800; }
+    :root { --accent: #E09F3E; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 1080px; height: 1920px; background: transparent; overflow: hidden; font-family: 'Inter', 'Noto Sans Devanagari', sans-serif; }
+    #root { position: relative; width: 1080px; height: 1920px; background: transparent; overflow: hidden; }
+    .safe { position: absolute; left: 72px; right: 140px; bottom: 380px; display: flex; justify-content: center; }
+    .pill { background: rgba(12, 13, 16, 0.82); border: 1px solid rgba(255,255,255,0.14); border-radius: 18px; padding: 20px 28px; text-align: center; }
+    .line { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 14px; font-size: 46px; font-weight: 700; line-height: 1.42; }
+    .w { display: inline-block; color: rgba(248, 246, 240, 0.62); }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1080" data-height="1920" data-duration="3.6" data-fps="30">
+    <div class="safe"><div class="pill" id="pill"><div class="line" id="line"></div></div></div>
+  </div>
+  <script src="./vendor/gsap.min.js"></script>
+  <script>
+    const cues = [
+      { text: 'हर', start: 0.1, end: 0.5, emph: false },
+      { text: 'फ़्रेम', start: 0.5, end: 1.0, emph: true },
+      { text: 'की', start: 1.0, end: 1.3, emph: false },
+      { text: 'अपनी', start: 1.3, end: 1.75, emph: false },
+      { text: 'Natural', start: 1.75, end: 2.35, emph: true },
+      { text: 'रफ़्तार', start: 2.35, end: 3.0, emph: true },
+      { text: 'होती है।', start: 3.0, end: 3.5, emph: false }
+    ];
+    const line = document.getElementById('line');
+    const nodes = cues.map((c) => {
+      const s = document.createElement('span');
+      s.className = 'w'; s.textContent = c.text;
+      line.appendChild(s);
+      return { s, ...c };
+    });
+    const state = { t: 0 };
+    function apply(sec) {
+      for (const n of nodes) {
+        if (sec >= n.start && sec < n.end) {
+          n.s.style.color = n.emph ? '#E09F3E' : '#FFFFFF';
+          n.s.style.transform = 'scale(1.08)';
+        } else if (sec >= n.end) {
+          n.s.style.color = '#F5F2EC';
+          n.s.style.transform = 'scale(1.0)';
+        } else {
+          n.s.style.color = 'rgba(248, 246, 240, 0.58)';
+          n.s.style.transform = 'scale(1.0)';
+        }
+      }
+    }
+    apply(0);
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo('#pill', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: 'power2.out' }, 0.05)
+      .to(state, { t: 3.6, duration: 3.6, ease: 'none', onUpdate: () => apply(state.t) }, 0);
+    window.__timelines = window.__timelines || {};
+    window.__timelines['root'] = tl;
+  </script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>LeafRay Spatial Orbital Accent Overlay v1 (Three.js Alpha Transparent)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 1920px; height: 1080px; background: transparent; overflow: hidden; }
+    #root { position: relative; width: 1920px; height: 1080px; background: transparent; overflow: hidden; }
+    canvas { display: block; width: 1920px; height: 1080px; }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1920" data-height="1080" data-duration="4.0" data-fps="30"></div>
+  <script src="./vendor/gsap.min.js"></script>
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+  <script type="module">
+    import * as THREE from 'three';
+    const W = 1920, H = 1080;
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setSize(W, H, false);
+    renderer.setClearColor(0x000000, 0.0);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    document.getElementById('root').appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, W / H, 0.1, 100);
+    camera.position.set(0, 0.35, 6.2);
+    camera.lookAt(0, 0, 0);
+
+    const key = new THREE.DirectionalLight(0xfff1dc, 2.8);
+    key.position.set(3.5, 4.0, 5.0);
+    const rim = new THREE.DirectionalLight(0x88c2ff, 1.4);
+    rim.position.set(-4.0, 1.5, -3.5);
+    scene.add(key, rim, new THREE.AmbientLight(0xffffff, 0.35));
+
+    const brass = new THREE.MeshStandardMaterial({ color: 0xd9a252, metalness: 0.92, roughness: 0.18 });
+    const ringA = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.022, 24, 160), brass);
+    const ringB = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.012, 20, 160), brass);
+    ringA.rotation.x = 1.15;
+    ringB.rotation.set(0.75, 0.55, 0.0);
+    scene.add(ringA, ringB);
+
+    const state = { t: 0 };
+    function draw(t) {
+      ringA.rotation.z = t * 0.65;
+      ringA.rotation.y = Math.sin(t * 0.7) * 0.32;
+      ringB.rotation.z = -t * 0.45;
+      renderer.render(scene, camera);
+    }
+    draw(0);
+    const tl = gsap.timeline({ paused: true });
+    tl.to(state, { t: 4.0, duration: 4.0, ease: 'none', onUpdate: () => draw(state.t) }, 0);
+    window.__timelines = window.__timelines || {};
+    window.__timelines['root'] = tl;
+  </script>
+</body>
+</html>

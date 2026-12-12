@@ -16,3 +16,43 @@
 | Assignment 04/33 UI/UX & desktop shell (AG-01) | Complete, 2026-12-08 | [Assignment 04 report](ASSIGNMENT_04_REPORT.md), AG-01 autonomous-first Maily-matched PySide6 6.12.1 studio (`orchestrator.py`, `studio_view.py`, `brands_view.py`, `advanced_workspace_view.py`), 5-item capsule nav + contextual manual editor, Vertical (9:16) & Landscape (16:9) E2E automation, 81 automated tests (80 passed, 1 skipped). |
 
 Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D: path and ran a synthetic benchmark. Stage 00-C created the local Stage 00-B checkpoint `49f6af3` and prepared the approved D: data root. It installed only the SDK and required dependencies in an isolated project environment. The desktop correction added the LeafRay entry to the normal Antigravity profile (`%USERPROFILE%\.gemini\config\mcp_config.json`) after a verified backup, preserving all prior entries. After restarting the desktop session, Antigravity cached all six schemas and invoked all six read-only tools live, and the 26-case automated suite (25 passed, 1 skipped) and `pip check` passed on handover validation. It needed no additional dependencies, inference, credential changes, or billing changes.
+
+## CX-01 accelerated implementation · 2026-12-08
+
+**VERIFIED** One-action local automatic editing works in both aspect ratios in Antigravity's AG-01 desktop. The worker persists footage-analysis dependencies, a source-pinned editable timeline, preview and final checks, and safe local delivery. Retained 9:16 QSV and 16:9 CPU outputs used synthetic fixtures. **BLOCKED** Live inference and provider authentication require an authorized zero-cost account. **UNVERIFIED** Real-footage creative quality, HyperFrames and caption delivery. [Implementation and handoff](CX01_REPORT.md)
+
+## CX-01 continuation · 2026-12-09
+
+**VERIFIED** Recovery and export after reopening are checkpointed in 3438632. The worker now uses evidence-driven Director policy 2, preview-measured mastering, a staged AG-02 Rec.709 look and transparent VP9 overlay import. Both portrait QSV and landscape CPU technical fixtures passed. **BLOCKED** Professional real-footage acceptance needs explicitly approved raw footage. The operator authorized a billing-disabled Gemini probe. Windows reports the designated credential is missing. Antigravity returned quota metadata and an ACP handshake, while the headless inference attempt returned no valid nonce. [Continuation evidence](CX01_CONTINUATION.md)
+
+## CX-01 Assignment 03 · 2026-12-09
+
+**VERIFIED** Antigravity synthetic headless inference, strict Gemini 3.8 Flash endpoint metadata and V2 VP9 alpha rendering. Gemini generation remains **UNVERIFIED** after one failed request. [Assignment 03 integration](CX01_ASSIGNMENT_03.md)
+
+**VERIFIED** Director policy 3 integrates time-coded montage excerpts, J/L-cut source-audio windows, bounded onset alignment and a preview comparison on the authoritative worker. The full capability specification is preserved in AG-02's registry. [Verification and blockers](CX01_ASSIGNMENT_03.md)
+
+**VERIFIED** V03 rendered through LeafRay Studio from the five locked originals and passed the established technical export checks. The application receipt and preserved output are under D:\LeafRayData\production_evolution\benchmark_001. V02 was removed after validation. **UNVERIFIED** Professional creative quality. [Benchmark evidence and continuation](CX01_ASSIGNMENT_03.md)
+
+## CX-01 Assignment 04 · 2026-12-09
+
+**VERIFIED** The authoritative worker accepts V2 composition programs with bounded procedural graphics and exact project asset scope. Local policy 4 enforces the output frame grid and retains a valid baseline when creative comparison is incomplete. [Assignment 04 implementation](CX01_ASSIGNMENT_04.md)
+
+## Assignment 05 · 2026-12-10
+
+**VERIFIED** Upgraded AI intelligence pipeline (`ai_provider.py` 105s Gemini 3.8 Flash timeout, `thinkingConfig.thinkingLevel`, bounded audio/image multimodal with `multimodal_authorized` gate and quota conservation), expanded V2 `CompositionSpec`/`composition_render.py` (`cubic_bezier`/`spring_overshoot`, `SubComposition` DFS<=4, blend modes, GPU/FFmpeg effect stacks, multibus `sidechaincompress`), sandboxed `CreativeProgrammer` (HTML/GSAP/Three.js/SVG/GLSL/WGSL static validation, CDP probe/self-repair, SHA-256 cache), honest 12-panel/sync editorial `evaluator.py` retaining `operator_authority_retained`, and strict AST/witness audit (`CAPABILITY_AUDIT_REPORT_A05.md`: 103 Validated, 68 Integrated, 24 Ready across 195 distinct symbols; 28 Integrated technologies). Desktop end-to-end production of `LEAFRAY_V05.mp4` queued cleanly with V04 preserved pending operator acceptance.
+
+## Assignment 07-C · 2026-12-11
+
+**VERIFIED** LeafRay discovers CapCut and Proton VPN, routes typed edit sessions, and renders synthetic preview and export jobs using the existing native worker with process and network receipts. **BLOCKED** Live CapCut integration requires a vendor-permitted interface and verified regional eligibility. The original provider audit is preserved at 21ce9ec. [Assignment 07-C handover](HANDOVER_A07.md)
+
+## Assignment 07-C launcher continuation · 2026-12-11
+
+**VERIFIED** The operator-authorized local launcher verified Proton connectivity, launched signed CapCut 9.9.0.4252, and found the application window responsive after the launcher handoff. Internal editing automation remains gated. [Launcher reproduction and receipt](HANDOVER_A07.md#capcut-launcher-continuation-from-e5861ff)
+
+## V08 desktop increment · 2026-12-11
+
+**VERIFIED** V08 checks the installed Windows environment, production runs independently of development agents, and the worker prepares a thumbnail plus metadata draft from a verified final export. Live OpenRouter image inference passed on a synthetic fixture. Operator benchmark acceptance remains **UNVERIFIED**. [V08 handover](HANDOVER_V08.md)
+
+## V08 follow-up
+
+**VERIFIED** Studio rendered a synthetic 1080p video in 187 seconds with independent OpenRouter vision and direction. The selected correction scored 74 locally versus 70 for the original. Final-frame review coverage, private local draft export, and the double-click launcher passed focused checks. All three initial regression failures passed on rerun. **BLOCKED** Live AI critic revalidation returned HTTP 429. Operator benchmark acceptance is pending. [Evidence and continuation](HANDOVER_V08.md)

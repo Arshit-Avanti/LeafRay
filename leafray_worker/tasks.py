@@ -1,6 +1,7 @@
 """Registered, strictly typed, non-arbitrary task handlers."""
 
 import asyncio
+from contextlib import nullcontext
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -10,8 +11,10 @@ from typing import Any, Awaitable, Callable, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .analysis_store import AnalysisStore, PreparedAnalysis
+from .control_runtime import local_runtime
 from .errors import WorkerError, WorkerFailure
 from .footage import AnalysisRequest
+from .production import PRODUCTION_TASK, ProductionPayload, run_production
 from .repository import ProjectRepository
 from .media_store import MediaStore
 from .security import resolve_within_root, verify_opened_file
@@ -47,6 +50,7 @@ class TimelineRenderPayload(StrictPayload):
     mode: Literal["preview", "final"] = "final"
     timeline_revision: int | None = Field(default=None, ge=1)
     spec_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    local_control: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class FailingTaskPayload(StrictPayload):
@@ -182,10 +186,11 @@ async def _handle_timeline_render(ctx: TaskContext, payload: TimelineRenderPaylo
     if payload.timeline_revision is None or payload.spec_sha256 is None:
         # Legacy queued jobs did not record their intended revision.
         raise WorkerError(WorkerFailure.REVISION_CONFLICT)
-    return await ctx.media_store.render_timeline(
-        ctx, payload.timeline_id, revision=payload.timeline_revision,
-        spec_sha256=payload.spec_sha256, mode=payload.mode,
-    )
+    with local_runtime() if payload.local_control else nullcontext():
+        return await ctx.media_store.render_timeline(
+            ctx, payload.timeline_id, revision=payload.timeline_revision,
+            spec_sha256=payload.spec_sha256, mode=payload.mode,
+        )
 
 
 class TaskRegistry:
@@ -193,6 +198,7 @@ class TaskRegistry:
 
     def __init__(self) -> None:
         self._specs: dict[str, TaskSpec] = {}
+        self.register(TaskSpec(PRODUCTION_TASK, "heavy", True, ProductionPayload, run_production))
         self.register(TaskSpec("footage_analysis", "heavy", True, AnalysisRequest, _handle_footage_analysis))
         self.register(TaskSpec("local_render", "heavy", True, LocalRenderPayload, _handle_local_render))
         self.register(TaskSpec("timeline_render", "heavy", True, TimelineRenderPayload, _handle_timeline_render))

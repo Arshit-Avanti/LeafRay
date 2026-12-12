@@ -1,4 +1,4 @@
-"""Settings: Operating Modes, Preferences & RSI Hooks, Antigravity & AI Providers, Engine Diagnostics."""
+"""Settings: Operating Modes, Preferences & RSI Hooks, AI providers, Engine Diagnostics."""
 
 from typing import Any
 
@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QScrollArea,
     QStackedWidget,
     QVBoxLayout,
@@ -22,7 +21,7 @@ from .engine_view import EngineStatusView
 
 
 class SettingsView(QWidget):
-    """Preferences, Operating Modes, Antigravity/AI Providers, and Engine Diagnostics."""
+    """Preferences, Operating Modes, AI providers, and Engine Diagnostics."""
 
     reduced_motion_changed = Signal(bool)
     operating_mode_changed = Signal(str)  # "autonomous" | "assisted" | "manual"
@@ -47,7 +46,7 @@ class SettingsView(QWidget):
 
         self._seg = SegmentedControl([
             ("prefs", "Modes && Privacy"),
-            ("providers", "Antigravity && AI"),
+            ("providers", "AI Providers"),
             ("diag", "Engine Diagnostics"),
         ])
         self._seg.changed.connect(self._on_tab)
@@ -99,11 +98,11 @@ class SettingsView(QWidget):
         l1.setContentsMargins(20, 18, 20, 18)
         l1.setSpacing(8)
         l1.addWidget(QLabel("Privacy & Local Execution"))
-        l1.addWidget(StatusBadge("100% Local Processing Active  ·  ₹0 Additional Spend", "ready"), alignment=Qt.AlignmentFlag.AlignLeft)
+        l1.addWidget(StatusBadge("Local Production by Default", "ready"), alignment=Qt.AlignmentFlag.AlignLeft)
         p1 = QLabel(
-            "• Raw footage, proxies, thumbnails, analyses, and exports remain strictly on this machine.\n"
-            "• Private footage is never silently transmitted to external providers.\n"
-            "• External YouTube publishing remains disabled until explicitly authorized (defaults to Private)."
+            "Original media, proxies, and exports stay local. If a production is explicitly approved for OpenRouter, "
+            "its brief and bounded image previews may be sent to that provider. "
+            "Use the approval only for synthetic or approved public footage."
         )
         p1.setObjectName("MutedText")
         p1.setWordWrap(True)
@@ -160,39 +159,27 @@ class SettingsView(QWidget):
 
         providers = [
             (
-                "Local Deterministic Worker & FFmpeg Sandbox",
-                "Connected (Authoritative)",
+                "Local Worker and FFmpeg",
+                "Default",
                 "ready",
-                "Executes media ingestion, 540p proxies, source-clock shot/audio analysis, revisioned timelines, "
-                "Intel QSV hardware encoding, and CPU fallback at ₹0 API cost.",
-                False,
+                "Analyzes footage, builds the timeline, reviews the render, and exports with Intel Quick Sync or CPU encoding.",
             ),
             (
-                "Antigravity Runtime Orchestration",
-                "Contract Defined · Not Connected",
-                "planned",
-                "Future Codex integration for multi-step creative planning & niche inference. "
-                "Existing subscriptions do not automatically grant external API quota; explicit authorization is required.",
-                True,
+                "OpenRouter",
+                "Available per production",
+                "ready",
+                "Use the existing LeafRay/OpenRouter entry in Windows Credential Manager. "
+                "Select the approval checkbox in Create for approved material. LeafRay verifies free-tier eligibility and price before sending requests.",
             ),
             (
-                "Authorized External AI APIs",
-                "Disconnected · Explicit Opt-In Only",
+                "Gemini, Groq, NVIDIA, and SambaNova",
+                "Not enabled for production",
                 "planned",
-                "Zero API keys or secrets are stored or logged in the desktop shell. Private clips stay local unless "
-                "a user explicitly authorizes a bounded request after Codex backend integration.",
-                True,
-            ),
-            (
-                "Local Vision & Speech Models (OpenVINO / Faster-Whisper)",
-                "Missing · Planned Codex Dependency",
-                "planned",
-                "Required for automatic subject/face/object tagging, semantic niche classification, and multilingual captions. "
-                "Unavailable models fall back cleanly to local heuristics without blocking rendering.",
-                False,
+                "Existing Windows credential entries are preserved. Enablement requires both verified free access and successful inference. "
+                "Gemini verification is limited to gemini-3.8-flash.",
             ),
         ]
-        for pname, status_txt, badge_var, desc, can_test in providers:
+        for pname, status_txt, badge_var, desc in providers:
             card = QFrame()
             card.setObjectName("GlassCard")
             apply_glass_shadow(card, blur=18, y_offset=5, alpha=14)
@@ -209,14 +196,6 @@ class SettingsView(QWidget):
             dl.setObjectName("MutedText")
             dl.setWordWrap(True)
             cl.addWidget(dl)
-            if can_test:
-                foot = QHBoxLayout()
-                foot.addWidget(StatusBadge("Fallback: Local Deterministic Execution", "sky"))
-                foot.addStretch(1)
-                auth_btn = QPushButton("Configure Authorization (Requires Codex Backend)")
-                auth_btn.setEnabled(False)
-                foot.addWidget(auth_btn)
-                cl.addLayout(foot)
             pvl.addWidget(card)
         pvl.addStretch(1)
 

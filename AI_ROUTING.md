@@ -23,3 +23,9 @@
 Record a quota ledger per provider and feature with attempt, latency, units if reported, route, result and fallback reason. Cache only approved non-confidential results keyed by content hash, model, schema and prompt policy. Treat prompts, transcripts, image text and provider responses as untrusted. Enforce known IDs and times from evidence, strict JSON types, output-size bounds, and destination-free payloads. Production publishing and executable code are outside the provider response schema.
 
 **UNVERIFIED** The Antigravity quota probe from Stage 00-A verified access to quota metadata, while a supported inference run remains pending. Stage 00-B performed no inference. The documented CLI can use paid routes and may load global plugins. A future smoke test must verify account routing, disable credit fallback and confine tools first. Gemini project billing/quota and local/OpenVINO model performance remain unverified.
+
+## CX-01 Assignment 03 provider evidence
+
+**VERIFIED** The Antigravity CLI completed the bounded operator-only synthetic nonce check using included Hydrogen quota. The Gemini Developer API allowlist contains only gemini-3.8-flash. The authenticated model endpoint returned the exact identifier and advertised generateContent. The one authorized synthetic generation attempt failed with TASK_FAILED. The production graph continues to use the local director.
+
+**BLOCKED** Antigravity visual processing requires explicit external-processing authorization and a verified worker attachment route. Google documents multimodal SDK attachments. No live image-processing or account entitlement check was performed through that SDK. [Assignment 03 evidence](CX01_ASSIGNMENT_03.md)

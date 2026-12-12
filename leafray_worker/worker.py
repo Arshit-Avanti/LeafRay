@@ -15,6 +15,7 @@ from .editing import EditService
 from .footage import VisionProvider
 from .orchestration import OrchestrationRouter
 from .media_store import MediaStore
+from .production import PRODUCTION_TASK
 from .repository import ProjectRepository
 from .resources import ResourceManager, ResourcePolicy
 from .scheduler import JobScheduler
@@ -210,6 +211,8 @@ class LeafRayWorker:
         depends_on: list[str] | None = None,
         expected_revision: int | None = None,
     ) -> dict[str, Any]:
+        if task_type == PRODUCTION_TASK:
+            raise WorkerError(WorkerFailure.DENIED)
         return self.scheduler.submit_job(
             project_id=project_id,
             task_type=task_type,
@@ -244,15 +247,29 @@ class LeafRayWorker:
         return self.scheduler.list_jobs(project_id, status=status, limit=limit, include_events=False)
 
     def client_cancel_job(self, *, grant_id: str, token: str, project_id: str, job_id: str) -> dict[str, Any]:
-        updated = self.scheduler.request_cancel(
-            job_id,
-            project_id=project_id,
+        return self.cancel_job(
+            job_id, project_id=project_id,
             auth_check=lambda conn: self.permissions.authorize_in_conn(
                 conn, grant_id=grant_id, token=token, project_id=project_id, required_scope="job:cancel"
             ),
         )
+
+    def cancel_job(self, job_id: str, *, project_id: str | None, auth_check=None) -> dict[str, Any]:
+        """Cancel the job and its owned production prerequisites in one transaction."""
+        active = [job_id]
+        with self.db.write_transaction() as conn:
+            updated = self.scheduler.request_cancel(
+                job_id, project_id=project_id, auth_check=auth_check, _connection=conn,
+            )
+            if updated["task_type"] == PRODUCTION_TASK:
+                for dep_id in updated["depends_on"]:
+                    child = self.scheduler._get_job_in_conn(conn, dep_id, include_events=False)
+                    if child["status"] not in ("succeeded", "failed", "cancelled"):
+                        self.scheduler.request_cancel(dep_id, project_id=project_id, _connection=conn)
+                        active.append(dep_id)
         if self._loop is not None and not self._loop.is_closed():
-            self._loop.call_soon_threadsafe(self._signal_cancel, job_id)
+            for active_id in active:
+                self._loop.call_soon_threadsafe(self._signal_cancel, active_id)
         return updated
 
     def _signal_cancel(self, job_id: str) -> None:
@@ -300,7 +317,7 @@ class LeafRayWorker:
                 spec.handler(ctx, validated_payload),
                 timeout=job["timeout_seconds"],
             )
-            if job["task_type"] in ("local_render", "timeline_render"):
+            if job["task_type"] in ("local_render", "timeline_render", PRODUCTION_TASK):
                 self.media.reconcile(self.scheduler, job_id)
                 reconciled = True
                 return
@@ -352,7 +369,7 @@ class LeafRayWorker:
                 await proc.wait()
             self._cancel_events.pop(job_id, None)
             self._active_procs.pop(job_id, None)
-            if job["task_type"] in ("local_render", "timeline_render") and not reconciled:
+            if job["task_type"] in ("local_render", "timeline_render", PRODUCTION_TASK) and not reconciled:
                 self.media.reconcile(self.scheduler, job_id)
             self.resources.release(resource_class)
             if temp_dir is not None:
@@ -366,7 +383,7 @@ class LeafRayWorker:
                 except ProcessLookupError:
                     pass
 
-    async def step(self) -> bool:
+    async def step(self, *, job_id: str | None = None) -> bool:
         """Attempt to claim and start one ready job if resources allow. Returns True if a job was started."""
         if self._owner_lock is None:
             raise WorkerError(WorkerFailure.WORKER_BUSY)
@@ -381,7 +398,7 @@ class LeafRayWorker:
             _, reason = self.resources.check_capacity(resource_class)
             if reason is not None:
                 resource_blockers[resource_class] = reason
-        job = self.scheduler.claim_next_ready_job(resource_blockers)
+        job = self.scheduler.claim_next_ready_job(resource_blockers, job_id=job_id)
         if job is None:
             return False
 

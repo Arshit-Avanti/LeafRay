@@ -1,5 +1,6 @@
 """Durable SQLite job scheduler, state machine, retries, cancellation, and recovery."""
 
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -9,6 +10,7 @@ from typing import Any
 
 from .db import Database, utc_now_iso
 from .errors import WorkerError, WorkerFailure, audit_event
+from .production import PRODUCTION_TASK
 from .tasks import TaskRegistry
 
 JOB_STATES = frozenset({
@@ -25,7 +27,7 @@ JOB_STATES = frozenset({
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
 
 ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
-    "queued": frozenset({"running", "blocked", "cancelled", "cancellation_requested"}),
+    "queued": frozenset({"running", "blocked", "failed", "cancelled", "cancellation_requested"}),
     "blocked": frozenset({"queued", "failed", "cancelled"}),
     "running": frozenset({"succeeded", "failed", "queued", "cancellation_requested", "cancelled", "interrupted"}),
     "cancellation_requested": frozenset({"cancelled", "interrupted", "succeeded", "failed"}),
@@ -94,6 +96,7 @@ class JobScheduler:
         depends_on: list[str] | None = None,
         expected_revision: int | None = None,
         auth_check=None,
+        _connection=None,
     ) -> dict[str, Any]:
         """Validate and persist a new job, enforcing idempotency, dependencies, and optional revision."""
         if (not 0 <= priority <= 100 or not 1 <= max_attempts <= 10
@@ -108,7 +111,8 @@ class JobScheduler:
         deps = sorted(set(depends_on or []))
         now = utc_now_iso()
 
-        with self.db.write_transaction() as conn:
+        transaction = self.db.write_transaction() if _connection is None else nullcontext(_connection)
+        with transaction as conn:
             if auth_check is not None:
                 auth_check(conn)
             proj = conn.execute(
@@ -301,10 +305,11 @@ class JobScheduler:
                 ).fetchall()
             return [self._get_job_in_conn(conn, r["job_id"], include_events=include_events) for r in rows]
 
-    def request_cancel(self, job_id: str, *, project_id: str | None = None, auth_check=None) -> dict[str, Any]:
+    def request_cancel(self, job_id: str, *, project_id: str | None = None, auth_check=None, _connection=None) -> dict[str, Any]:
         """Cancel a queued/blocked job immediately or mark a running job cancellation_requested."""
         now = utc_now_iso()
-        with self.db.write_transaction() as conn:
+        transaction = self.db.write_transaction() if _connection is None else nullcontext(_connection)
+        with transaction as conn:
             if auth_check is not None:
                 auth_check(conn)
             row = conn.execute("SELECT status, project_id FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
@@ -404,7 +409,9 @@ class JobScheduler:
             audit_event("worker_recovered_jobs")
         return recovered_ids
 
-    def claim_next_ready_job(self, resource_blockers: dict[str, str]) -> dict[str, Any] | None:
+    def claim_next_ready_job(
+        self, resource_blockers: dict[str, str], *, job_id: str | None = None,
+    ) -> dict[str, Any] | None:
         """Select the highest-priority ready job whose dependencies have all succeeded."""
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
@@ -415,9 +422,10 @@ class JobScheduler:
                 SELECT * FROM jobs
                 WHERE status IN ('queued', 'blocked')
                   AND (next_run_at IS NULL OR next_run_at <= ?)
-                ORDER BY priority DESC, created_at ASC
+                  AND (? IS NULL OR job_id = ?)
+                ORDER BY priority DESC, created_at ASC, rowid ASC
                 """,
-                (now,),
+                (now, job_id, job_id),
             ).fetchall()
 
             for row in candidates:
@@ -432,6 +440,19 @@ class JobScheduler:
                 ).fetchall()
                 dep_statuses = [d["status"] for d in deps]
                 if any(s in ("failed", "cancelled", "interrupted") for s in dep_statuses):
+                    if row["task_type"] == PRODUCTION_TASK:
+                        validate_transition(row["status"], "failed")
+                        failure = WorkerFailure.DEPENDENCY_FAILED
+                        conn.execute(
+                            "UPDATE jobs SET status='failed',error_code=?,error_message=?,"
+                            "completed_at=?,updated_at=? WHERE job_id=?",
+                            (failure.name, failure.value, now, now, job_id),
+                        )
+                        conn.execute(
+                            "INSERT INTO job_events (job_id,event_type,status,message,created_at) "
+                            "VALUES (?,'failed','failed','Dependency did not succeed',?)", (job_id, now),
+                        )
+                        continue
                     if row["status"] != "blocked":
                         conn.execute(
                             "UPDATE jobs SET status = 'blocked', error_code = ?, error_message = ?, updated_at = ? WHERE job_id = ?",

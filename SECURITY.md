@@ -43,3 +43,23 @@ Use a unique key over channel plus render hash and approved publishing intent, w
 ## Audit and budget controls
 
 Rotate redacted local logs. Audit authorization, route, usage, job transitions, exports, publication and rollback. Apply [ZERO_COST_POLICY.md](ZERO_COST_POLICY.md) and [AI_ROUTING.md](AI_ROUTING.md) on every cloud request. When eligibility is unknown or included quota is exhausted, stop cloud work and continue locally or pause. User confirmation is mandatory for credential changes, external publishing outside a recorded grant, system changes, and destructive actions.
+
+## CX-01 production controls
+
+The authenticated desktop or operator CLI submits a typed graph in one database transaction. The worker snapshots asset IDs, checks project scope and immutable source hashes, and retains one heavy execution slot. Raw worker IPC and the generic submit grant cannot enqueue the production task. Cancel checks and graph transitions are transactional. Internally-generated effect filters receive typed inputs. Staged output stays unpublished until its pinned timeline, format, stream integrity, file identity and digest are checked. User-selected export copies are hash-verified and use no-clobber publication.
+
+The optional Gemini route is isolated from the desktop and worker production graph. Its outbound schema has no text, media or paths from a project. It accepts only independently verified billing-disabled projects and approved coarse fixture data. Credentials come from a fixed Windows Credential Manager entry when the operator explicitly runs the route. The route enforces a pinned origin, a short deadline, a bounded response and a no-retry budget. [Provider verification and limitations](CX01_REPORT.md)
+
+## CX-01 continuation adapters
+
+**VERIFIED.** The pinned AG-02 VP9 overlay uses the existing checked import and staged file identity. Imported WebMs decode and composite in the pinned FFmpeg AppContainer. The culinary SDR LUT must match its expected SHA-256 and approved Rec.709 source color fields. The worker parses only an agreed RGB table, generates a bounded Hald image and supplies it by inherited fd. Generated HTML, Javascript, GLSL and browser sessions stay outside these routes. [Adapter evidence](CX01_CONTINUATION.md)
+
+## CX-01 Assignment 03
+
+**VERIFIED** The V2 compositor selects a specific pinned decoder for imported VP9 visual streams. The checked media path and inherited descriptor boundary remain in effect. The production director consumes persisted footage and audio evidence for the submitted project. J/L cuts and beat alignment use checked asset IDs and bounded offsets. The renderer verifies the selected immutable comparison revision, job scope and artifact digest before publication.
+
+**VERIFIED** Live Antigravity evidence used a synthetic text nonce. Gemini verification used authenticated model metadata and a single synthetic text generation attempt. Project data and footage remain local. See [CX-01 Assignment 03](CX01_ASSIGNMENT_03.md) for results and the attachment and containment blockers.
+
+## Assignment 07-C application control
+
+**VERIFIED** Structured edit sessions accept project asset IDs and never use a provider or agent to select application actions. Application-control jobs deny undeclared network and process operations. The existing pinned decoder launches are recorded in the verified artifact receipt. Proton probes require operator authorization for launch or live TLS verification, and the launcher must have a valid Proton AG signature. The CapCut integration gate blocks live automation and registration while vendor permission is unresolved. The optional creative planning command uses a pinned free API route after live entitlement and price checks. [Implementation and runtime evidence](HANDOVER_A07.md)

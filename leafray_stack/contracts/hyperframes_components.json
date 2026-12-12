@@ -1,0 +1,108 @@
+{
+  "schema_version": "2.0",
+  "owner": "AG-02 Reusable Creative Components (Codex Worker Integration Contracts)",
+  "hyperframes_version": "0.10.23",
+  "license": "Apache-2.0",
+  "security_policy": {
+    "treat_html_js_glsl_as_untrusted": true,
+    "allow_network_requests": false,
+    "host_resolver_rules": "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, localhost",
+    "browser_flags": ["--disable-extensions", "--disable-background-networking"],
+    "worker_concurrency_max": 2,
+    "memory_limit_mib": 3200,
+    "asset_grant_mode": "explicit_read_only_staged_dir"
+  },
+  "components": [
+    {
+      "component_id": "comp.hf.editorial_callout_v1",
+      "version": "1.0.0",
+      "capability_ids": [
+        "cap.mgaa.lower_third_clean_pill",
+        "cap.mgaa.lower_third_documentary_serif",
+        "cap.mgaa.kinetic_mask_slide_up",
+        "cap.mgaa.aspect_9_16_safe_guide_align"
+      ],
+      "engine": "hyperframes",
+      "required_runtime": "node_stack/hyperframes 0.10.23 + Host Chrome/Chromium",
+      "entry_html": "engines/web/motion/editorial_callout/index.html",
+      "portrait_entry_html": "engines/web/motion/editorial_callout_portrait/index.html",
+      "supported_resolutions": ["1920x1080", "1080x1920", "1080x1080"],
+      "supported_aspects": ["16:9", "9:16", "1:1"],
+      "output_format": "webm_vp9_alpha",
+      "transparent_alpha": true,
+      "timing_contract": {"default_duration_s": 4.5, "fps": 30, "deterministic_seek": "window.__hyperframesSeek"},
+      "asset_dependencies": ["vendor/gsap.min.js", "vendor/fonts/InstrumentSerif-*.ttf", "vendor/fonts/Inter-Variable.ttf", "vendor/fonts/JetBrainsMono-Variable.ttf"],
+      "parameter_schema": {
+        "eyebrow": {"type": "string", "max_length": 48},
+        "headline": {"type": "string", "max_length": 54},
+        "subline": {"type": "string", "max_length": 80},
+        "accent": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}
+      },
+      "rendering_command": "hyperframes.cmd render engines/web/motion/editorial_callout/index.html --format webm -w 2 -o out_alpha.webm"
+    },
+    {
+      "component_id": "comp.hf.caption_kinetic_overlay_v1",
+      "version": "1.0.0",
+      "capability_ids": [
+        "cap.caat.caption_active_word_pop_scale",
+        "cap.caat.caption_background_frosted_pill",
+        "cap.caat.devanagari_hindi_shaping",
+        "cap.caat.hinglish_mixed_script_sync",
+        "cap.caat.caption_transparent_webm_burn"
+      ],
+      "engine": "hyperframes",
+      "required_runtime": "node_stack/hyperframes 0.10.23 + Host Chrome/Chromium",
+      "entry_html": "engines/web/motion/caption_kinetic_overlay/index.html",
+      "supported_resolutions": ["1920x1080", "1080x1920"],
+      "supported_aspects": ["16:9", "9:16"],
+      "output_format": "webm_vp9_alpha",
+      "transparent_alpha": true,
+      "timing_contract": {"default_duration_s": 3.6, "fps": 30, "deterministic_seek": "window.__hyperframesSeek"},
+      "asset_dependencies": ["vendor/fonts/Inter-Variable.ttf", "vendor/fonts/NotoSansDevanagari-Variable.ttf"],
+      "parameter_schema": {
+        "cues": {"type": "array", "item_fields": ["text", "start_ms", "end_ms", "emphasis"]}
+      },
+      "rendering_command": "hyperframes.cmd render engines/web/motion/caption_kinetic_overlay/index.html --format webm -w 2 -o captions_alpha.webm"
+    },
+    {
+      "component_id": "comp.hf.data_trajectory_callout_v1",
+      "version": "1.0.0",
+      "capability_ids": [
+        "cap.mgaa.chart_bar_animated_d3",
+        "cap.mgaa.kinetic_counter_number_tick",
+        "cap.caat.caption_tabular_countdown_zero_jitter"
+      ],
+      "engine": "hyperframes",
+      "required_runtime": "node_stack/hyperframes 0.10.23 + D3 7.9.2 + GSAP 3.15.1",
+      "entry_html": "engines/web/motion/data_trajectory_callout/index.html",
+      "supported_resolutions": ["1920x1080", "1080x1920"],
+      "supported_aspects": ["16:9", "9:16"],
+      "output_format": "webm_vp9_alpha",
+      "transparent_alpha": true,
+      "timing_contract": {"default_duration_s": 4.5, "fps": 30, "deterministic_seek": "window.__hyperframesSeek"},
+      "asset_dependencies": ["vendor/d3.min.js", "vendor/gsap.min.js", "vendor/fonts/JetBrainsMono-Variable.ttf"],
+      "parameter_schema": {},
+      "rendering_command": "hyperframes.cmd render engines/web/motion/data_trajectory_callout/index.html --format webm -w 2 -o data_alpha.webm"
+    },
+    {
+      "component_id": "comp.hf.spatial_turntable_plate_v1",
+      "version": "1.0.0",
+      "capability_ids": [
+        "cap.ap3g.three_transparent_alpha_webm_out",
+        "cap.ap3g.three_kinetic_orbital_rings",
+        "cap.ap3g.three_srgb_aces_tone_mapping"
+      ],
+      "engine": "hyperframes",
+      "required_runtime": "node_stack/hyperframes 0.10.23 + Three.js 0.187.0 WebGL2",
+      "entry_html": "engines/web/motion/spatial_turntable_plate/index.html",
+      "supported_resolutions": ["1920x1080", "1080x1920"],
+      "supported_aspects": ["16:9", "9:16"],
+      "output_format": "webm_vp9_alpha",
+      "transparent_alpha": true,
+      "timing_contract": {"default_duration_s": 4.0, "fps": 30, "deterministic_seek": "window.__hyperframesSeek"},
+      "asset_dependencies": ["vendor/three.module.js", "vendor/three.core.js"],
+      "parameter_schema": {},
+      "rendering_command": "hyperframes.cmd render engines/web/motion/spatial_turntable_plate/index.html --format webm -w 2 -o ring_alpha.webm"
+    }
+  ]
+}

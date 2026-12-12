@@ -69,3 +69,27 @@ Client-specific validation is recorded separately in [AGENT_INTEGRATION.md](AGEN
 
 - **VERIFIED** Final post-edit full suite (`D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe -B -m unittest discover -s tests -v`) ran **81 tests in 324.967 s**: **80 passed**, **0 failures**, and **1 skipped** (`test_symlink`: `Symlink unavailable (1314)` due to standard Windows privilege policy). `pip check` exited `0` (`No broken requirements found.`).
 - **VERIFIED** `tests/test_ag01.py` and `tests/test_assignment04.py` verify Vertical (9:16) and Landscape (16:9) autonomous one-click production (`orchestrator.py` driving `project_save_brief` → `media_generate_proxy` → `analysis_submit` → `timeline_create` → `timeline_render` → `artifact_preview_path`), navigation & restart recovery (`recover_on_startup()`), honest `blocked_capability` / validation gates, optional contextual `Manual Editor` workspace, `BrandsView` persistence, `Settings` mode/provider controls, `DesktopOperatorServer` parent-PID pinning, and `VideoPreviewPlayer.release_handles()` shutdown cleanup. Side-by-side comparison (`ag01_01_studio_hero.png`–`ag01_08_studio_1024x826.png` vs `ref_frames/ref_sec_01..13.png`) passed with zero text clipping or delivery-fold obstruction. [Assignment 04 report](ASSIGNMENT_04_REPORT.md)
+
+
+## CX-01 continuation recovery gate · 2026-12-09
+
+**VERIFIED.** AG-01 and CX-01 integration ran 7 tests in 102.469 s, all passed. The targeted restart reproduction also passed in 19.336 s. The combined gate exercises state recovery from SQLite, playback and export after reopening the window, SHA-256 equality after copying, both aspect ratios, idempotency, cancellation, collision handling and a real preview rerender after an injected encoder failure. Qt preferences were isolated using an INI directory under the approved D: test root. Worker pip check passed.
+
+The failed 85-test run is retained at D:\LeafRayData\temp\cx01-release-regression.log. It caught a test assuming recovery had completed after 250 ms and a WinError 32 on the reopened MP4. The integration shuts the bridge down before Qt dispatches media events during sink disposal, waits for the worker's actual terminal state in the test and explicitly disposes both test windows. The corrected targeted log is D:\LeafRayData\temp\cx01-recovery-gate.log.
+
+
+## CX-01 continuation combined integration · 2026-12-09
+
+**VERIFIED** Full desktop, worker and MCP discovery ran 85 tests in 315.803 s. 84 passed. The Windows symbolic-link privilege check was skipped with WinError 1314. Worker pip check passed. Log: D:\LeafRayData\temp\cx01-continuation-full.log.
+
+Separate landscape CPU and portrait QSV fixture runs exercised the pinned Rec.709 look, two distinct excerpts from a single file, preview-driven EBU R128 gain and AG-02 VP9 alpha compositing. The final overlay fixture gate was checked with a successful hash-pinned import in a disposable project and a denial before media access for a regular projects-root destination. See [CX-01 continuation](CX01_CONTINUATION.md).
+
+## CX-01 Assignment 03 · 2026-12-09
+
+**VERIFIED** Full unittest discovery ran 88 tests in 429.908 seconds before the final publication reconciliation change. 87 passed and the Windows symlink test skipped with WinError 1314. Coverage includes sandbox containment, IPC scope, continuity, both desktop formats, cancellation, recovery, QSV/CPU fallback and A/V synchronization. The log is at D:\LeafRayData\temp\cx01-assignment-03-regression.log. Worker pip check passed.
+
+**VERIFIED** The final focused rerun passed all five cases in 56.517 seconds. It covered publication of the selected comparison revision, original revision preservation, clipping and failure fallback, immutable job replay and independent rendered J/L-cut and onset fixtures. The publication case injected a black-interval measurement and performed two actual preview renders and final publication. The log is at D:\LeafRayData\temp\cx01-assignment-03-final-targeted.log.
+
+## Assignment 07-C application control
+
+Use the focused synthetic suite and operator-authorized Proton check documented in the [Assignment 07-C handover](HANDOVER_A07.md). Offline CapCut draft fixture checks validate only serialized project data. Native cross-engine routing is covered by a live import, compile, preview, and export through the worker, with repeat submission checked for idempotency.

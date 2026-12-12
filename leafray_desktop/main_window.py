@@ -66,11 +66,7 @@ class MainWindow(QMainWindow):
 
         self._bridge = WorkerBridge(data_root=data_root, parent=self)
         self._thumb_cache = ThumbnailCache(self._bridge, max_entries=64)
-        self._coordinator = AutonomousRunCoordinator(
-            self._bridge,
-            str(data_root or Path(r"D:\LeafRayData")),
-            parent=self,
-        )
+        self._coordinator = AutonomousRunCoordinator(self._bridge, parent=self)
 
         self._health: dict[str, Any] | None = None
         self._catalog: dict[str, Any] = {"templates": [], "niches": {}}
@@ -267,12 +263,15 @@ class MainWindow(QMainWindow):
         self._studio_view.retry_production_requested.connect(self._retry_last_production)
         self._studio_view.new_creation_requested.connect(self._coordinator.reset_to_idle)
         self._studio_view.export_artifact_requested.connect(self._export_artifact)
+        self._studio_view.prepare_delivery_requested.connect(self._prepare_delivery)
         self._studio_view.open_advanced_requested.connect(self._open_advanced_tab)
         self._studio_view.open_projects_requested.connect(lambda: self.navigate_to("projects"))
 
         # Coordinator state updates
         self._coordinator.state_changed.connect(self._studio_view.apply_run_state)
-        self._coordinator.project_data_dirty.connect(lambda _pid: self._refresh_active_project_data())
+        self._coordinator.project_data_dirty.connect(
+            lambda pid: self._refresh_active_project_data() if pid == self._active_project_id else None
+        )
 
         # Projects & Brands
         self._projects_view.open_project_requested.connect(self._open_project_and_enter_studio)
@@ -404,6 +403,7 @@ class MainWindow(QMainWindow):
             intent=intent,
             mode=mode,
             assets=self._assets,
+            approved_external_review=self._studio_view.take_external_review_approval(),
         )
 
     def _retry_last_production(self) -> None:
@@ -421,7 +421,6 @@ class MainWindow(QMainWindow):
             self._settings_view.update_health(self._health, self._bridge.worker_pid)
             self._refresh_projects(restore_last=True)
             self._refresh_jobs()
-            self._coordinator.recover_on_startup()
         except Exception as exc:
             self.show_toast(f"Could not initialize local engine: {exc}", "error")
 
@@ -466,6 +465,7 @@ class MainWindow(QMainWindow):
             self.open_project(target_pid)
         else:
             self._active_project_id = None
+            self._coordinator.show_project(None)
             self._sync_views()
 
     def _on_project_combo_changed(self, _idx: int) -> None:
@@ -489,6 +489,9 @@ class MainWindow(QMainWindow):
             self.show_toast(f"Project creation failed: {exc}", "error")
 
     def open_project(self, project_id: str) -> None:
+        if self._active_project_id != project_id:
+            self._last_create_intent = None
+            self._last_create_mode = "edit"
         self._active_project_id = project_id
         self._settings.setValue("last_project_id", project_id)
         idx = self._proj_combo.findData(project_id)
@@ -497,6 +500,7 @@ class MainWindow(QMainWindow):
             self._proj_combo.setCurrentIndex(idx)
             self._proj_combo.blockSignals(False)
         self._refresh_active_project_data()
+        self._coordinator.show_project(project_id)
 
     def _refresh_active_project_data(self) -> None:
         pid = self._active_project_id
@@ -702,11 +706,24 @@ class MainWindow(QMainWindow):
             ),
         )
 
+    def _prepare_delivery(self, project_id: str, artifact_id: str) -> None:
+        from .views.delivery_draft import show_delivery_draft
+
+        self.show_toast("Preparing the thumbnail and metadata draft", "info")
+        self._bridge.call_async(
+            "final_delivery_prepare", {"project_id": project_id, "artifact_id": artifact_id},
+            lambda draft: show_delivery_draft(self, draft) if self._active_project_id == project_id else None,
+            lambda _code, message: self.show_toast(message, "error"),
+        )
+
     def _export_artifact(self, project_id: str, artifact_id: str, dest_path: str) -> None:
         self._bridge.call_async(
             "artifact_export_copy",
             {"project_id": project_id, "artifact_id": artifact_id, "dest_path": dest_path},
             lambda res: self.show_toast(f"Saved video to {res['exported_path']}", "success"),
+            lambda code, message: self.show_toast(
+                "Choose a new filename or output location." if code == "DENIED" else message, "error"
+            ),
         )
 
     # --- Job Polling ---
@@ -760,7 +777,7 @@ class MainWindow(QMainWindow):
             self._refresh_jobs()
             finished_now = [
                 j for j in self._jobs
-                if j["job_id"] in self._tracked_active_jobs and j["status"] in ("succeeded", "failed", "cancelled")
+                if j["job_id"] in self._tracked_active_jobs and j["status"] in ("succeeded", "failed", "cancelled", "interrupted")
             ]
             if finished_now:
                 for j in finished_now:
@@ -790,6 +807,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         self._poll_timer.stop()
         self._coordinator._poll_timer.stop()
+        # Stop the bridge before releasing players. Qt may dispatch queued callbacks
+        # while detaching the sinks, and those callbacks must not reopen a source.
+        self._bridge.stop()
         for player in (
             self._studio_view._del_player,
             self._media_view._player,
@@ -797,5 +817,4 @@ class MainWindow(QMainWindow):
             self._outputs_view._player,
         ):
             player.release_handles()
-        self._bridge.stop()
         super().closeEvent(event)

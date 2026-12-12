@@ -20,6 +20,7 @@ import win32job
 import win32pipe
 import win32process
 
+from .control_runtime import record_pinned_codec
 from .errors import WorkerError, WorkerFailure
 from .local_files import locked_reader
 
@@ -30,7 +31,7 @@ PINS = {
     "ffprobe": "ff181a5b52664aae7a9f673c3a718440706b33511e8a3e38064ff4f21f1a7bed",
 }
 DEFAULT_JOB_MEMORY_BYTES = 768 * 1024 ** 2
-RENDER_JOB_MEMORY_BYTES = 1536 * 1024 ** 2
+RENDER_JOB_MEMORY_BYTES = 2560 * 1024 ** 2
 DEFAULT_CPU_LIMIT_SECONDS = 60
 
 _kernel = ct.WinDLL("kernel32", use_last_error=True)
@@ -197,6 +198,7 @@ def _launch(
         _checked(_create(str(executable), command, None, None, True, flags, env, str(cwd),
                          ct.byref(startup), ct.byref(process)))
         win32api.CloseHandle(process.thread)
+        record_pinned_codec(executable.stem)
         try:
             yield process.process
         finally:

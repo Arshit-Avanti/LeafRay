@@ -1,0 +1,40 @@
+{
+  "audio": {
+    "before_lufs": {
+      "integrated_lufs": -16.562,
+      "sample_peak_dbfs": -2.128
+    },
+    "after_lufs": {
+      "integrated_lufs": -15.434,
+      "sample_peak_dbfs": -1.0
+    },
+    "duration_s": 18.0
+  },
+  "render": {
+    "capture_540_s": 186.06,
+    "wgpu_and_qsv_encode_s": 44.6,
+    "wgpu_adapter": "Intel(R) Graphics",
+    "wgpu_backend": "Vulkan",
+    "peak_rss_mib": 447.7
+  },
+  "qc": {
+    "file": "D:\\LeafRayData\\ag02\\professional_motion_design_test\\LEAFRAY_CHAOS_TO_CREATION_1080P.mp4",
+    "decoded_frames": 540,
+    "video_duration_s": 18.0,
+    "audio_duration_s": 18.0,
+    "size_mb": 28.97,
+    "strict_decode_ok": true,
+    "audio_lufs": {
+      "integrated_lufs": -15.477,
+      "sample_peak_dbfs": -0.632
+    },
+    "qc_cv": {
+      "mean_luma": 24.44,
+      "flash_transitions": 0,
+      "photosensitive_safe": true,
+      "mean_laplacian": 148.14
+    },
+    "mediainfo_tracks": 3,
+    "contact_sheet": "D:\\LeafRayData\\ag02\\professional_motion_design_test\\MOTION_DESIGN_CONTACT_SHEET.png"
+  }
+}

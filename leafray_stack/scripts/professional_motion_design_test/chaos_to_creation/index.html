@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>LEAFRAY — From Chaos To Creation</title>
+  <style>
+    @font-face { font-family: 'Instrument Serif'; src: url('./vendor/fonts/InstrumentSerif-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+    @font-face { font-family: 'Instrument Serif'; src: url('./vendor/fonts/InstrumentSerif-Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; }
+    @font-face { font-family: 'Inter'; src: url('./vendor/fonts/Inter-Variable.ttf') format('truetype'); font-weight: 300 700; }
+    @font-face { font-family: 'JetBrains Mono'; src: url('./vendor/fonts/JetBrainsMono-Variable.ttf') format('truetype'); font-weight: 400 600; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #root { width: 1920px; height: 1080px; overflow: hidden; background: #06080c; position: relative; }
+    #stage { position: absolute; inset: 0; width: 1920px; height: 1080px; display: block; }
+    #hud-overlay { position: absolute; inset: 0; pointer-events: none; }
+    .brand-stage { position: absolute; left: 0; right: 0; bottom: 118px; display: flex; flex-direction: column; align-items: center; text-align: center; opacity: 0; }
+    .brand-mark-line { width: 240px; height: 2px; margin-bottom: 22px; }
+    .brand-title { display: flex; justify-content: center; font-family: 'Instrument Serif', serif; font-size: 102px; line-height: 0.94; color: #F7F2E8; text-shadow: 0 12px 42px rgba(0,0,0,0.88); }
+    .glyph { display: inline-block; width: 62px; text-align: center; }
+    .brand-sub { margin-top: 18px; font-family: 'JetBrains Mono', monospace; font-size: 16px; letter-spacing: 0.36em; padding-left: 0.36em; color: #DFB574; opacity: 0; }
+    .thesis-bar { position: absolute; left: 0; right: 0; bottom: 92px; display: flex; justify-content: center; align-items: center; gap: 22px; opacity: 0; }
+    .thesis-word { font-family: 'Instrument Serif', serif; font-style: italic; font-size: 40px; color: rgba(244, 239, 230, 0.92); text-shadow: 0 4px 20px rgba(0,0,0,0.9); }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1920" data-height="1080" data-duration="18.0" data-fps="30">
+    <canvas id="stage" width="1920" height="1080"></canvas>
+    <svg id="hud-overlay" viewBox="0 0 1920 1080" fill="none">
+      <g id="reticle-group" opacity="0">
+        <circle cx="960" cy="540" r="320" stroke="#7BA4FF" stroke-opacity="0.18" stroke-width="1" stroke-dasharray="6 14" />
+        <line x1="60" y1="540" x2="112" y2="540" stroke="#DFB574" stroke-opacity="0.45" stroke-width="1.2" />
+        <line x1="1808" y1="540" x2="1860" y2="540" stroke="#DFB574" stroke-opacity="0.45" stroke-width="1.2" />
+      </g>
+    </svg>
+    <div class="thesis-bar" id="thesis">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z" stroke="#DFB574" stroke-width="1.2"/></svg>
+      <div class="thesis-word">Order emerges from signal.</div>
+    </div>
+    <div class="brand-stage" id="brand-lockup">
+      <svg class="brand-mark-line" viewBox="0 0 220 2" fill="none">
+        <line x1="0" y1="1" x2="220" y2="1" stroke="url(#goldGrad)" stroke-width="1.4" id="rule-svg" stroke-dasharray="220" stroke-dashoffset="220" />
+        <defs><linearGradient id="goldGrad" x1="0" y1="0" x2="220" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#DFB574" stop-opacity="0"/><stop offset="0.5" stop-color="#DFB574" stop-opacity="0.95"/><stop offset="1" stop-color="#DFB574" stop-opacity="0"/></linearGradient></defs>
+      </svg>
+      <div class="brand-title"><span class="glyph">L</span><span class="glyph">E</span><span class="glyph">A</span><span class="glyph">F</span><span class="glyph">R</span><span class="glyph">A</span><span class="glyph">Y</span></div>
+      <div class="brand-sub" id="brand-sub">FROM CHAOS TO CREATION</div>
+    </div>
+  </div>
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+  <script src="./vendor/gsap.min.js"></script>
+  <script type="module" src="./scene.js"></script>
+</body>
+</html>

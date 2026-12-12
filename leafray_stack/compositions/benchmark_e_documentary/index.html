@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ABOVE THE MONSOON — Documentary & Editorial Atlas (Territory Studio Craft)</title>
+  <style>
+    @font-face {
+      font-family: "CormorantDisp";
+      src: url("vendor/fonts/CormorantGaramond-Variable.ttf") format("truetype");
+      font-weight: 300 700;
+    }
+    @font-face {
+      font-family: "InstrumentItal";
+      src: url("vendor/fonts/InstrumentSerif-Italic.ttf") format("truetype");
+      font-weight: 400; font-style: italic;
+    }
+    @font-face {
+      font-family: "MonoTech";
+      src: url("vendor/fonts/JetBrainsMono-Variable.ttf") format("truetype");
+      font-weight: 300 600;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px; height: 1080px; overflow: hidden;
+      background: #0C0F13; color: #EAE3D2;
+    }
+    #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #0C0F13; }
+    #glTerrain { position: absolute; inset: 0; width: 1920px; height: 1080px; z-index: 1; display: block; }
+    /* Territory-style restrained hairline coordinate frame (ZERO SaaS dashboard cards!) */
+    .hud-frame {
+      position: absolute; inset: 48px; z-index: 4; pointer-events: none;
+      border: 1px solid rgba(201, 158, 78, 0.22);
+    }
+    .coord-top {
+      position: absolute; left: 76px; top: 70px; z-index: 4;
+      font-family: "MonoTech", monospace; font-size: 14px; letter-spacing: 0.24em; color: rgba(201, 158, 78, 0.85);
+      opacity: 0;
+    }
+    .coord-right {
+      position: absolute; right: 76px; top: 70px; z-index: 4;
+      font-family: "MonoTech", monospace; font-size: 14px; letter-spacing: 0.24em; color: rgba(234, 227, 210, 0.72);
+      opacity: 0;
+    }
+    /* Cartographic D3/SVG Vector Isobar & Route Overlay */
+    #atlasSvg { position: absolute; inset: 0; z-index: 3; opacity: 0; pointer-events: none; }
+
+    .doc-scrim {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 420px; z-index: 4; pointer-events: none;
+      background: linear-gradient(180deg, rgba(12,15,19,0) 0%, rgba(12,15,19,0.88) 72%, rgba(12,15,19,0.96) 100%);
+    }
+    /* Broadcast Documentary Editorial Title & Attribution */
+    .doc-title-lockup {
+      position: absolute; left: 96px; bottom: 96px; z-index: 5; width: 980px;
+    }
+    .doc-series {
+      font-family: "MonoTech", monospace; font-size: 15px; letter-spacing: 0.32em; color: #C99E4E;
+      opacity: 0;
+    }
+    .doc-h1 {
+      margin-top: 14px;
+      font-family: "CormorantDisp", serif; font-size: 104px; line-height: 0.95; font-weight: 400;
+      color: #F2ECE0; opacity: 0;
+      text-shadow: 0 14px 40px rgba(0, 0, 0, 0.78);
+    }
+    .doc-rule { margin-top: 22px; height: 1px; width: 0px; background: #C99E4E; }
+    .doc-sub {
+      margin-top: 18px;
+      font-family: "InstrumentItal", serif; font-style: italic; font-size: 36px;
+      color: rgba(234, 227, 210, 0.85); opacity: 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="root" data-width="1920" data-height="1080" data-duration="8.5" data-fps="30">
+    <canvas id="glTerrain" width="1920" height="1080"></canvas>
+    <svg id="atlasSvg" width="1920" height="1080" viewBox="0 0 1920 1080"></svg>
+
+    <div class="hud-frame"></div>
+    <div class="doc-scrim"></div>
+    <div class="coord-top" id="coordTop">WESTERN GHATS HYDROLOGICAL SURVEY · 11.42° N  76.51° E</div>
+    <div class="coord-right" id="coordRight">ELEV +1,420 M · CONTOUR STEP 20 M</div>
+
+    <div class="doc-title-lockup">
+      <div class="doc-series" id="docSeries">ARCHIVE ESSAY SERIES · EPISODE IV</div>
+      <div class="doc-h1" id="docH1">Above the Monsoon</div>
+      <div class="doc-rule" id="docRule"></div>
+      <div class="doc-sub" id="docSub">Tracking clouds, catchments &amp; vanished granite ridges.</div>
+    </div>
+  </div>
+
+  <script src="vendor/gsap.min.js"></script>
+  <script src="vendor/d3.min.js"></script>
+  <script type="module">
+    import * as THREE from "./vendor/three.module.js";
+
+    // Deterministic Three.js 3D Topographic Ridge Mesh + Brass Iso-Elevation Contour Shader
+    const canvas = document.getElementById("glTerrain");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    renderer.setSize(1920, 1080, false);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0c0f13);
+    scene.fog = new THREE.FogExp2(0x0c0f13, 0.045);
+
+    const camera = new THREE.PerspectiveCamera(34, 1920 / 1080, 0.1, 100);
+    camera.position.set(0, 6.2, 12.5);
+
+    // Terrain displacement height function
+    function hNoise(x, z) {
+      return (
+        Math.sin(x * 0.42 + 0.5) * Math.cos(z * 0.36) * 1.45
+        + Math.sin(x * 0.95 - z * 0.72) * 0.65
+        + Math.cos(x * 1.85 + z * 1.55) * 0.24
+      );
+    }
+
+    const tGeo = new THREE.PlaneGeometry(24, 24, 150, 150);
+    tGeo.rotateX(-Math.PI / 2);
+    const pa = tGeo.attributes.position;
+    for (let i = 0; i < pa.count; i++) {
+      const x = pa.getX(i), z = pa.getZ(i);
+      const ridge = Math.exp(-(x * x) * 0.025) * 1.6 + hNoise(x, z);
+      pa.setY(i, ridge);
+    }
+    tGeo.computeVertexNormals();
+
+    const terrainMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uBrassFade: { value: 1.0 } },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        varying vec3 vNormal;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vNormal = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vWorldPos;
+        varying vec3 vNormal;
+        uniform float uTime;
+        uniform float uBrassFade;
+        void main() {
+          vec3 sunDir = normalize(vec3(0.75, 0.42, 0.45));
+          float diff = max(dot(vNormal, sunDir), 0.0);
+          vec3 slate = mix(vec3(0.05, 0.06, 0.08), vec3(0.16, 0.18, 0.21), diff);
+
+          // Etched Brass Iso-Elevation Contour Lines!
+          float elev = vWorldPos.y * 4.5;
+          float f = abs(fract(elev - 0.5) - 0.5) / fwidth(elev);
+          float line = 1.0 - smoothstep(0.0, 1.35, f);
+          vec3 brass = vec3(0.79, 0.62, 0.30);
+          vec3 col = mix(slate, brass, line * 0.72 * uBrassFade);
+
+          // Atmospheric distance fog
+          float dist = length(vWorldPos.xz);
+          float fog = smoothstep(5.5, 13.5, dist);
+          col = mix(col, vec3(0.047, 0.059, 0.075), fog);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+    const terrain = new THREE.Mesh(tGeo, terrainMat);
+    scene.add(terrain);
+
+    // D3 Vector Monsoon Route & Meridian Cartography
+    const svg = d3.select("#atlasSvg");
+    // Concentric cartographic radar rings
+    for (const r of [240, 420, 620]) {
+      svg.append("circle").attr("cx", 1180).attr("cy", 480).attr("r", r)
+        .attr("fill", "none").attr("stroke", "rgba(234,227,210,0.16)").attr("stroke-dasharray", "6 10");
+    }
+    const routeData = [
+      { id: "r1", d: "M 220 760 C 560 680, 920 560, 1380 340", color: "#C99E4E", w: 3.5 },
+      { id: "r2", d: "M 320 820 C 680 740, 1020 620, 1520 420", color: "#B63A2E", w: 2.5 }
+    ];
+    const paths = routeData.map(r => {
+      const p = svg.append("path").attr("d", r.d).attr("fill", "none").attr("stroke", r.color).attr("stroke-width", r.w)
+        .attr("stroke-linecap", "round");
+      const len = p.node().getTotalLength();
+      p.attr("stroke-dasharray", len).attr("stroke-dashoffset", len);
+      return { el: p, len };
+    });
+    // Territory-inspired topographic waypoint station markers & ticks
+    const stations = [
+      { x: 560, y: 650, label: "ARABIAN INFLOW · +180 M" },
+      { x: 960, y: 520, label: "MULLAYANAGIRI RIDGE · +1,930 M" },
+      { x: 1380, y: 340, label: "CAUVERY BASIN DIVIDE" }
+    ];
+    for (const stp of stations) {
+      svg.append("circle").attr("cx", stp.x).attr("cy", stp.y).attr("r", 6).attr("fill", "#C99E4E");
+      svg.append("circle").attr("cx", stp.x).attr("cy", stp.y).attr("r", 14).attr("fill", "none").attr("stroke", "rgba(201,158,78,0.55)");
+      svg.append("line").attr("x1", stp.x).attr("y1", stp.y - 16).attr("x2", stp.x).attr("y2", stp.y - 44).attr("stroke", "rgba(234,227,210,0.45)");
+      svg.append("text").attr("x", stp.x + 12).attr("y", stp.y - 34).attr("fill", "#EAE3D2")
+        .attr("font-family", "MonoTech, monospace").attr("font-size", 14).attr("letter-spacing", "0.18em").text(stp.label);
+    }
+
+    const st = { t: 0, camX: -2.2, camY: 4.8, camZ: 10.6, lookY: 0.9, routeP: 0, brass: 1.0 };
+    function renderAt(t) {
+      terrain.rotation.y = (t / 8.5) * 0.22;
+      terrainMat.uniforms.uTime.value = t;
+      terrainMat.uniforms.uBrassFade.value = st.brass;
+      camera.position.set(st.camX, st.camY, st.camZ);
+      camera.lookAt(0.4, st.lookY, 0);
+      renderer.render(scene, camera);
+      for (const rt of paths) {
+        rt.el.attr("stroke-dashoffset", rt.len * (1.0 - st.routeP));
+      }
+    }
+    renderAt(0);
+
+    const tl = gsap.timeline({ paused: true });
+    tl.to(st, { t: 8.5, duration: 8.5, ease: "none", onUpdate: () => renderAt(st.t) }, 0)
+      .to("#coordTop", { opacity: 1, duration: 0.9, ease: "power2.out" }, 0.35)
+      .to("#coordRight", { opacity: 1, duration: 0.9, ease: "power2.out" }, 0.55)
+      // Pitch up slowly to overhead survey view cleanly mid-film
+      .to(st, { camX: 0.8, camY: 8.4, camZ: 7.4, lookY: 0.0, duration: 4.2, ease: "power2.inOut" }, 1.2)
+      .to("#atlasSvg", { opacity: 1, duration: 0.8 }, 3.1)
+      .to(st, { routeP: 1.0, duration: 2.3, ease: "power2.inOut" }, 3.2)
+      // Broadcast Editorial Title Sequence
+      .to(st, { brass: 0.45, duration: 1.5 }, 5.6)
+      .fromTo("#docSeries", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.7, ease: "power2.out" }, 5.8)
+      .fromTo("#docH1", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.9, ease: "power3.out" }, 6.0)
+      .to("#docRule", { width: 520, duration: 0.9, ease: "power3.inOut" }, 6.45)
+      .fromTo("#docSub", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.8, ease: "power2.out" }, 6.75);
+
+    window.__timelines = window.__timelines || {};
+    window.__timelines["root"] = tl;
+  </script>
+</body>
+</html>
