@@ -5,6 +5,27 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).with_name("registry")
+EFFECTS = {
+    "fx-forge": "extruded reflective headline for a major reveal",
+    "fx-portal": "electric vortex for an unexpected entrance or transformation",
+    "fx-windfall": "fluttering symbolic notes for a prize or money reveal",
+}
+
+
+def compose_effect(name, spec):
+    """Closed program. Never parse the caption as markup, code or a filename."""
+    if name not in EFFECTS or not spec.headline.strip() or len(spec.headline.strip()) > 26:
+        raise ValueError("Invalid effect or title")
+    if name == "fx-windfall" and not re.fullmatch(r"[₹$£€]\d{1,6}", spec.headline.strip()):
+        raise ValueError("A timed currency value is required")
+    template = (ROOT / "reveal.html").read_text(encoding="utf8")
+    params = dict(effect=name, title=spec.headline.strip(), zone=spec.safe_zone,
+                  detail=spec.subline.strip()[:36], color=spec.accent_hex)
+    template = template.replace("@W@", str(spec.width)).replace("@H@", str(spec.height))
+    template = template.replace("@D@", str(spec.duration_s)).replace("@FPS@", str(spec.fps))
+    return template.replace("@PARAMS@", json.dumps(params).replace("<", r"\u003c")), "leafray:" + name
+
+
 CARDS = {
     "badge": "feature or credential", "brace": "grouped concepts", "bracket": "technical focus",
     "bubble": "spoken aside", "checkmark": "verified completion", "dashed": "process",

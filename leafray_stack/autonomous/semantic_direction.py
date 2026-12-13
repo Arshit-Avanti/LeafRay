@@ -4,7 +4,7 @@ import re
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 from typing import Literal
 
-from .cards import CARDS
+from .cards import CARDS, EFFECTS
 from .research_director import MotionGraphicDecision, ShotPlan
 from .speech_edit import token
 
@@ -42,6 +42,15 @@ def spoken_values(words):
     for i,w in enumerate(words):
         unit = token(w["text"])
         if unit not in {"percent","rupees","प्रतिशत","रुपये"}:
+            continue
+        # Whisper commonly emits digits and the spoken unit separately.
+        if i and re.fullmatch(r"[1-9][0-9]{0,5}", words[i-1]["text"]):
+            digits = words[i-1]["text"]
+            ms = round(words[i-1]["start"]*1000)
+            if unit in ("rupees", "रुपये"):
+                yield Beat(ms=ms, kind="price", copy="₹"+digits)
+            elif int(digits) <= 100:
+                yield Beat(ms=ms, kind="score", copy=digits+"%")
             continue
         start = i
         while start and i-start < 6 and token(words[start-1]["text"]) in {*values,"hundred","and"}:
@@ -132,24 +141,45 @@ def apply_direction(plan, report, prompt, hub):
                 and len(chosen)<3):
             chosen.append(i)
     chosen.sort()
+    # Reserve large kinetic reveals for one short, grounded beat. Keep the
+    # compact fallback independent per timestamp, including repeated values.
+    choices = {}
+    intent = prompt[:match.start()]
+    for i in chosen:
+        beat = beats[i]
+        choices[i] = options[beat.kind].copy()
+        if len(beat.caption) <= 10 and beat.kind in ("title", "price", "reaction", "suspense"):
+            choices[i].append("fx-forge")
+            if beat.kind in ("title", "reaction", "suspense"):
+                choices[i].append("fx-portal")
+            if beat.kind == "price":
+                choices[i].append("fx-windfall")
+            requested = {"fx-windfall": r"money rain|cash prize|jackpot",
+                         "fx-portal": r"energy portal|lightning|vortex",
+                         "fx-forge": r"metallic|chrome|extruded"}
+            for effect, pattern in requested.items():
+                if effect in choices[i] and re.search(pattern, intent, re.I):
+                    choices[i].insert(0, choices[i].pop(choices[i].index(effect)))
+                    break
     # A validated prior critic can request an unobstructed shot. Never alter spoken values.
     for i in chosen:
         beat = beats[i]
         if direction.clear_at is not None and beat.ms <= direction.clear_at <= beat.ms+2400:
-            options[beat.kind] = ["lb-metric","lb-chipstat"] if beat.kind=="score" else ["lb-callout","lb-pointer"]
+            choices[i] = ["lb-metric","lb-chipstat"] if beat.kind=="score" else ["lb-callout","lb-pointer"]
     design = {}
     if hub and chosen and hub.requests_remaining > 2:
         props = {}
         for i in chosen:
             props[str(i)] = {"type":"object","additionalProperties":False,"required":["card","label","accent"],
-                "properties":{"card":{"enum":options[beats[i].kind]},
+                "properties":{"card":{"enum":choices[i]},
                               "label":{"type":"string","minLength":1,"maxLength":36},
                               "accent":{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"}}}
         schema = {"type":"object","properties":props,"required":list(props),"additionalProperties":False}
         result = hub.request_structured(task_kind="registry_direction", schema=schema, max_output_tokens=2200,
             prompt="Design each numbered timed graphic. Match footage and dialogue. Use a concise factual label "
                    "and a contrasting accent. Keep motion visible. For currency or scores give a descriptive label, never repeat the number. "
-                   + json.dumps({"observed":clip.semantic_summary[:280], "motion":clip.camera_motion_class,
+                   "Use at most one fx effect and only if the scene needs a dramatic reveal. "
+                   + json.dumps({"effects": EFFECTS, "observed":clip.semantic_summary[:280], "motion":clip.camera_motion_class,
                                  "style":direction.model_dump(exclude={"beats"}),
                                  "events":{i:beats[i].model_dump() for i in chosen}}, ensure_ascii=False))
         if result.ok and result.is_real_ai:
@@ -161,11 +191,11 @@ def apply_direction(plan, report, prompt, hub):
     critical = [b.ms for b in beats if b.kind in ("reaction","suspense")]
     while len(boundaries) < 24:
         desired = boundaries[-1]+max(1800,min(7000,round(direction.rhythm[(len(boundaries)-1)%len(direction.rhythm)]*1000)))
-        choices = [t for t in targets if boundaries[-1]+1600 <= t <= end-1600]
-        if not choices:
+        cuts = [t for t in targets if boundaries[-1]+1600 <= t <= end-1600]
+        if not cuts:
             break
-        near = min(choices,key=lambda t:abs(t-desired))
-        near = min([near]+[t for t in critical if t in choices and t <= near+1300])
+        near = min(cuts,key=lambda t:abs(t-desired))
+        near = min([near]+[t for t in critical if t in cuts and t <= near+1300])
         boundaries.append(round(round(near*.03)*1000/30))
     shots = []
     for i,(a,b) in enumerate(zip(boundaries,boundaries[1:]+[end])):
@@ -185,7 +215,12 @@ def apply_direction(plan, report, prompt, hub):
         label = look.get("label",beat.kind.title())
         if token(label) and (token(label) in token(beat.caption) or token(beat.caption) in token(label)):
             label = ""
-        layers.append(MotionGraphicDecision(enabled=True, registry_id=look.get("card",options[beat.kind][0]),
+        card = look.get("card", choices[i][0])
+        if card not in choices[i] or (card in EFFECTS and any(l.registry_id in EFFECTS for l in layers)):
+            card = next(c for c in choices[i] if c in CARDS)
+        if card in EFFECTS and not look:
+            label = ""
+        layers.append(MotionGraphicDecision(enabled=True, registry_id=card,
             style="editorial_callout", shot_index=index, cue_ms=beat.ms, headline=beat.caption,
             placement=["opening_beat","mid_callout","climax_accent"][k], safe_zone=direction.zone,
             subline=label, accent_hex=look.get("accent",direction.color),
