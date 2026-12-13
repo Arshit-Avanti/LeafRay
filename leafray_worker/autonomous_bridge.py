@@ -10,6 +10,7 @@ from math import floor
 import os
 from pathlib import Path
 import sys
+import subprocess
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -614,6 +615,8 @@ def _build_acceptance_and_eval(
     creative_eval = {
         "state": "evaluated" if eval_report.ai_artistic_critique_active else "incomplete",
         "overall_score": eval_report.overall_score,
+        "score_basis": eval_report.rubric if eval_report.ai_artistic_critique_active else "local_technical",
+        "temporal_review": eval_report.temporal,
         "dimension_scores": eval_report.dimension_scores,
         "observations": eval_report.observations,
         "editorial_contribution": eval_report.editorial_contribution,
@@ -832,6 +835,7 @@ async def run_autonomous_production(
         from leafray_stack.autonomous.cards import select_graphic
         await asyncio.to_thread(select_graphic, plan_a, intel, prompt_text, ai_hub)
     await ctx.report_progress(0.36, "rendering_preview:multi_engine")
+    preview_started = time.monotonic()
     tl_a, bundle_a = await _materialize_plan_timeline(
         ctx=ctx,
         timelines=timelines,
@@ -886,7 +890,17 @@ async def run_autonomous_production(
     cand_b_score: int | None = None
 
     plan_b, should_refine = apply_bounded_refinement(plan_a, eval_a, footage_report=intel)
-    if should_refine and (time.monotonic() - t0) < 465.0:
+    elapsed = time.monotonic() - t0
+    preview_cost = time.monotonic() - preview_started
+    if should_refine and eval_a.ai_artistic_critique_active and isinstance(ai_hub, ProductionCreativeRouter):
+        if not ai_hub.can_review_alternative(preview_cost):
+            refinement_evidence = {"decision": "preserved_original_review_budget",
+                                   "preview_and_review_s": round(preview_cost, 2)}
+            should_refine = False
+    elif should_refine and elapsed >= 465.0:
+        refinement_evidence = {"decision": "preserved_original_render_budget"}
+        should_refine = False
+    if should_refine:
         refined_attempted = True
         await ctx.report_progress(0.68, "refining_preview:re_edit")
         try:
@@ -921,11 +935,10 @@ async def run_autonomous_production(
                 video_path=staged_b,
                 plan=plan_b,
                 work_dir=ctx.temp_dir / "eval_b",
-                ai_hub=ai_hub if (time.monotonic() - t0) < (875.0 if timed else 515.0) and ai_hub.requests_remaining > 0 else None,
+                ai_hub=ai_hub if eval_a.ai_artistic_critique_active and ai_hub.requests_remaining > 0 else None,
                 beats_s=bundle_b["artifacts"].beats_used_s,
                 cut_times_s_override=[ms / 1000.0 for ms in (bundle_b["artifacts"].shot_starts_ms or [])],
             )
-            cand_b_score = eval_b.overall_score
             select_b, refinement_evidence = compare_candidates_editorial(
                 eval_a=eval_a,
                 eval_b=eval_b,
@@ -935,6 +948,8 @@ async def run_autonomous_production(
                 alternative_sha=preview_b["sha256"],
                 trigger=eval_a.recommended_refinement,
             )
+            if refinement_evidence["comparable_reviews"]:
+                cand_b_score = eval_b.overall_score
             if select_b:
                 refined_selected = True
                 selected_tl = tl_b
@@ -942,8 +957,13 @@ async def run_autonomous_production(
                 selected_bundle = bundle_b
                 selected_eval = eval_b
                 selected_preview = preview_b
-        except WorkerError:
-            refinement_evidence = None
+        except (WorkerError, RuntimeError, TimeoutError, subprocess.TimeoutExpired) as exc:
+            if isinstance(exc, WorkerError) and exc.failure in {
+                WorkerFailure.UNAUTHORIZED, WorkerFailure.DENIED, WorkerFailure.CANCELLED,
+            }:
+                raise
+            _check_not_cancelled(ctx)
+            refinement_evidence = {"decision": "preserved_original_alternative_failed"}
 
     await ctx.report_progress(0.80, "rendering")
 

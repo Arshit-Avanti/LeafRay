@@ -42,6 +42,7 @@ class ProductionCreativeRouter:
         # A second 43 s composition exceeded the original wall clock while rendering locally.
         # Preserve the request cap and 300 s for publication inside the 1200 s worker limit.
         self._deadline = time.monotonic() + (900 if timed_dialogue else 540)
+        self._reviewer = None
         self._clients = [self._client]
         self._sources = sorted((source_hashes or {}).items())
         if self._sources:
@@ -58,6 +59,13 @@ class ProductionCreativeRouter:
 
     def _remaining_seconds(self) -> float:
         return max(0.0, self._deadline - time.monotonic())
+
+    def can_review_alternative(self, estimated_render_qc_s: float) -> bool:
+        """Reserve one call with the original critic inside the existing wall budget."""
+        return (self._reviewer is not None and self._reviewer not in self._blocked
+                and self.requests_remaining > 0 and self._token_total <= 32000 - 1600
+                and self._counts.get("multimodal_creative_evaluation") == 1
+                and self._remaining_seconds() >= estimated_render_qc_s + 45)
 
     def _images(self, paths: list[Path]) -> list[dict]:
         result = []
@@ -116,6 +124,8 @@ class ProductionCreativeRouter:
         # Nemotron passed image recognition but truncated its long review. Prefer
         # Muse for structured direction and scoring, Nemotron for short visual reports.
         clients = self._clients[::-1] if task_kind == "multimodal_footage_understanding" else self._clients
+        if review and self._reviewer is not None:
+            clients = [self._reviewer]
         error = "production_api_budget_or_task"
         for client in clients:
             if client in self._blocked or (client, task_kind) in self._failed_tasks or self._remaining_seconds() < 22:
@@ -173,6 +183,8 @@ class ProductionCreativeRouter:
                 "status": error or "validated",
             })
             if not error:
+                if review:
+                    self._reviewer = client
                 result = AIProviderResult(True, "openrouter", client.model, task_kind, payload=payload,
                                           latency_ms=latency, is_real_ai=True,
                                           multimodal_kinds=["image"] if images else [])
