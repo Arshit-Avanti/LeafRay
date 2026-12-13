@@ -69,3 +69,7 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## V11 Day 2
 
 **VERIFIED** Automatic speech rough cut, reference rhythm, 85 additional rendered graphics and two 43 s Studio exports with AI direction and critique. **BLOCKED** Creative acceptance and second candidate AI comparison. See [V11 handover](HANDOVER_V11.md).
+
+## V12 checkpoint
+
+**VERIFIED** Local Whisper to Studio Create, compact spoken metrics, metallic price, two separate VFX renders, full-preview continuity checks and bounded technical correction. Latest 43 s synthetic export took 661.5 s. 38 distinct regression checks passed across two environments. **PARTIAL** MediaPipe portrait isolation and rim light. **BLOCKED** Representative creative acceptance, Qwen memory admission and independent review. See [V12 handover](HANDOVER_V12.md).

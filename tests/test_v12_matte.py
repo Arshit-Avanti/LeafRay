@@ -43,7 +43,10 @@ class MatteMath(unittest.TestCase):
         self.mask[10:60, 35:85] = 1
 
     def test_motion(self):
-        prior = stabilize(self.mask, None)[:2]
+        noisy = self.mask.copy()
+        noisy[20:23, 109:112] = .8
+        prior = stabilize(noisy, None)[:2]
+        np.testing.assert_array_equal(prior[0], self.mask)
         moved = np.roll(self.mask, 5, axis=1)
         smoothed, _, iou = stabilize(moved, prior)
         self.assertEqual(iou, 1.)
@@ -56,6 +59,20 @@ class MatteMath(unittest.TestCase):
                      np.pad(self.mask[20:51, :], ((20,21), (0,0)))]:
             with self.assertRaises(ValueError):
                 stabilize(mask, prior)
+
+    def test_light_tracks_subject_and_respects_front(self):
+        base = np.full((72, 128, 3), 100, np.uint8)
+        color = (0, 160, 255)
+        frame = composite(base, self.mask, None, None, color)
+        self.assertGreater(frame[33, 34, 2], 100)
+        np.testing.assert_array_equal(frame[33, 54], base[33, 54])
+        moved = composite(base, np.roll(self.mask, 5, axis=1), None, None, color)
+        self.assertGreater(moved[33, 39, 2], moved[33, 34, 2])
+        front = np.zeros((72, 128, 4), np.uint8)
+        front[33, 34, 3] = 255
+        self.assertEqual(composite(base, self.mask, None, front, color)[33, 34, 2], 0)
+        for phase in (0, 1):
+            np.testing.assert_array_equal(composite(base, self.mask, None, None, color, phase), base)
 
     def test_layer_order(self):
         base = np.full((72, 128, 3), 128, np.uint8)

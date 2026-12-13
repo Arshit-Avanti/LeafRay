@@ -20,3 +20,7 @@ $ag = 'D:\LeafRayData\ag02\py_env\Scripts\python.exe'
 $env:LEAFRAY_V12_MATTE='1'
 & D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_v12_matte.py -v
 ```
+
+## V12 edge treatment
+
+**PARTIAL** `segment(..., rim_rgb=bytes([36,202,255]))` adds a traveling highlight and ambient spill following the accepted silhouette, after the behind layer and before foreground graphics. The first portrait proof had an isolated highlight on the background rocket. Restricting mask support to the dominant component and its soft margin removed that speck in `D:\LeafRayData\temp\v12-matte\rim-clean.png`. Color and placement are engineering examples. The collar remains imperfect. One frame measured 11.2 ms inference, 3.757 s cold and 105,943,040 bytes peak job commit. Six targeted checks passed after cleanup, including synthetic translation, disconnected speck rejection, layer order and public-still inference. No real movement or Studio attachment demonstrated.

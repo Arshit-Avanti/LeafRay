@@ -16,10 +16,14 @@ def stabilize(mask, previous):
     area = core.mean()
     if not .035 < area < .88 or np.mean((mask > .2) & (mask < .8)) > min(.16, area * .5):
         raise ValueError
-    n, _, regions, centers = cv2.connectedComponentsWithStats(core.astype(np.uint8))
+    n, labels, regions, centers = cv2.connectedComponentsWithStats(core.astype(np.uint8))
     main = regions[1:, cv2.CC_STAT_AREA].argmax() + 1
     if regions[main, cv2.CC_STAT_AREA] < .9 * core.sum():
         raise ValueError
+    # Suppress isolated false positives before they can become bright rim lights.
+    support = cv2.GaussianBlur((labels == main).astype(np.float32), (0, 0), max(1., mask.shape[0]/150))
+    mask = np.where(support > .001, mask, 0.)
+    core = mask > .5
     center = centers[main]
     overlap = 1.
     if previous is not None:
@@ -38,11 +42,32 @@ def stabilize(mask, previous):
     return mask, center, overlap
 
 
-def composite(rgb, mask, back, front):
+def rim_light(base, mask, color, phase):
+    """Highlight the moving silhouette, keeping the subject core and front plate clear."""
+    import cv2
+    import numpy as np
+
+    h, w = mask.shape
+    fine = cv2.GaussianBlur(mask, (0, 0), max(.9, h / 150))
+    wide = cv2.GaussianBlur(mask, (0, 0), h / 28)
+    # A travelling specular accent over a softer rim. No random state or optical flow drift.
+    y, x = np.ogrid[:h, :w]
+    band = np.exp(-((y/h + .16*x/w - (1.45*phase-.15))/.16)**2)
+    strength = np.sin(np.pi*phase)**.65 if 0 < phase < 1 else 0
+    edge = (1-mask)*(1.45*fine + .85*wide) + mask*.55*(1-fine)
+    light = np.clip(edge*(.75+band)*strength, 0, 1).astype(np.float32)[..., None]
+    tint = np.asarray(color, np.float32)/255
+    shaded = base*(1-.36*strength*(1-mask[..., None]))
+    return shaded + (255-shaded)*light*tint
+
+
+def composite(rgb, mask, back, front, rim=None, phase=.5):
     import numpy as np
 
     base = rgb.astype(np.float32)
-    for layer, visible in ((back, 1 - mask[..., None]), (front, 1)):
+    for index, (layer, visible) in enumerate(((back, 1 - mask[..., None]), (front, 1))):
+        if index == 1 and rim is not None:
+            base = rim_light(base, mask, rim, phase)
         if layer is not None:
             opacity = layer[..., 3:] / np.float32(255) * visible
             base += (layer[..., :3] - base) * opacity
@@ -51,7 +76,7 @@ def composite(rgb, mask, back, front):
 
 def main():
     source = sys.stdin.buffer
-    w, h, count, bg, fg = struct.unpack('<HHB??', source.read(7))
+    w, h, count, bg, fg, glow, color = struct.unpack('<HHB???3s', source.read(11))
     weights = source.read(250177)
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '.venv' / 'matte'))
     import cv2
@@ -75,7 +100,7 @@ def main():
         base_options=mp.tasks.BaseOptions(model_asset_buffer=weights,
                                          delegate=mp.tasks.BaseOptions.Delegate.CPU))
     with mp.tasks.vision.ImageSegmenter.create_from_options(opts) as engine:
-        for rgb, under, over in zip(frames, back, front):
+        for index, (rgb, under, over) in enumerate(zip(frames, back, front)):
             frame = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             start = time.perf_counter()
             result = engine.segment(frame)
@@ -88,8 +113,10 @@ def main():
             prior = mask, center
             worst = min(worst, iou)
             sys.stdout.buffer.write(np.rint(mask * 255).astype(np.uint8).tobytes())
-            if bg or fg:
-                sys.stdout.buffer.write(composite(rgb, mask, under, over).tobytes())
+            if bg or fg or glow:
+                phase = index/(count-1) if count > 1 else .5
+                output = composite(rgb, mask, under, over, tuple(color) if glow else None, phase)
+                sys.stdout.buffer.write(output.tobytes())
     sys.stdout.buffer.write(struct.pack('<dd', worst, elapsed))
     return 0
 

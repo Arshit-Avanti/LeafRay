@@ -24,11 +24,12 @@ class Matte:
     metrics: dict
 
 
-def segment(rgb: bytes, width: int, height: int, behind: bytes = b'', front: bytes = b'') -> Matte:
+def segment(rgb: bytes, width: int, height: int, behind: bytes = b'', front: bytes = b'',
+            *, rim_rgb: bytes = b'') -> Matte:
     """Packed RGB24 and optional time-aligned straight RGBA layers, no file inputs."""
     if (type(width) is not int or type(height) is not int or not 128 <= width <= 640
             or not 72 <= height <= 360 or width * 9 != height * 16
-            or any(type(x) is not bytes for x in (rgb, behind, front))):
+            or any(type(x) is not bytes for x in (rgb, behind, front, rim_rgb)) or len(rim_rgb) not in (0, 3)):
         raise MatteRejected("FORMAT")
     size = width * height
     count, rest = divmod(len(rgb), size * 3)
@@ -36,14 +37,14 @@ def segment(rgb: bytes, width: int, height: int, behind: bytes = b'', front: byt
                                            for x in (behind, front))):
         raise MatteRejected("SIZE")
     started = time.perf_counter()
-    header = struct.pack('<HHB??', width, height, count, bool(behind), bool(front))
+    header = struct.pack('<HHB???3s', width, height, count, bool(behind), bool(front), bool(rim_rgb), rim_rgb)
     try:
         from .local_inference import _slot
         with _slot('matte') as (scratch, _):
             code, data, peak = _invoke(header, rgb, behind, front, scratch)
     except Exception:
         raise MatteRejected("UNAVAILABLE") from None
-    stride = size * (4 if behind or front else 1)
+    stride = size * (4 if behind or front or rim_rgb else 1)
     if code == 3:
         raise MatteRejected("UNSTABLE")
     if code or len(data) != count * stride + 16:
