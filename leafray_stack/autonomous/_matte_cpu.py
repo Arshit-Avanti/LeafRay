@@ -5,6 +5,42 @@ import sys
 import time
 
 
+def scene_change(previous, current):
+    """Catch unannounced cuts, including similar hues with different layouts."""
+    import cv2
+
+    def proxy(rgb):
+        return cv2.resize(rgb, (80, 45), interpolation=cv2.INTER_AREA)
+
+    def histogram(rgb):
+        hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+        return cv2.calcHist([hsv], [0, 1], None, [24, 16], [0, 180, 0, 256])
+
+    a, b = proxy(previous), proxy(current)
+    change = cv2.absdiff(a, b).mean()
+    return change >= 68 or (change >= 22 and cv2.compareHist(
+        histogram(a), histogram(b), cv2.HISTCMP_BHATTACHARYYA) >= .42)
+
+
+def refine_edges(mask, rgb):
+    """Small local linear luminance guide, confined to uncertain silhouette pixels."""
+    import cv2
+    import numpy as np
+
+    guide = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
+
+    def mean(image):
+        return cv2.blur(image, (5, 5))
+
+    luma, alpha = mean(guide), mean(mask)
+    covariance = mean(guide * mask) - luma * alpha
+    slope = covariance / (mean(guide * guide) - luma * luma + .0025)
+    estimate = mean(slope) * guide + mean(alpha - slope * luma)
+    # Bounded pull toward an image edge. Do not invent foreground outside support.
+    weight = 4 * mask * (1 - mask)
+    return np.clip(mask + weight * np.clip(estimate - mask, -.15, .15), 0., 1.)
+
+
 def stabilize(mask, previous):
     """Reject an entire effect window on ambiguity or inconsistent motion."""
     import cv2
@@ -35,7 +71,12 @@ def stabilize(mask, previous):
                                  mask.shape[::-1])
         prior = aligned > .5
         overlap = float((prior & core).sum() / (prior | core).sum())
-        if overlap < .82:
+        # A small but locally severe occlusion (e.g. a hand over the face)
+        # can pass global IoU. Reject a lost/added solid patch as well.
+        disagreement = ((aligned > .85) & (mask < .15)) | ((aligned < .15) & (mask > .85))
+        radius = max(2, round(mask.shape[0] * .045))
+        if overlap < .82 or cv2.distanceTransform(
+                disagreement.astype(np.uint8), cv2.DIST_L2, 3).max() > radius:
             raise ValueError
         # Blend only where current evidence agrees to avoid trails around moving hands.
         mask = np.where(abs(aligned - mask) < .25, .7 * mask + .3 * aligned, mask)
@@ -62,6 +103,7 @@ def rim_light(base, mask, color, phase):
 
 
 def composite(rgb, mask, back, front, rim=None, phase=.5):
+    import cv2
     import numpy as np
 
     base = rgb.astype(np.float32)
@@ -71,12 +113,17 @@ def composite(rgb, mask, back, front, rim=None, phase=.5):
         if layer is not None:
             opacity = layer[..., 3:] / np.float32(255) * visible
             base += (layer[..., :3] - base) * opacity
-    return np.rint(base).astype(np.uint8)
+            if index == 0:
+                # Only visible, premultiplied VFX light can spill onto the inner rim.
+                spill = cv2.GaussianBlur(layer[..., :3] * opacity, (0, 0), max(1., len(mask)/120))
+                edge = mask - cv2.erode(mask, np.ones((5, 5), np.uint8))
+                base += (1 - base / 255) * spill * edge[..., None] * .28
+    return np.rint(np.clip(base, 0, 255)).astype(np.uint8)
 
 
 def main():
     source = sys.stdin.buffer
-    w, h, count, bg, fg, glow, color = struct.unpack('<HHB???3s', source.read(11))
+    w, h, count, bg, fg, glow, color, cuts = struct.unpack('<HHB???3sQ', source.read(19))
     weights = source.read(250177)
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '.venv' / 'matte'))
     import cv2
@@ -101,6 +148,11 @@ def main():
                                          delegate=mp.tasks.BaseOptions.Delegate.CPU))
     with mp.tasks.vision.ImageSegmenter.create_from_options(opts) as engine:
         for index, (rgb, under, over) in enumerate(zip(frames, back, front)):
+            if cuts & (1 << index):
+                prior = None
+            elif index and scene_change(frames[index - 1], rgb):
+                # Never let an effect span an unexpected cut or switch its subject.
+                return 3
             frame = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             start = time.perf_counter()
             result = engine.segment(frame)
@@ -111,6 +163,7 @@ def main():
             except ValueError:
                 return 3
             prior = mask, center
+            mask = refine_edges(mask, rgb)
             worst = min(worst, iou)
             sys.stdout.buffer.write(np.rint(mask * 255).astype(np.uint8).tobytes())
             if bg or fg or glow:

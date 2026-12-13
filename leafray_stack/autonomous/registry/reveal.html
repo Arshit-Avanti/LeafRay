@@ -34,10 +34,31 @@ precision highp float;
 uniform sampler2D glyph;
 uniform float time;
 uniform vec3 tint;
+uniform bool portalPass;
 out vec4 color;
 float mask(vec2 p){return texture(glyph,p/vec2(820.,300.)).a;}
+// Two moving wave fronts in Cartesian space keep the discharge continuous
+// across the polar seam. Output straight alpha for this WebGL context.
+vec4 discharge(vec2 p){
+  vec2 d=(p-vec2(410.,150.))/vec2(410.,150.);
+  float r=length(d);
+  float radius=.76*smoothstep(0.,.16,time);
+  if(abs(r-radius)>.23) return vec4(0.);
+  vec2 n=d/max(r,.001);
+  float w=sin(9.*n.x+5.*time)*cos(7.*n.y-3.*time);
+  float fine=sin(37.*n.y+11.*w+time*19.)*.012+sin(85.*n.x-time*29.)*.006;
+  float offset=r-radius-.038*w-fine;
+  float fork=offset-.09*max(0.,sin(13.*n.x+6.*n.y-time*12.))+.7*fine;
+  float heat=exp(-abs(offset)*18.)*(.75+.23*w);
+  float core=exp(-abs(offset)*139.)+.67*exp(-abs(fork)*180.);
+  float envelope=1.-smoothstep(.14,.23,abs(r-radius));
+  vec3 edge=mix(vec3(.08,.19,.61),tint,clamp(heat*1.6,0.,1.));
+  return vec4(mix(edge,vec3(.92,1.,1.),min(1.,core*1.8)),
+              envelope*min(1.,heat+core));
+}
 void main() {
   vec2 p=vec2(gl_FragCoord.x,300.-gl_FragCoord.y);
+  if(portalPass){color=discharge(p);return;}
   float face=mask(p);
   // Intersect an oblique view ray with a volume extruded from the shaped glyphs.
   vec2 stepXY=vec2(.75*cos(4.*time),-.68);
@@ -57,14 +78,25 @@ void main() {
   float sky=.85-.65*y+.5*smoothstep(.2,.45,y)-.88*smoothstep(.46,.50,y)+.8*smoothstep(.5,.97,y);
   float line=exp(-pow(abs(q.x-1250.*time+145.+.38*q.y)*.024,2.));
   vec3 base=mix(vec3(.82,.89,1.),tint,.46);
-  vec3 surface=base*sky+vec3(line*.78+rim*(.3+.53*bevel.y));
-  vec3 side=base*(.23+.13*sin(depth*.61)+.27*bevel.x+.35*line);
+  // Softbox across the front and cool grazing light along the far bevel.
+  float softbox=1.-smoothstep(.025,.105,abs(y-.27-.055*sin(4.*time)));
+  float grazing=max(0.,dot(bevel,vec2(-.83,.55)));
+  vec3 reflection=vec3(.38,.66,1.)*grazing;
+  vec3 surface=base*sky+vec3(line*.78+rim*(.3+.53*bevel.y)+.2*softbox)+.43*reflection;
+  vec3 side=base*(.36-.008*depth+.17*bevel.x+.35*line)+.29*reflection;
   color=vec4(mix(side,surface,face),alpha);
 }`);
 gl.linkProgram(program);
 if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
 gl.useProgram(program);
 const clock=gl.getUniformLocation(program,"time");
+const pass=gl.getUniformLocation(program,"portalPass");
+function drawPass(t,isPortal){
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.uniform1f(clock,t); gl.uniform1i(pass,isPortal?1:0);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  if(gl.getError()!==gl.NO_ERROR) throw Error("WebGL draw failed");
+}
 gl.uniform3fv(gl.getUniformLocation(program,"tint"),P.color.slice(1).match(/[0-9a-f]{2}/gi).map(x=>parseInt(x,16)/255));
 function setGlyph(){
   const glyph=buffer(820,300), c=glyph.getContext("2d");
@@ -82,24 +114,17 @@ function beam(points,width,color){
   ctx.lineWidth=width; ctx.strokeStyle=color; ctx.stroke();
 }
 function portal(t){
+  drawPass(t,true);
   ctx.save();
   ctx.globalCompositeOperation="lighter";
   ctx.rotate(-.23);
   ctx.scale(1,.69);
-  for(let j=0;j<5;j++){
-    const ring=[];
-    for(let i=0;i<=164;i++){
-      const a=tau*i/164+t*(j%2===0?1:-1);
-      const r=291+7*j+12*sin(5*a+t*8)+19*(random(i%164+164*j+Math.floor(t*17)*883)-.5);
-      ring.push([cos(a)*r,sin(a)*r]);
-    }
-    ctx.shadowColor=P.color; ctx.shadowBlur=17;
-    beam(ring,4,P.color+"bb");
-    ctx.shadowBlur=0;
-    beam(ring,1.2,"#efffff");
-  }
-  for(let i=0;i<150;i++){
-    const a=random(i)*tau+t, r=295+153*((random(i+30)+t*2)%1);
+  ctx.drawImage(metal,-410,-410,820,820);
+  const opacity=ctx.globalAlpha;
+  for(let i=0;i<96;i++){
+    const life=(random(i+30)+t*2)%1;
+    const a=random(i)*tau+t, r=304+132*life;
+    ctx.globalAlpha=opacity*(1-life)*clamp((t-.09)*16);
     beam([[cos(a)*r,sin(a)*r],[cos(a+.035)*r*1.04,sin(a+.035)*r*1.04]],1+random(i)*3,P.color);
   }
   ctx.restore();
@@ -113,15 +138,18 @@ for(let i=0;i<30;i++){
 }
 ink.fillStyle="#e2f8c8"; ink.beginPath(); ink.arc(80,34,25,0,tau); ink.fill();
 ink.fillStyle="#204f42"; ink.textAlign="center"; ink.font="bold 38px sans-serif"; ink.fillText(P.title[0],80,47);
+const bills=Array.from({length:33},(_,i)=>({i,z:random(54+i)})).sort((a,b)=>a.z-b.z);
 function rain(t,front){
-  for(let i=0;i<33;i++){
-    const z=random(54+i);
+  for(const {i,z} of bills){
     if ((z>.81)!==front) continue;
     const a=t*(4+8*z)+random(i+80)*tau;
-    const x=(random(i)-.5)*814+52*cos(a);
-    const y=((random(i+16)+t*(.5+.57*z))%1-.5)*650;
-    if(front && Math.abs(y)<145) continue;
+    const x=(random(i)-.5)*814+52*cos(a)+14*sin(2*a);
+    const y=((random(i+16)+t*(.5+.57*z))%1-.5)*650+11*sin(a);
+    // Fade at the wrap and across the headline instead of popping out.
+    const fade=clamp((310-Math.abs(y))/72)*(front?clamp((Math.abs(y)-135)/68):1);
+    if(!fade) continue;
     ctx.save(); ctx.translate(x,y); ctx.rotate(.6*sin(a)+z-.5);
+    ctx.globalAlpha*=fade;
     ctx.scale(.25+.74*z,.25+.74*z);
     for(let j=0;j<20;j++){
       const phase=a+j*.11, h=68*cos(phase);
@@ -149,8 +177,7 @@ window.__timelines={root:{async seek(seconds){
   ctx.save();ctx.scale(1,.65);ctx.fillStyle=halo;ctx.fillRect(-412,-412,824,824);ctx.restore();
   if(P.effect==="fx-portal") portal(t);
   if(P.effect==="fx-windfall") rain(t,false);
-  gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform1f(clock,t); gl.drawArrays(gl.TRIANGLES,0,3);
-  if(gl.getError()!==gl.NO_ERROR) throw Error("WebGL draw failed");
+  drawPass(t,false);
   ctx.shadowColor="black";ctx.shadowBlur=12;ctx.shadowOffsetY=8;
   ctx.drawImage(metal,-410,-156);
   if(P.detail){

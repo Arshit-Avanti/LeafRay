@@ -1,0 +1,13 @@
+# V13 matte qualification · 13 December 2026
+
+**MISSING** No RVM ONNX file among the five weights under `D:\LeafRayData\models`. Specific weight licensing and provider support remain unverified. Neon's recurrent-state example and mocked tests were inspected only. The existing pinned MediaPipe Landscape CPU path uses the cut reset and light-wrap concepts without adding a dependency.
+
+**VERIFIED** The V12 model, MediaPipe DLL and launcher SHA-256 values matched. The Python launcher is now suspended until assigned to the memory-, CPU- and process-limited kill-on-close Windows job. The V12 inference mutex, admission threshold, 30 s deadline, 768 MiB cap and 60-frame 640×360 maximum remain. The model receives packed RGB24 only. Any rejected window raises `MatteRejected` before returning pixels. Retain the entire original in that case.
+
+**PARTIAL** `segment(..., cuts=(4,))` clears temporal history before zero-based frame 4. Only supply starts of known new shots. Unexpected abrupt color or layout changes reject the window. Aligned overlap and local solid-patch disagreement guard against occlusion. A luminance guide adjusts uncertain boundaries while retaining hard foreground and background. Visible behind-layer light wraps into the subject edge before the traveling rim and foreground plate. These heuristics can reject legitimate movement and miss small cuts or occlusions.
+
+**VERIFIED** Six V12 checks passed across both environments. Four repeated public NASA portrait frames reached aligned IoU 1.0 with a behind layer. Portrait followed by black was rejected. A separate in-memory synthetic translation of the same portrait used offsets 0, 4, 8, 12, 80, 84, 88 pixels and a reset at frame 4 with cyan rim. Measured 0.98635 minimum aligned IoU across within-shot pairs, 108.49 ms total segmentation, 5.705 s elapsed and 110,256,128 bytes peak job commit. Four additional lightweight checks passed for invalid cuts, abrupt scene changes, local occlusion, guided edge treatment and layer spill.
+
+Repeat using [the V12 public fixture and environments](MATTE_V12.md). Run `-B -m unittest tests.test_v12_matte.MatteLimits tests.test_v13_matte.MatteWindows` under worker Python with `LEAFRAY_V12_MATTE=1`, then `-B -m unittest tests.test_v12_matte.MatteMath tests.test_v13_matte.MatteEdges` under AG02.
+
+**BLOCKED** A translated still establishes neither real human movement nor strand-level quality. No authorized moving-human clip was supplied. The Job Object does not block network or filesystem access. Leave unattended private-media processing and automatic Studio attachment disabled pending stronger isolation, authorized moving-shot validation and a verified frame-aligned plate path through the sandbox.
