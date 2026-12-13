@@ -38,6 +38,22 @@ _api_addresses = ContextVar("leafray_openrouter_addresses", default=None)
 _api_targets = ContextVar("leafray_openrouter_targets", default=())
 _install_lock = Lock()
 _installed = False
+
+
+def record_inference_launch(binary: Path) -> None:
+    """Audit the suspended native process after runtime and weight verification."""
+    audit = _active.get()
+    root = Path(r"D:\LeafRayData\temp\v12")
+    role = {root / "whisper/Release/whisper-cli.exe": "whisper_cpp",
+            root / "llama/llama-mtmd-cli.exe": "llama_cpp"}.get(binary)
+    if not role:
+        if audit:
+            audit.denied += 1
+        raise PermissionError("Undeclared local model runtime")
+    if audit:
+        audit.process(role)
+
+
 _NETWORK = {
     "socket.connect", "socket.sendto", "socket.getaddrinfo", "socket.gethostbyname",
     "socket.gethostbyname_ex", "socket.gethostbyaddr", "urllib.Request",

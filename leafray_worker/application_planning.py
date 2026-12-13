@@ -18,6 +18,27 @@ from .application_controller import ApplicationEditRequest
 from .composition import AssetId, CompositionModel, CompositionSpec
 
 
+def _parse_model_object(raw: str) -> dict:
+    """Allow one optional Markdown envelope, never prose or ambiguous JSON."""
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate key")
+        return result
+
+    if not isinstance(raw, str):
+        raise ValueError("expected text")
+    body = raw.strip()
+    first, _, rest = body.partition("\n")
+    if first.strip().lower() in ("```json", "```") and rest.endswith("```"):
+        body = rest[:-3].strip()
+    result = json.loads(body, object_pairs_hook=unique)
+    if not isinstance(result, dict):
+        raise ValueError("expected object")
+    json.dumps(result, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    return result
+
+
 class BriefAsset(CompositionModel):
     asset_id: AssetId
     description: str = Field(min_length=1, max_length=140)
@@ -170,10 +191,7 @@ class OpenRouterPlanner:
                 raise PlannerUnavailable("planner_reported_cost_unverified")
             if reply["choices"][0]["finish_reason"] != "stop":
                 raise PlannerUnavailable("planner_response_incomplete")
-            output = json.loads(reply["choices"][0]["message"]["content"])
-            if not isinstance(output, dict):
-                raise PlannerUnavailable("planner_output_invalid")
-            return output
+            return _parse_model_object(reply["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, ValueError, RecursionError):
             raise PlannerUnavailable("planner_output_invalid") from None
 

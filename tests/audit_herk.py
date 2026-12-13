@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-from leafray_stack.autonomous.cards import CARDS
+from leafray_stack.autonomous.cards import CARDS, EXTRA
 
 
 def inspect(root, output):
@@ -32,7 +32,7 @@ def inspect(root, output):
             remote = re.search(r'https?://(?!www.w3.org/)', text)
             contract = "data-composition-id" in text and "__timelines" in text
             key = path.stem.removeprefix("t2-lb-")
-            adapted = path.parts[-4] == "02-kallaway" and path.stem.startswith("t2-lb-") and key in CARDS
+            adapted = path.parts[-4] == "02-kallaway" and path.stem.startswith("t2-lb-") and key in CARDS and key not in EXTRA
             writer.writerow([path.relative_to(root).as_posix(), sha256(raw).hexdigest(), "|".join(slots),
                              "|".join(sorted(deps)), "no" if remote else "unverified",
                              "timeline" if contract else "missing",

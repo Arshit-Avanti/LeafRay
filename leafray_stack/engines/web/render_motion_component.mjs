@@ -52,6 +52,7 @@ export async function renderMotionAlphaWebm({
   props = null,
   enableWebgl = false,
   probeOnly = false,
+  repeatSeek = false,
 }) {
   fs.mkdirSync(framesTmpDir, { recursive: true });
   fs.mkdirSync(path.dirname(outWebm), { recursive: true });
@@ -137,17 +138,24 @@ export async function renderMotionAlphaWebm({
     let midAlphaFraction = 0.0;
     const midIdx = probeOnly ? frameIndices[0] : frameIndices[Math.floor(frameIndices.length / 2)];
 
+    let midpoint;
+    if (repeatSeek && probeOnly) frameIndices.push(midIdx);
     for (const i of frameIndices) {
       const t = i / meta.fps;
       await page.evaluate((sec) => {
         const tl = window.__timelines && window.__timelines.root;
-        if (tl) tl.seek(sec, false);
+        if (tl) {
+          const result = tl.seek(sec, false);
+          if (result instanceof Promise) return result;
+        }
         else if (window.__hyperframesSeek) window.__hyperframesSeek(sec);
       }, t);
       const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
       const pngBuf = Buffer.from(data, "base64");
       if (i === midIdx) {
         const { data: raw, info } = await sharp(pngBuf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        if (repeatSeek && midpoint && !raw.equals(midpoint)) throw new Error("Non-deterministic seek");
+        midpoint = raw;
         let visible = 0;
         const totalPx = info.width * info.height;
         for (let p = 3; p < raw.length; p += 4) {
@@ -164,7 +172,7 @@ export async function renderMotionAlphaWebm({
       throw new Error(runtimeErrors.slice(0, 4).join(" | "));
     }
     if (probeOnly) {
-      return { ...meta, totalFrames, outWebm: null, runtimeErrors, midAlphaFraction };
+      return { ...meta, totalFrames, outWebm: null, runtimeErrors, midAlphaFraction, repeatSeek };
     }
 
     const ff = spawnSync(
@@ -197,6 +205,7 @@ if (process.argv[2] === "--cli") {
     framesTmpDir: tmpDir,
     enableWebgl: flags.includes("webgl"),
     probeOnly: flags.includes("probe"),
+    repeatSeek: flags.includes("repeat"),
   });
   console.log(JSON.stringify(res));
 }

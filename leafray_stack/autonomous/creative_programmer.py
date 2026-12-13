@@ -170,7 +170,9 @@ def validate_generated_wgsl(wgsl_src: str) -> tuple[bool, list[str]]:
 
 def _synthesize_fallback_html(spec: CreativeAuthorSpec) -> tuple[str, str]:
     """Generate distinct, bespoke GSAP/SVG/Three.js/Anime HTML composition deterministically."""
-    from .cards import CARDS, compose_card
+    from .cards import CARDS, EFFECTS, compose_card, compose_effect
+    if spec.style_hints and spec.style_hints[0] in EFFECTS and spec.width >= spec.height:
+        return compose_effect(spec.style_hints[0], spec)
     if spec.style_hints and spec.style_hints[0] in CARDS and spec.width >= spec.height:
         return compose_card(spec.style_hints[0], spec)
     w, h, fps, dur = spec.width, spec.height, spec.fps, spec.duration_s
@@ -484,7 +486,8 @@ def author_and_verify_component(
             out_webm = work_dir / f"{spec.component_id}.webm"
             comp_dir.mkdir(parents=True, exist_ok=True)
             (comp_dir / "index.html").write_text(candidate, encoding="utf-8")
-            use_webgl = spec.kind == "threejs_scene" or "WebGLRenderer" in candidate
+            use_webgl = (spec.kind == "threejs_scene" or "WebGLRenderer" in candidate
+                         or engine_tag.startswith("leafray:fx-"))
 
             # 1. Fast 2-frame CDP probe checking console errors + non-empty visible alpha
             probe_cmd = [
@@ -493,6 +496,8 @@ def author_and_verify_component(
             ]
             if use_webgl:
                 probe_cmd.append("webgl")
+            if engine_tag.startswith("leafray:fx-"):
+                probe_cmd.append("repeat")
             pr = subprocess.run(probe_cmd, cwd=str(NODE_STACK_DIR), capture_output=True, text=True, timeout=60, **SAFE_SUBPROCESS_KWARGS)
             if pr.returncode != 0:
                 return False, CreativeArtifactResult(

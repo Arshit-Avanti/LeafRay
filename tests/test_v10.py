@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from leafray_stack.autonomous.cards import CARDS, ROOT, compose_card
+from leafray_stack.autonomous.cards import CARDS, EXTRA, ROOT, compose_card
 from leafray_stack.autonomous.multi_engine_executor import _snap_durations_to_beats
 from leafray_stack.autonomous import provider_audit
 from leafray_stack.autonomous.transcript_edit import find_retakes, frame_grid, normalize_words, transcript_program
@@ -17,10 +17,10 @@ class ProductionAdapters(unittest.TestCase):
         with (ROOT/"inventory.csv").open(encoding="utf8") as stream:
             rows = list(csv.DictReader(stream))
         self.assertEqual(len({r["source"] for r in rows}), 406)
-        self.assertEqual({r["adapter"] for r in rows} - {"disabled"}, set(CARDS) - {"banner"})
+        self.assertEqual({r["adapter"] for r in rows} - {"disabled"}, set(CARDS) - {"banner"} - set(EXTRA))
         spec = SimpleNamespace(width=640, height=360, duration_s=2, fps=12, headline="</script><img>",
                                subline="Title", accent_hex="#112233")
-        for name in CARDS:
+        for name in set(CARDS) - set(EXTRA):
             html, engine = compose_card(name, spec)
             self.assertIn(name, engine)
             self.assertNotIn("</script><img>", html)

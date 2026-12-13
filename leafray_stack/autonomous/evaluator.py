@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 import statistics
 import subprocess
@@ -28,6 +29,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 ALLOWED_REFINEMENTS = (
     "none",
+    "smooth_camera_reset",
     "lift_exposure_and_lut",
     "trim_tail_tighter",
     "replace_weak_window",
@@ -64,6 +66,8 @@ class EvaluationReport:
     calibration_applied: list[str] = field(default_factory=list)
     operator_authority_retained: bool = True
     mediainfo_tracks: int = 0
+    rubric: str = "v12-preview-1"
+    temporal: dict[str, Any] = field(default_factory=dict)
 
 
 _TECH_AND_FILMSTRIP_SCRIPT = r'''
@@ -95,7 +99,17 @@ try:
         if len(y) > sr // 2:
             meter = pyln.Meter(sr)
             lufs = float(meter.integrated_loudness(y))
-            peak_dbtp = float(20.0 * np.log10(max(1e-7, float(np.max(np.abs(y))))))
+            # Estimate intersample peaks with overlap across block boundaries.
+            from scipy.signal import resample_poly
+            peak = float(np.max(np.abs(y)))
+            for offset in range(0, len(y), sr):
+                start = max(0, offset - 64)
+                block = resample_poly(y[start:offset+sr+64], 4, 1, axis=0)
+                idx = 4 * (offset-start)
+                peak = max(peak, float(np.max(np.abs(block[idx:idx+4*sr]))))
+            peak_dbtp = float(20.0 * np.log10(max(1e-7, peak)))
+            if not np.isfinite(lufs):
+                lufs = -70.0
             mono = y.mean(axis=1)
             wave_vals = mono
             on_f = librosa.onset.onset_detect(y=mono[::3], sr=sr // 3)
@@ -137,7 +151,30 @@ if total_est >= 12 and cut_times_s:
         anchors.add((a+b)//2)
     target_indices = sorted(anchors)
 
+fps = float(vstream.average_rate or 30)
+last = prior = None
+previous_delta = 0
+flash_frames = []
+cut_deltas = {}
+cuts = {round(t*fps) for t in cut_times_s if t > 0}
 for frame in container.decode(video=0):
+    # Preview renders are planar YUV. Inspect even frames between filmstrip
+    # samples for a single-frame excursion followed by a return to the scene.
+    if frame.format.name in ("yuv420p", "yuvj420p"):
+        plane = frame.planes[0]
+        luma = np.ndarray((frame.height, frame.width), dtype=np.uint8,
+                          buffer=plane, strides=(plane.line_size, 1))
+    else:
+        luma = frame.to_ndarray(format="gray")
+    current = cv2.resize(luma, (64, 36), interpolation=cv2.INTER_AREA)
+    if last is not None:
+        delta = cv2.mean(cv2.absdiff(current, last))[0]
+        if frame_count in cuts:
+            cut_deltas[round(frame_count/fps, 3)] = round(delta, 1)
+        if prior is not None and min(delta, previous_delta) > 45 and cv2.mean(cv2.absdiff(prior, current))[0] < 9:
+            flash_frames.append(round((frame_count-1)/fps, 3))
+        previous_delta = delta
+    prior, last = last, current
     # Decode every frame, but only convert sampled frames. Interleaving a second
     # sampling grid here would crowd the ending out of the twelve-tile sheet.
     tile_needed = frame_count in target_indices
@@ -220,6 +257,9 @@ except Exception:
 print(json.dumps({
     "strict_decode_ok": frame_count > 10,
     "frame_count": frame_count,
+    "temporal": {"frames": frame_count, "flash_count": len(flash_frames),
+                 "flash_candidates_s": flash_frames[:12], "cut_luma_deltas": cut_deltas,
+                 "peak_estimator": "4x_polyphase"},
     "duration_s": round(dur_s, 3),
     "mean_luma": round(float(np.mean(lumas)) if lumas else 0.0, 3),
     "luma_std": round(float(np.std(lumas)) if lumas else 0.0, 3),
@@ -237,41 +277,12 @@ print(json.dumps({
 
 
 def _eval_schema(duration_s: float) -> dict[str, Any]:
-    return {
-        "type": "object",
-        "properties": {
-            "overall_score": {"type": "integer", "minimum": 0, "maximum": 100},
-            "dimension_scores": {
-                "type": "object",
-                "properties": {
-                    "narrative_and_hook_craft": {"type": "integer"},
-                    "pacing_and_rhythm_contribution": {"type": "integer"},
-                    "editorial_visual_craft": {"type": "integer"},
-                    "typography_and_graphic_integration": {"type": "integer"},
-                    "audiovisual_and_sfx_sync": {"type": "integer"},
-                    "concept_and_reference_alignment": {"type": "integer"},
-                },
-            },
-            "observations": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": 3,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "timestamp_s": {"type": "number", "minimum": 0, "maximum": duration_s},
-                        "area": {"type": "string"},
-                        "finding": {"type": "string", "minLength": 8, "maxLength": 160},
-                    },
-                    "required": ["timestamp_s", "area", "finding"],
-                },
-            },
-            "critique_summary": {"type": "string", "minLength": 12, "maxLength": 260},
-            "weaknesses": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 140}},
-            "recommended_refinement": {"type": "string", "enum": list(ALLOWED_REFINEMENTS)},
-        },
-        "required": ["overall_score", "critique_summary", "observations", "weaknesses", "recommended_refinement"],
-    }
+    return {"type":"object", "additionalProperties":False, "properties":{
+        "score":{"type":"integer","minimum":0,"maximum":100},
+        "second":{"type":"number","minimum":0,"maximum":duration_s},
+        "finding":{"type":"string","minLength":8,"maxLength":220,"pattern":r"\S"},
+        "fix":{"enum":list(ALLOWED_REFINEMENTS)},
+    }, "required":["score","second","finding","fix"]}
 
 
 def _compute_editorial_contribution(plan: AutonomousProductionPlan, tech: dict[str, Any]) -> dict[str, Any]:
@@ -493,12 +504,21 @@ def evaluate_rendered_video(
             f"Measured Editorial Contribution vs Raw Sources:\n{json.dumps(contrib)}\n"
             f"Measured QC Telemetry: duration={tech['duration_s']}s, luma={tech['mean_luma']}, "
             f"avg_motion={tech.get('avg_frame_motion_diff')}, LUFS={tech['integrated_lufs']}, peak={tech['true_peak_dbtp']} dBTP, frozen_gaps={tech['frozen_gaps_count']}.\n"
-            "Consider narrative, audience, emotion, composition, color, type, pacing, effects and sound. "
+            f"Temporal evidence: {json.dumps(tech.get('temporal', {}))}. "
+            "Luma changes at cuts and possible flashes are cues to inspect, not proof of defects. "
+            "Use the same 100 point rubric on every preview. Narrative and edit continuity 25, "
+            "composition and typography 20, motion and VFX integration 20, timing and audio evidence 15, "
+            "creative purpose and consistency 20. Do not claim to hear absent audio or infer matte "
+            "stability from stills. Flag uncertain findings as such. "
             "Choose one executable remedy or none. Put the affected moment first. "
-            "Give one to three concise time-coded observations and at most four actionable weaknesses. "
+            "Return only score, second, finding, fix. State one visible problem at that second. "
             "Keep all timestamps within the video and use only visible or measured evidence.\n"
             "Do NOT hand out 90+ scores lightly; only genuine broadcast-grade multi-layer storytelling earns 86+."
         )
+        if getattr(plan, "timed_dialogue", False):
+            prompt += (" Speech timing is locked. For visible snap-back after a push-in use smooth_camera_reset. "
+                       "Otherwise prefer remove_distracting_effects, soften_vignette, "
+                       "lift_exposure_and_lut, upgrade_color_and_optical or none.")
         audio_list = [audio_prev] if tech.get("audio_preview_ready") and audio_prev.is_file() else None
         res = ai_hub.request_structured(
             task_kind="multimodal_creative_evaluation",
@@ -513,29 +533,18 @@ def evaluate_rendered_video(
             max_output_tokens=1600,
             temperature=0.2,
         )
-        if res.ok and res.is_real_ai and res.payload:
+        from jsonschema import Draft202012Validator
+        if (res.ok and res.is_real_ai and res.payload and
+                Draft202012Validator(_eval_schema(float(tech["duration_s"]))).is_valid(res.payload)
+                and math.isfinite(res.payload["second"])):
             ai_active = True
             provider = f"{res.provider} ({res.model})"
-            raw_score = int(res.payload.get("overall_score", base_score))
-            summary = str(res.payload.get("critique_summary") or summary)
-            weaknesses = [str(w) for w in (res.payload.get("weaknesses") or weaknesses)][:6]
-            cand_fix = str(res.payload.get("recommended_refinement") or "none")
-            if cand_fix in ALLOWED_REFINEMENTS:
-                rec_fix = cand_fix
-            raw_dims = res.payload.get("dimension_scores") or {}
-            if isinstance(raw_dims, dict):
-                dim_scores = {
-                    str(k): max(0, min(100, int(v)))
-                    for k, v in raw_dims.items()
-                    if isinstance(v, (int, float))
-                }
-            for obs in (res.payload.get("observations") or [])[:8]:
-                if isinstance(obs, dict) and "finding" in obs:
-                    observations.append({
-                        "timestamp_s": round(float(obs.get("timestamp_s", 0.0)), 2),
-                        "area": str(obs.get("area") or "editorial")[:48],
-                        "finding": str(obs.get("finding") or "")[:200],
-                    })
+            raw_score = int(res.payload["score"])
+            summary = res.payload["finding"]
+            rec_fix = res.payload["fix"]
+            observations.append(dict(timestamp_s=round(res.payload["second"], 3), area="editorial", finding=summary))
+            if rec_fix != "none":
+                weaknesses.append(summary)
             base_score, weaknesses, rec_fix, cal_notes = _calibrate_editorial_score(
                 raw_score=raw_score,
                 dim_scores=dim_scores,
@@ -569,6 +578,7 @@ def evaluate_rendered_video(
         calibration_applied=cal_notes,
         operator_authority_retained=True,
         mediainfo_tracks=int(tech.get("mediainfo_tracks", 0) or 0),
+        temporal=tech.get("temporal", {}),
     )
 
 
@@ -580,7 +590,35 @@ def apply_bounded_refinement(
 ) -> tuple[AutonomousProductionPlan, bool]:
     """Apply structural within-project editorial refinement (zero cross-project RSI)."""
     fix = eval_report.recommended_refinement
+    if plan.timed_dialogue and fix in {"trim_tail_tighter","replace_weak_window","tighten_pacing_and_recut",
+                                       "reorder_story_arc","enhance_sfx_and_jl_bridges"}:
+        return plan, False
     updated = plan.model_copy(deep=True)
+    if fix == "smooth_camera_reset":
+        if not (plan.timed_dialogue and eval_report.ai_artistic_critique_active and eval_report.observations):
+            return plan, False
+        at = round(eval_report.observations[0]["timestamp_s"] * 1000)
+        for left, right in zip(updated.shots, updated.shots[1:]):
+            if (left.asset_id == right.asset_id and left.out_ms == right.in_ms
+                    and abs(at-right.in_ms) <= 350 and abs(left.push_in_zoom-1) > .015
+                    and left.speed_factor == right.speed_factor == 1 and right.transition_in == "hard_cut"):
+                left.push_in_zoom = 1.0
+                updated.planning_notes.append(f"Removed camera reset at {right.in_ms} ms without retiming dialogue.")
+                return updated, True
+        return plan, False
+    if (plan.timed_dialogue and eval_report.ai_artistic_critique_active and eval_report.observations
+            and fix in {"remove_distracting_effects","reposition_or_upgrade_graphics","reposition_overlay_safe_zone"}):
+        at = round(eval_report.observations[0]["timestamp_s"] * 1000)
+        for index, layer in enumerate(updated.motion_layers):
+            if layer.cue_ms is None or not layer.cue_ms <= at < layer.cue_ms + 2400:
+                continue
+            if layer.registry_id.startswith(("stat-", "section-", "fx-")):
+                layer.registry_id = "lb-metric" if layer.registry_id.startswith("stat-") else "lb-callout"
+                layer.rationale = f"Compact overlay preserves action at {at} ms"
+                if index == 0:
+                    updated.motion_graphics = layer
+                updated.planning_notes.append(layer.rationale)
+                return updated, True
     if fix in ("tighten_pacing_and_recut", "trim_tail_tighter", "replace_weak_window"):
         # Joining a forward overlap avoids replaying action. Preserve reverse
         # jumps, explicit transitions, distinct assets and deliberate speed changes.
@@ -784,16 +822,21 @@ def compare_candidates_editorial(
     """Honest Candidate A vs Candidate B selection checking both technical QC & editorial contribution."""
     no_regression = (
         eval_b.technical_passed
+        and eval_b.strict_decode_ok
+        and eval_b.temporal.get("flash_count", 0) <= eval_a.temporal.get("flash_count", 0)
         and eval_b.black_frames_fraction <= eval_a.black_frames_fraction + 0.01
         and eval_b.frozen_gaps_count <= eval_a.frozen_gaps_count + 1
     )
     comparable = (eval_a.evaluator_provider == eval_b.evaluator_provider
+                  and eval_a.rubric == eval_b.rubric
+                  and eval_a.dimension_scores.keys() == eval_b.dimension_scores.keys()
                   and eval_a.ai_artistic_critique_active == eval_b.ai_artistic_critique_active)
     technical_gain = (eval_b.black_frames_fraction < eval_a.black_frames_fraction
                       or eval_b.frozen_gaps_count < eval_a.frozen_gaps_count)
     better = (eval_b.overall_score > eval_a.overall_score if eval_a.ai_artistic_critique_active
               else technical_gain)
-    select_b = bool(no_regression and (not eval_a.technical_passed or (comparable and better)))
+    select_b = bool(no_regression and original_sha != alternative_sha
+                    and (not eval_a.technical_passed or (comparable and better)))
     decision = "selected_refined_reedit" if select_b else "preserved_original_no_improvement"
     evidence = {
         "original_timeline_id": original_timeline_id,
@@ -806,12 +849,14 @@ def compare_candidates_editorial(
         "comparable_reviews": comparable,
         "review_evidence": {
             name: {"reviewer": report.evaluator_provider, "ai": report.ai_artistic_critique_active,
+                   "rubric": report.rubric if report.ai_artistic_critique_active else "local_technical",
+                   "score": report.overall_score, "temporal": report.temporal,
                    "technical_passed": report.technical_passed, "observations": report.observations,
                    "black_fraction": report.black_frames_fraction, "frozen_gaps": report.frozen_gaps_count,
                    "integrated_lufs": report.integrated_lufs, "recommended": report.recommended_refinement}
             for name, report in (("original", eval_a), ("refined", eval_b))
         },
-        "scores": {"original": eval_a.overall_score, "refined": eval_b.overall_score},
+        "scores": {"original": eval_a.overall_score, "refined": eval_b.overall_score} if comparable else {},
         "dimension_comparison": {"original": eval_a.dimension_scores, "refined": eval_b.dimension_scores},
         "editorial_contribution_comparison": {
             "original": eval_a.editorial_contribution,

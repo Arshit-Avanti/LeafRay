@@ -10,6 +10,7 @@ from math import floor
 import os
 from pathlib import Path
 import sys
+import subprocess
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -170,6 +171,7 @@ async def _materialize_plan_timeline(
     mode: str,
     ai_hub: AIProviderHub | None = None,
     reuse_plates: list[Any] | None = None,
+    reuse_segments: list[Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run multi-engine executors, import validated stems, and compile a rich V2 CompositionSpec & Program."""
     exec_dir = ctx.temp_dir / f"exec_{tag}"
@@ -183,6 +185,7 @@ async def _materialize_plan_timeline(
         ai_hub=ai_hub,
         compose_overlay_in_segments=False,
         reuse_plates=reuse_plates,
+        reuse_segments=reuse_segments,
     )
     _check_not_cancelled(ctx)
 
@@ -220,6 +223,8 @@ async def _materialize_plan_timeline(
     cursor_frame = 0
     for idx, (seg, rec) in enumerate(imported_clips):
         imported_frames = max(6, floor(float(rec["duration_seconds"]) * FPS) - 1)
+        if plan.timed_dialogue:
+            imported_frames = round(_stream_duration(rec, "video") * FPS)
         desired_frames = max(6, _snap_frames(seg.duration_ms, minimum=6))
         clip_frames = min(imported_frames, desired_frames)
 
@@ -612,6 +617,8 @@ def _build_acceptance_and_eval(
     creative_eval = {
         "state": "evaluated" if eval_report.ai_artistic_critique_active else "incomplete",
         "overall_score": eval_report.overall_score,
+        "score_basis": eval_report.rubric if eval_report.ai_artistic_critique_active else "local_technical",
+        "temporal_review": eval_report.temporal,
         "dimension_scores": eval_report.dimension_scores,
         "observations": eval_report.observations,
         "editorial_contribution": eval_report.editorial_contribution,
@@ -765,7 +772,8 @@ async def run_autonomous_production(
     from .production_creative import ProductionCreativeRouter
 
     ai_hub = (
-        ProductionCreativeRouter(ctx.temp_dir, source_hashes=payload.source_hashes)
+        ProductionCreativeRouter(ctx.temp_dir, source_hashes=payload.source_hashes,
+                                 timed_dialogue=any(line.startswith("Timed edit ") for line in payload.intent.prompt.splitlines()))
         if payload.approved_external_review and os.environ.get("LEAFRAY_TEST_OFFLINE_AI") != "1"
         else build_ai_hub(for_production=True)
     )
@@ -792,6 +800,11 @@ async def run_autonomous_production(
     _check_not_cancelled(ctx)
 
     prompt_text = _build_director_prompt(payload)
+    local_dialogue = (os.environ.get("LEAFRAY_LOCAL_DIALOGUE") == "1"
+                      and not payload.approved_external_review and len(verified_inputs) == 1
+                      and payload.intent.aspect_ratio == "16:9"
+                      and payload.intent.prompt.startswith("Local dialogue ")
+                      and "Timed edit " not in payload.intent.prompt)
 
     await ctx.report_progress(0.08, "footage_analysis:ai_vision")
     intel = await asyncio.to_thread(
@@ -800,8 +813,19 @@ async def run_autonomous_production(
         scratch_dir=ctx.temp_dir / "intel_scratch",
         ai_hub=ai_hub,
         user_prompt=prompt_text,
+        local_dialogue=local_dialogue,
     )
     _check_not_cancelled(ctx)
+
+    direction_prompt = payload.intent.prompt
+    inference = {}
+    if local_dialogue:
+        from leafray_stack.autonomous.local_inference import direct_dialogue
+        await ctx.report_progress(0.19, "footage_analysis:local_dialogue")
+        direction_prompt, inference = await asyncio.to_thread(
+            direct_dialogue, intel, ctx.temp_dir / "intel_scratch" / "sampled_frames",
+            direction_prompt)
+        _check_not_cancelled(ctx)
 
     await ctx.report_progress(0.22, "planning_production")
     template = TEMPLATE_BY_ID[payload.intent.template_id]
@@ -822,10 +846,14 @@ async def run_autonomous_production(
     )
     _check_not_cancelled(ctx)
 
-    if isinstance(ai_hub, ProductionCreativeRouter):
+    from leafray_stack.autonomous.semantic_direction import apply_direction
+    online = isinstance(ai_hub, ProductionCreativeRouter)
+    timed = await asyncio.to_thread(apply_direction, plan_a, intel, direction_prompt, ai_hub if online else None)
+    if online and not timed:
         from leafray_stack.autonomous.cards import select_graphic
         await asyncio.to_thread(select_graphic, plan_a, intel, prompt_text, ai_hub)
     await ctx.report_progress(0.36, "rendering_preview:multi_engine")
+    preview_started = time.monotonic()
     tl_a, bundle_a = await _materialize_plan_timeline(
         ctx=ctx,
         timelines=timelines,
@@ -880,7 +908,17 @@ async def run_autonomous_production(
     cand_b_score: int | None = None
 
     plan_b, should_refine = apply_bounded_refinement(plan_a, eval_a, footage_report=intel)
-    if should_refine and (time.monotonic() - t0) < 465.0:
+    elapsed = time.monotonic() - t0
+    preview_cost = time.monotonic() - preview_started
+    if should_refine and eval_a.ai_artistic_critique_active and isinstance(ai_hub, ProductionCreativeRouter):
+        if not ai_hub.can_review_alternative(preview_cost):
+            refinement_evidence = {"decision": "preserved_original_review_budget",
+                                   "preview_and_review_s": round(preview_cost, 2)}
+            should_refine = False
+    elif should_refine and elapsed >= 465.0:
+        refinement_evidence = {"decision": "preserved_original_render_budget"}
+        should_refine = False
+    if should_refine:
         refined_attempted = True
         await ctx.report_progress(0.68, "refining_preview:re_edit")
         try:
@@ -898,6 +936,7 @@ async def run_autonomous_production(
                 mode=mode,
                 ai_hub=ai_hub,
                 reuse_plates=bundle_a["artifacts"].motion_plates,
+                reuse_segments=bundle_a["artifacts"].prepared_clips,
             )
             preview_b = await ctx.media_store.render_timeline(
                 replace(ctx, report_progress=preview_progress),
@@ -915,11 +954,10 @@ async def run_autonomous_production(
                 video_path=staged_b,
                 plan=plan_b,
                 work_dir=ctx.temp_dir / "eval_b",
-                ai_hub=ai_hub if (time.monotonic() - t0) < 515.0 and ai_hub.requests_remaining > 0 else None,
+                ai_hub=ai_hub if eval_a.ai_artistic_critique_active and ai_hub.requests_remaining > 0 else None,
                 beats_s=bundle_b["artifacts"].beats_used_s,
                 cut_times_s_override=[ms / 1000.0 for ms in (bundle_b["artifacts"].shot_starts_ms or [])],
             )
-            cand_b_score = eval_b.overall_score
             select_b, refinement_evidence = compare_candidates_editorial(
                 eval_a=eval_a,
                 eval_b=eval_b,
@@ -929,6 +967,8 @@ async def run_autonomous_production(
                 alternative_sha=preview_b["sha256"],
                 trigger=eval_a.recommended_refinement,
             )
+            if refinement_evidence["comparable_reviews"]:
+                cand_b_score = eval_b.overall_score
             if select_b:
                 refined_selected = True
                 selected_tl = tl_b
@@ -936,8 +976,13 @@ async def run_autonomous_production(
                 selected_bundle = bundle_b
                 selected_eval = eval_b
                 selected_preview = preview_b
-        except WorkerError:
-            refinement_evidence = None
+        except (WorkerError, RuntimeError, TimeoutError, subprocess.TimeoutExpired) as exc:
+            if isinstance(exc, WorkerError) and exc.failure in {
+                WorkerFailure.UNAUTHORIZED, WorkerFailure.DENIED, WorkerFailure.CANCELLED,
+            }:
+                raise
+            _check_not_cancelled(ctx)
+            refinement_evidence = {"decision": "preserved_original_alternative_failed"}
 
     await ctx.report_progress(0.80, "rendering")
 
@@ -960,6 +1005,21 @@ async def run_autonomous_production(
     )
     creative_eval["provider_attempts"] = list(ai_hub.event_log)
     creative_eval["source_evidence"] = intel.evidence()
+    # Only completed comparisons carry both timeline IDs. A skipped or failed
+    # alternative must go through the normal original-only publication checks.
+    if refinement_evidence and "selected_timeline_id" not in refinement_evidence:
+        creative_eval["refinement_outcome"] = refinement_evidence
+        refinement_evidence = None
+    if inference:
+        creative_eval["local_inference"] = inference
+    if timed:
+        creative_eval["reused_segments"] = sum(
+            "reused_verified_segment" in s.effects_applied for s in selected_bundle["artifacts"].prepared_clips)
+        creative_eval["audio_cues"] = [{"ms": c.start_ms, "kind": c.kind}
+                                       for c in selected_bundle["artifacts"].sfx_cues]
+        creative_eval["synchronized_plates"] = [
+            {"ms": p.start_ms, "engine": p.engine, "copy": p.headline} for p in selected_bundle["artifacts"].motion_plates
+        ]
     master_rep = selected_bundle["artifacts"].audio_lufs_report or {}
     audio_mastering = (
         {

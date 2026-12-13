@@ -350,7 +350,7 @@ def test_groq_audio(model_id: str = "whisper-large-v3-turbo", timeout_s: int = 2
     boundary = "----LeafRayBoundary7d9f2a"
     fields = {"model": model_id, "response_format": "json"}
     if speech:
-        fields.update({"response_format": "verbose_json", "timestamp_granularities[]": "word", "language": "hi"})
+        fields.update({"response_format": "verbose_json", "timestamp_granularities[]": "word", "prompt": "Hindi and English code-switching. Preserve English words in Latin script and Hindi in Devanagari."})
     header = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
                      for name, value in fields.items())
     body = (header + f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="probe.wav"\r\n'
@@ -366,8 +366,12 @@ def test_groq_audio(model_id: str = "whisper-large-v3-turbo", timeout_s: int = 2
         body=body,
         timeout_s=timeout_s,
     )
+    aligned = []
+    if speech and code == 200:
+        from .speech_edit import align_words
+        aligned = align_words(data.get("words", []), wav_bytes)
     return {
-        **({"words": data.get("words", [])} if speech and code == 200 else {}),
+        **({"words": data.get("words", []), "aligned_words": aligned} if aligned else {}),
         "target": "LeafRay/Groq",
         "model": model_id,
         "ok": code == 200,

@@ -1,0 +1,18 @@
+# V11 Day 2
+
+Base 60e0f32. Same worker, scheduler, database, composition and Studio Create. All evidence under D:\LeafRayData\temp\v11 unless otherwise indicated. Media stays local.
+
+- **VERIFIED** race-1y0_81j9\proof.json contains 15 synthetic SAPI utterances, word starts, removed intervals, retimed words and preview/final receipts. 53.93 s → 43.03 s. Cut a stutter, restart, duplicate, mic check and long silence. Kept “wait for it” timing and both emphatic repetitions. Single-speaker rules preserve uncertain content and support protected intervals. Reproduced the same timeline after final boundary checks.
+- **VERIFIED** Existing Groq synthetic response replayed locally. 14 words, 8 intervals adjusted against PCM, original tokens retained alongside optional glossary spellings in aligned.json. No new audio transmitted. **UNVERIFIED** Accuracy gain on natural Hinglish and live prompted Whisper. Speech uploads still require the approved hash and separate transfer and free-plan flags.
+- **VERIFIED** race-1y0_81j9\style.json profiles a separate 15 s reference using Open Edits shot statistics, PySceneDetect, OpenCV and librosa. Detected 2/3/4/4/2 s shots, median 3 s, 16 cuts/min, pan and −21.15 LUFS. One synthetic scene change missed. Text zones and narrative roles are estimates. Studio consumes rhythm, palette and free corner with timed dialogue and footage observations.
+- **VERIFIED** 394 pinned Herk entries screened. 85 added with distinct midpoint and VP9 render hashes in registry/qualified.json. 309 disabled in registry/batch-review.json. Qualification covers synthetic 640×360 at 12 fps with local tokens and installed GSAP. Individual typography and values need editorial checks on other material.
+- **Replay** Run tests/speech_v11.ps1 with -Directory D:\LeafRayData\temp\v11, then worker Python modules tests.fixture_v11 and tests.profile_v11 (pass the generated race folder). Set LEAFRAY_V11_FIXTURE to that folder for test_v11_studio.py. Leave LEAFRAY_V11_FREE_PROBE unset for offline runs. Timed edit briefs use semantic_direction.brief on one 16:9 master. The live test uses only synthetic imagery and text. Eight V11, six V10 and four V09 offline tests passed.
+
+## Studio evidence
+
+**VERIFIED** Both 43.000 s Studio exports used four validated zero-price OpenRouter requests apiece. Nemotron analyzed frames. Muse Ember directed, selected cards and critiqued. No runtime Codex or Antigravity inference.
+
+- Original receipt D:\LeafRayData\temp\v11-studio-sfw1k_ag\receipt.json. Score 42. The critic identified an opaque score ring at 34.2 s. The synthetic fixture also had missing glyphs under Qt offscreen.
+- Corrected fixture race-6w7tzbee uses Windows font rendering. LEAFRAY_V11_CRITIQUE pointed to the first receipt. D:\LeafRayData\temp\v11-studio-9qwrzjbd\receipt.json verifies info card 7.957 s, compact 72% metric 32.388 s and ₹499 reveal 35.970 s. Checked frames in corrected.jpg. H.264/AAC 1080p30, strict decode, frame grid and A/V sync passed. Output data\projects\synthetic-v11\outputs\job-12477d3d905bb0d6.mp4 beside the second receipt. SHA256 55016f27255780e72a3afc13b87d88c0ca931dc88fe0e7f9f9b06d12ac6fe9af.
+
+**BLOCKED** Creative acceptance. AI score 48 with a continuity concern at 4.1 s. Second candidate in that run scored 74 locally only and was not promoted. Its render outlasted the 515 s review cutoff. The subsequent timed-only review window change (875 s with 900 s router deadline) was unit-tested, not live-tested. No increase to request count. The automatic within-run compact replacement also has unit coverage. Live correction used the prior receipt across runs.

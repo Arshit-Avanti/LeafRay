@@ -34,3 +34,9 @@ rights; inclusion does not grant rights to third-party brands or embedded media.
 - nateherkai/herk-edit-kit 10511e5af86fc47756ea89803b397422e2d89284. Twelve 02-kallaway tier 2 labels and tokens use system fonts and locally resolved GSAP. Unicode matching added to find-cut-candidates. Beatgrid supports JSON frame output. See LICENSE and PIPELINE-USE-PERMISSION.txt alongside this file.
 - heygen-com/hyperframes 7da3bd2d08d70781dfbd00aa60e9b11bbf62d72a. Banner adapts the lower-third-bild block with local typography, timing, copy and styling.
 - heygen-com/hyperframes-community-skills ba7a0bb6d3567d124c51f6074625043bfe0b32eb. Seam metrics adapt visibility and velocity from vox-explainer for rendered-frame checks. Both HeyGen adaptations use Apache-2.0.txt.
+
+## LeafRay V11 adaptations
+
+The additional 02-kallaway cards listed in qualified.json are modified from the same pinned Herk source under PIPELINE-USE-PERMISSION.txt. Variable slots replace demonstration copy. They share the V10 local tokens and GSAP adapter. Original source hashes are in inventory.csv. Each batch verdict in batch-review.json refers to the source path. Disabled entries are not available at runtime.
+
+Reference shot statistics adapt Kevin Bahrabadi's open-edits study.py under OpenEdits-LICENSE.txt.

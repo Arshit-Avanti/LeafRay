@@ -1,0 +1,165 @@
+<!doctype html><meta charset="utf-8">
+<style>
+@font-face{font-family:Display;src:url("./vendor/fonts/Inter-Variable.ttf");font-weight:100 900}
+body{margin:0;overflow:hidden;font:900 16px Display}
+</style>
+<canvas id="root" data-composition-id="root" data-duration="@D@" data-fps="@FPS@"
+        width="@W@" height="@H@" data-width="@W@" data-height="@H@"></canvas>
+<script>
+"use strict";
+const P = @PARAMS@;
+const stage = document.getElementById("root"), ctx = stage.getContext("2d");
+const {sin,cos,PI,min,max} = Math, tau=2*PI;
+const clamp = x => min(1,max(0,x));
+const random = n => { const x = sin(n*723.143+4)*72345.31; return x-Math.floor(x); };
+const buffer = (width,height) => Object.assign(document.createElement("canvas"),{width,height});
+const metal = buffer(820,300);
+const gl = metal.getContext("webgl2",{premultipliedAlpha:false});
+if (!gl) throw Error("WebGL2 required");
+const program = gl.createProgram();
+function compile(type,code) {
+  const shader=gl.createShader(type);
+  gl.shaderSource(shader,code);
+  gl.compileShader(shader);
+  if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+  gl.attachShader(program,shader);
+}
+compile(gl.VERTEX_SHADER,`#version 300 es
+void main() {
+  vec2 xy=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
+  gl_Position=vec4(xy,0.,1.);
+}`);
+compile(gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;
+uniform sampler2D glyph;
+uniform float time;
+uniform vec3 tint;
+out vec4 color;
+float mask(vec2 p){return texture(glyph,p/vec2(820.,300.)).a;}
+void main() {
+  vec2 p=vec2(gl_FragCoord.x,300.-gl_FragCoord.y);
+  float face=mask(p);
+  // Intersect an oblique view ray with a volume extruded from the shaped glyphs.
+  vec2 stepXY=vec2(.75*cos(4.*time),-.68);
+  vec2 q=p;
+  float depth=0., alpha=face;
+  for(int i=1;i<=25;i++){
+    if(alpha>.78) break;
+    q+=stepXY;
+    depth+=1.;
+    alpha=max(alpha,mask(q));
+  }
+  if(alpha<.005) discard;
+  vec2 bevel=vec2(mask(q+vec2(3.,0.))-mask(q-vec2(3.,0.)),
+                  mask(q+vec2(0.,3.))-mask(q-vec2(0.,3.)));
+  float rim=clamp(length(bevel),0.,1.);
+  float y=(q.y-45.)/198.+.045*sin(q.x*.018+time*4.)+.14*bevel.y;
+  float sky=.85-.65*y+.5*smoothstep(.2,.45,y)-.88*smoothstep(.46,.50,y)+.8*smoothstep(.5,.97,y);
+  float line=exp(-pow(abs(q.x-1250.*time+145.+.38*q.y)*.024,2.));
+  vec3 base=mix(vec3(.82,.89,1.),tint,.46);
+  vec3 surface=base*sky+vec3(line*.78+rim*(.3+.53*bevel.y));
+  vec3 side=base*(.23+.13*sin(depth*.61)+.27*bevel.x+.35*line);
+  color=vec4(mix(side,surface,face),alpha);
+}`);
+gl.linkProgram(program);
+if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+const clock=gl.getUniformLocation(program,"time");
+gl.uniform3fv(gl.getUniformLocation(program,"tint"),P.color.slice(1).match(/[0-9a-f]{2}/gi).map(x=>parseInt(x,16)/255));
+function setGlyph(){
+  const glyph=buffer(820,300), c=glyph.getContext("2d");
+  c.font="950 216px Display, sans-serif";
+  c.textAlign="center"; c.textBaseline="middle";
+  c.fillText(P.title,410,137,736);
+  gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,glyph);
+}
+const glyphReady=document.fonts.load("900 216px Display").then(setGlyph);
+function beam(points,width,color){
+  ctx.beginPath();
+  for(const [x,y] of points) ctx.lineTo(x,y);
+  ctx.lineWidth=width; ctx.strokeStyle=color; ctx.stroke();
+}
+function portal(t){
+  ctx.save();
+  ctx.globalCompositeOperation="lighter";
+  ctx.rotate(-.23);
+  ctx.scale(1,.69);
+  for(let j=0;j<5;j++){
+    const ring=[];
+    for(let i=0;i<=164;i++){
+      const a=tau*i/164+t*(j%2===0?1:-1);
+      const r=291+7*j+12*sin(5*a+t*8)+19*(random(i%164+164*j+Math.floor(t*17)*883)-.5);
+      ring.push([cos(a)*r,sin(a)*r]);
+    }
+    ctx.shadowColor=P.color; ctx.shadowBlur=17;
+    beam(ring,4,P.color+"bb");
+    ctx.shadowBlur=0;
+    beam(ring,1.2,"#efffff");
+  }
+  for(let i=0;i<150;i++){
+    const a=random(i)*tau+t, r=295+153*((random(i+30)+t*2)%1);
+    beam([[cos(a)*r,sin(a)*r],[cos(a+.035)*r*1.04,sin(a+.035)*r*1.04]],1+random(i)*3,P.color);
+  }
+  ctx.restore();
+}
+// A stylized, non-denominated voucher. Project strips along a rolling paper wave.
+const paper=buffer(160,68), ink=paper.getContext("2d");
+ink.fillStyle="#c9ead6"; ink.fillRect(0,0,160,68);
+ink.strokeStyle="#204f42"; ink.lineWidth=3; ink.strokeRect(5,5,150,58);
+for(let i=0;i<30;i++){
+  ink.beginPath(); ink.ellipse(80,34,65,9+i*.55,.09*sin(i),0,tau); ink.stroke();
+}
+ink.fillStyle="#e2f8c8"; ink.beginPath(); ink.arc(80,34,25,0,tau); ink.fill();
+ink.fillStyle="#204f42"; ink.textAlign="center"; ink.font="bold 38px sans-serif"; ink.fillText(P.title[0],80,47);
+function rain(t,front){
+  for(let i=0;i<33;i++){
+    const z=random(54+i);
+    if ((z>.81)!==front) continue;
+    const a=t*(4+8*z)+random(i+80)*tau;
+    const x=(random(i)-.5)*814+52*cos(a);
+    const y=((random(i+16)+t*(.5+.57*z))%1-.5)*650;
+    if(front && Math.abs(y)<145) continue;
+    ctx.save(); ctx.translate(x,y); ctx.rotate(.6*sin(a)+z-.5);
+    ctx.scale(.25+.74*z,.25+.74*z);
+    for(let j=0;j<20;j++){
+      const phase=a+j*.11, h=68*cos(phase);
+      ctx.save(); ctx.translate(-80+8*j,12*sin(phase));
+      ctx.scale(1,h/68);
+      ctx.drawImage(paper,j*8,0,8,68,0,-34,8.6,68);
+      ctx.fillStyle="rgba(4,28,24,"+(.24+.21*sin(phase))+")"; ctx.fillRect(0,-34,8,68);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+}
+window.__timelines={root:{async seek(seconds){
+  await glyphReady;
+  const t=clamp(seconds/@D@);
+  const x=P.zone.endsWith("left")?491:P.zone.endsWith("right")?1429:960;
+  const y=P.zone.startsWith("top")?309:P.zone==="center"?540:771;
+  ctx.clearRect(0,0,stage.width,stage.height);
+  ctx.save(); ctx.scale(stage.width/1920,stage.height/1080); ctx.translate(x,y);
+  ctx.globalAlpha=min(clamp(t*12),clamp((1-t)*8));
+  const scale=.91+.09*(1-(1-clamp(t*5))**4)+.03*sin(t*16)*Math.exp(-5*t);
+  ctx.scale(scale,scale);
+  const halo=ctx.createRadialGradient(0,0,4,0,0,412);
+  halo.addColorStop(0,"#06101eee");halo.addColorStop(.6,"#09111ab0");halo.addColorStop(1,"#00000000");
+  ctx.save();ctx.scale(1,.65);ctx.fillStyle=halo;ctx.fillRect(-412,-412,824,824);ctx.restore();
+  if(P.effect==="fx-portal") portal(t);
+  if(P.effect==="fx-windfall") rain(t,false);
+  gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform1f(clock,t); gl.drawArrays(gl.TRIANGLES,0,3);
+  if(gl.getError()!==gl.NO_ERROR) throw Error("WebGL draw failed");
+  ctx.shadowColor="black";ctx.shadowBlur=12;ctx.shadowOffsetY=8;
+  ctx.drawImage(metal,-410,-156);
+  if(P.detail){
+    ctx.font="750 38px Display, sans-serif";ctx.textAlign="center";ctx.fillStyle="white";
+    ctx.strokeStyle="#081119";ctx.lineWidth=6;
+    ctx.strokeText(P.detail,0,152,614);ctx.fillText(P.detail,0,152,614);
+  }
+  ctx.shadowBlur=0;ctx.shadowColor="transparent";
+  if(P.effect==="fx-windfall") rain(t,true);
+  ctx.restore();
+}}};
+</script>

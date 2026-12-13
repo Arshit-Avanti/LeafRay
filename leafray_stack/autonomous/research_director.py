@@ -80,6 +80,7 @@ class AudioDirection(StrictPlanModel):
 
 
 class MotionGraphicDecision(StrictPlanModel):
+    cue_ms: int | None = Field(default=None, ge=0, le=120000)
     registry_id: str = ""
     enabled: bool = False
     style: Literal[
@@ -114,6 +115,7 @@ class CustomOpticalSpecDecision(StrictPlanModel):
 
 
 class AutonomousProductionPlan(StrictPlanModel):
+    timed_dialogue: bool = False
     niche: str
     sub_niche: str
     research_reference_principle: str = ""
