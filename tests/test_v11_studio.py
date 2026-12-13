@@ -66,7 +66,7 @@ def run_create(self, version, fixture, proof, prompt, critique=None):
             self.assertTrue(qc["local_inference"]["windows"])
             self.assertEqual(result["production_runtime"]["processes"]["whisper_cpp"], 1)
             self.assertTrue(any("fx-forge" in plate["engine"] and plate["copy"] == "₹499" for plate in plates))
-            self.assertTrue(any(plate["copy"] == "72%" for plate in plates))
+            self.assertTrue(any(plate["copy"] == "72%" and "lb-metric" in plate["engine"] for plate in plates))
             request = {"beats": []}
         else:
             request = json.loads(prompt.split("Timed edit ")[1])

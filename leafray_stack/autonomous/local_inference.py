@@ -191,6 +191,48 @@ def observe(rgb, width, height):
         return {**Observation.model_validate_json(raw).model_dump(), **stats}
 
 
+def anchor_phrases(words, pcm):
+    """Rescale cue estimates only when an isolated phrase ends in measured quiet.
+
+    Whisper can distribute a sentence across its trailing pause. Leave ambiguous
+    speech, noisy beds, and the underlying transcript/audio entirely untouched.
+    """
+    from array import array
+    from itertools import groupby
+    with wave.open(io.BytesIO(pcm)) as wav:
+        if wav.getparams()[:3] != (1, 2, 16000) or wav.getnframes() > 120*16000:
+            raise ValueError("Invalid timing proxy")
+        samples = array('h', wav.readframes(wav.getnframes()))
+    levels = [max(map(abs, samples[i:i+160])) for i in range(0, len(samples), 160)]
+    ranges = []
+    start = 0
+    for quiet, frames in groupby(range(len(levels)), key=lambda k: levels[k] < 320):
+        if not quiet:
+            continue
+        gap = list(frames)
+        if len(gap) >= 55:
+            ranges.append((start, gap[0]))
+            start = gap[-1]+1
+    aligned = words.copy()
+    first = 0
+    for i, w in enumerate(words):
+        if i+1 < len(words) and not w['text'].endswith(('.', '!', '?', '।')):
+            continue
+        a,b = words[first]['start'], w['end']
+        matches = [(lo/100, hi/100) for lo,hi in ranges if abs(lo/100-a) <= .24
+                   and .35 <= b-hi/100 <= 1.5 and hi-lo >= 100 and max(levels[lo:hi]) >= 1600]
+        if len(matches) == 1 and i-first >= 2:
+            lo, hi = matches[0]
+            lo = max(lo, aligned[first-1]['end'] if first else 0)
+            ratio = (hi-lo)/(b-a)
+            if .55 <= ratio < 1:
+                for j in range(first, i+1):
+                    aligned[j] = dict(words[j], **{key: round(lo+(words[j][key]-a)*ratio, 3)
+                                                    for key in ('start', 'end')})
+        first = i+1
+    return aligned
+
+
 def speech_windows(words, clip):
     """Join speech ranges to observations on the uncut source clock, without storing text."""
     windows = []
@@ -222,7 +264,9 @@ def direct_dialogue(report, folder, prompt):
         if abs(wav.getnframes()/16 - clip.duration_ms) > 250:
             raise ValueError("Speech proxy does not cover master")
     speech = transcribe(pcm)
-    words = speech.pop("words")
+    raw = speech.pop("words")
+    words = anchor_phrases(raw, pcm)
+    speech["retimed_words"] = sum(a != b for a,b in zip(raw, words))
     zone = clip.cleanest_overlay_zone
     if os.environ.get("LEAFRAY_LOCAL_VISION") == "1":
         from PySide6.QtGui import QImage

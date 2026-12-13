@@ -34,6 +34,11 @@ class Direction(BaseModel):
     beats: list[Beat] = Field(min_length=1, max_length=8)
 
 
+class LocalDirection(Direction):
+    # A valid transcript may have no useful graphic cues.
+    beats: list[Beat] = Field(max_length=8)
+
+
 def spoken_values(words):
     """Recognize simple numeric phrases without replacing words in the transcript."""
     small = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
@@ -103,7 +108,8 @@ def brief(words, style, title, *, critique=None):
             event = ("timer", word["text"])
         if event:
             events.append(Beat(ms=round(word["start"]*1000), kind=event[0], copy=event[1]))
-    direction = Direction(rhythm=style["lengths"][:12], zone=style["clear_zone"],
+    schema = LocalDirection if title.startswith("Local dialogue ") and words else Direction
+    direction = schema(rhythm=style["lengths"][:12], zone=style["clear_zone"],
                           color=(style["palette"] or ["#47EAC4"])[0], beats=events[:8])
     if (critique and critique.get("state") == "evaluated" and critique.get("observations")
             and critique.get("recommended_refinement") in {"remove_distracting_effects","reposition_or_upgrade_graphics"}):
@@ -120,14 +126,15 @@ def apply_direction(plan, report, prompt, hub):
     match = re.search(r"(?m)^Timed edit (.+)$", prompt)
     if not match:
         return False
-    direction = Direction.model_validate_json(match[1])
+    schema = LocalDirection if prompt.startswith("Local dialogue ") else Direction
+    direction = schema.model_validate_json(match[1])
     videos = [c for c in report.clips if c.asset_kind == "video"]
     if len(videos) != 1 or plan.aspect_ratio != "16:9":
         raise ValueError("Timed edits require one landscape dialogue master")
     clip = videos[0]
     end = clip.duration_ms
     beats = sorted(direction.beats, key=lambda b:b.ms)
-    if end > 120000 or end < 2000 or beats[-1].ms >= end:
+    if end > 120000 or end < 2000 or (beats and beats[-1].ms >= end):
         raise ValueError("Event outside dialogue master")
     options = {"score":["stat-ring","lb-metric"], "price":["lb-price","lb-callout"],
                "explain":["lb-infocard","lb-pointer","section-kinetic","lb-callout"],
@@ -148,6 +155,10 @@ def apply_direction(plan, report, prompt, hub):
     for i in chosen:
         beat = beats[i]
         choices[i] = options[beat.kind].copy()
+        # Preserve visible action during a spoken score unless a takeover was requested.
+        if (beat.kind == "score" and intent.startswith("Local dialogue ")
+                and not re.search(r"full[ -]?screen (score|ring)|score takeover", intent, re.I)):
+            choices[i] = [n for n in ("lb-metric", "lb-chipstat") if n in CARDS] or choices[i]
         if len(beat.caption) <= 10 and beat.kind in ("title", "price", "reaction", "suspense"):
             choices[i].append("fx-forge")
             if beat.kind in ("title", "reaction", "suspense"):
@@ -218,7 +229,7 @@ def apply_direction(plan, report, prompt, hub):
         card = look.get("card", choices[i][0])
         if card not in choices[i] or (card in EFFECTS and any(l.registry_id in EFFECTS for l in layers)):
             card = next(c for c in choices[i] if c in CARDS)
-        if card in EFFECTS and not look:
+        if not look and (card in EFFECTS or (intent.startswith("Local dialogue ") and beat.kind == "explain")):
             label = ""
         layers.append(MotionGraphicDecision(enabled=True, registry_id=card,
             style="editorial_callout", shot_index=index, cue_ms=beat.ms, headline=beat.caption,

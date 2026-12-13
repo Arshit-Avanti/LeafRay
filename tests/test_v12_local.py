@@ -30,6 +30,33 @@ class LocalChecks(unittest.TestCase):
             out.write_bytes(b'changed')
             self.assertIsNone(_prior_segment(prior, key))
 
+    def test_pause_anchors_only_on_isolated_phrases(self):
+        import io
+        import wave
+        words = [dict(text=text, start=i, end=i+1) for i,text in enumerate(['A','small','pause.'])]
+        for quiet, expected in [(True, 2), (False, 3)]:
+            buf = io.BytesIO()
+            with wave.open(buf, 'wb') as stream:
+                stream.setparams((1, 2, 16000, 0, 'NONE', ''))
+                stream.writeframes(b'\x00\x10'*32000 + (b'\x00\x00' if quiet else b'\x00\x10')*16000)
+            adjusted = local.anchor_phrases(words, buf.getvalue())
+            self.assertEqual(adjusted[-1]['end'], expected)
+            self.assertEqual(words[-1]['end'], 3)
+            self.assertEqual(adjusted[0]['end'], adjusted[1]['start'])
+
+    def test_local_preserves_action(self):
+        from leafray_stack.autonomous.semantic_direction import brief, apply_direction
+        style = dict(lengths=[4], clear_zone='top_left', palette=['#aaaaaa'])
+        clip = NS(asset_kind='video', duration_ms=12000, asset_id='asset-'+'a'*32, cuts_ms=[4000])
+        for copy, request, expected in [('Hello', 'natural', []), ('72%', 'natural', ['lb-metric']),
+                                        ('72%', 'full-screen score', ['stat-ring'])]:
+            plan = NS(aspect_ratio='16:9', audio=NS())
+            prompt = brief([dict(text=copy, start=3, end=4)], style, 'Local dialogue '+request)
+            self.assertTrue(apply_direction(plan, NS(clips=[clip]), prompt, None))
+            self.assertEqual([m.registry_id for m in plan.motion_layers], expected)
+            self.assertEqual(sum(x.out_ms-x.in_ms for x in plan.shots), 12000)
+            self.assertTrue(plan.audio.preserve_original_audio)
+
     def test_resource_gate(self):
         with patch.object(local, "available_memory_bytes", return_value=2**31):
             with self.assertRaises(MemoryError), local._slot("llama"):
