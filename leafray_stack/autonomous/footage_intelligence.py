@@ -292,7 +292,10 @@ def analyze_audio_stream(src_path, aid, is_external):
     except Exception:
         pass
     finally:
-        tmp_wav.unlink(missing_ok=True)
+        if spec.get("local_dialogue") and tmp_wav.is_file():
+            tmp_wav.rename(out_dir / "dialogue.wav")
+        else:
+            tmp_wav.unlink(missing_ok=True)
     return tel
 
 from concurrent.futures import ThreadPoolExecutor
@@ -649,6 +652,7 @@ def analyze_project_footage(
     ai_hub: AIProviderHub | None = None,
     user_prompt: str = "",
     multimodal_authorized: bool = True,
+    local_dialogue: bool = False,
 ) -> FootageIntelligenceReport:
     """Execute temporal CV + audio telemetry + labeled filmstrip multimodal AI comprehension."""
     scratch_dir.mkdir(parents=True, exist_ok=True)
@@ -673,6 +677,7 @@ def analyze_project_footage(
         json.dumps(
             {
                 "assets": normalized_assets,
+                "local_dialogue": local_dialogue and len(normalized_assets) == 1,
                 "frames_dir": str(frames_dir),
                 "repo_root": str(Path(__file__).resolve().parents[2]),
             }

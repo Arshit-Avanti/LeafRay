@@ -171,6 +171,7 @@ async def _materialize_plan_timeline(
     mode: str,
     ai_hub: AIProviderHub | None = None,
     reuse_plates: list[Any] | None = None,
+    reuse_segments: list[Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run multi-engine executors, import validated stems, and compile a rich V2 CompositionSpec & Program."""
     exec_dir = ctx.temp_dir / f"exec_{tag}"
@@ -184,6 +185,7 @@ async def _materialize_plan_timeline(
         ai_hub=ai_hub,
         compose_overlay_in_segments=False,
         reuse_plates=reuse_plates,
+        reuse_segments=reuse_segments,
     )
     _check_not_cancelled(ctx)
 
@@ -798,6 +800,11 @@ async def run_autonomous_production(
     _check_not_cancelled(ctx)
 
     prompt_text = _build_director_prompt(payload)
+    local_dialogue = (os.environ.get("LEAFRAY_LOCAL_DIALOGUE") == "1"
+                      and not payload.approved_external_review and len(verified_inputs) == 1
+                      and payload.intent.aspect_ratio == "16:9"
+                      and payload.intent.prompt.startswith("Local dialogue ")
+                      and "Timed edit " not in payload.intent.prompt)
 
     await ctx.report_progress(0.08, "footage_analysis:ai_vision")
     intel = await asyncio.to_thread(
@@ -806,8 +813,19 @@ async def run_autonomous_production(
         scratch_dir=ctx.temp_dir / "intel_scratch",
         ai_hub=ai_hub,
         user_prompt=prompt_text,
+        local_dialogue=local_dialogue,
     )
     _check_not_cancelled(ctx)
+
+    direction_prompt = payload.intent.prompt
+    inference = {}
+    if local_dialogue:
+        from leafray_stack.autonomous.local_inference import direct_dialogue
+        await ctx.report_progress(0.19, "footage_analysis:local_dialogue")
+        direction_prompt, inference = await asyncio.to_thread(
+            direct_dialogue, intel, ctx.temp_dir / "intel_scratch" / "sampled_frames",
+            direction_prompt)
+        _check_not_cancelled(ctx)
 
     await ctx.report_progress(0.22, "planning_production")
     template = TEMPLATE_BY_ID[payload.intent.template_id]
@@ -830,7 +848,7 @@ async def run_autonomous_production(
 
     from leafray_stack.autonomous.semantic_direction import apply_direction
     online = isinstance(ai_hub, ProductionCreativeRouter)
-    timed = await asyncio.to_thread(apply_direction, plan_a, intel, payload.intent.prompt, ai_hub if online else None)
+    timed = await asyncio.to_thread(apply_direction, plan_a, intel, direction_prompt, ai_hub if online else None)
     if online and not timed:
         from leafray_stack.autonomous.cards import select_graphic
         await asyncio.to_thread(select_graphic, plan_a, intel, prompt_text, ai_hub)
@@ -918,6 +936,7 @@ async def run_autonomous_production(
                 mode=mode,
                 ai_hub=ai_hub,
                 reuse_plates=bundle_a["artifacts"].motion_plates,
+                reuse_segments=bundle_a["artifacts"].prepared_clips,
             )
             preview_b = await ctx.media_store.render_timeline(
                 replace(ctx, report_progress=preview_progress),
@@ -986,7 +1005,18 @@ async def run_autonomous_production(
     )
     creative_eval["provider_attempts"] = list(ai_hub.event_log)
     creative_eval["source_evidence"] = intel.evidence()
+    # Only completed comparisons carry both timeline IDs. A skipped or failed
+    # alternative must go through the normal original-only publication checks.
+    if refinement_evidence and "selected_timeline_id" not in refinement_evidence:
+        creative_eval["refinement_outcome"] = refinement_evidence
+        refinement_evidence = None
+    if inference:
+        creative_eval["local_inference"] = inference
     if timed:
+        creative_eval["reused_segments"] = sum(
+            "reused_verified_segment" in s.effects_applied for s in selected_bundle["artifacts"].prepared_clips)
+        creative_eval["audio_cues"] = [{"ms": c.start_ms, "kind": c.kind}
+                                       for c in selected_bundle["artifacts"].sfx_cues]
         creative_eval["synchronized_plates"] = [
             {"ms": p.start_ms, "engine": p.engine, "copy": p.headline} for p in selected_bundle["artifacts"].motion_plates
         ]

@@ -12,6 +12,7 @@ Executes ``AutonomousProductionPlan`` using LeafRay's verified runtime engines:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -46,6 +47,32 @@ class PreparedClipArtifact:
     audio_bridge: str = "none"
     sfx_cue: str = "none"
     shot_effects: list[str] = field(default_factory=list)
+    render_key: str = ""
+    render_digest: str = ""
+
+
+def _file_digest(path):
+    with Path(path).open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def _segment_key(cmd, lut_path=None):
+    """Cover every input, filter, trim and encode option. Exclude destination only."""
+    args = list(map(str, cmd[:-1]))
+    for i in range(1, len(args)):
+        if args[i-1] == "-i":
+            args[i] = _file_digest(args[i])
+    if lut_path:
+        args.append(_file_digest(lut_path))
+    return hashlib.sha256(json.dumps(args).encode()).hexdigest()
+
+
+def _prior_segment(segments, key):
+    for prior in segments or ():
+        if key and prior.render_key == key and prior.rendered_path.is_file():
+            if _file_digest(prior.rendered_path) == prior.render_digest:
+                return prior.rendered_path
+    return None
 
 
 @dataclass
@@ -73,6 +100,21 @@ class PreparedSfxCue:
     duration_ms: int
     gain: float = 0.38
     rationale: str = ""
+
+
+def _accent_plates(plates, cues, catalog):
+    """Rebuild audio from accepted plates, including cached graphics on recuts."""
+    for index, plate in enumerate(plates):
+        if len(cues) >= 6:
+            break
+        if any(c.start_ms - 250 <= plate.start_ms < c.start_ms + c.duration_ms for c in cues):
+            continue
+        kind = "pop" if index and "pop" in catalog else "chime"
+        if kind in catalog:
+            cues.append(PreparedSfxCue(
+                cue_id=f"sfx-plate-{index:02d}", kind=kind, audio_path=catalog[kind],
+                start_ms=plate.start_ms, duration_ms=min(650, plate.duration_ms), gain=0.28,
+                rationale="Accent synchronized to graphic"))
 
 
 @dataclass
@@ -443,6 +485,7 @@ def execute_autonomous_plan(
     ai_hub: AIProviderHub | None = None,
     compose_overlay_in_segments: bool = True,
     reuse_plates: list[PreparedMotionPlate] | None = None,
+    reuse_segments: list[PreparedClipArtifact] | None = None,
 ) -> ExecutionArtifacts:
     """Execute full multi-engine video/audio/motion/shader production cleanly."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -653,18 +696,9 @@ def execute_autonomous_plan(
                 )
             )
             engines.append(ares.engine)
-            if "chime" in sfx_catalog and len(sfx_cues) < 6:
-                sfx_cues.append(
-                    PreparedSfxCue(
-                        cue_id=f"sfx-plate-{l_idx:02d}",
-                        kind="chime" if l_idx == 0 else "pop",
-                        audio_path=sfx_catalog["chime" if l_idx == 0 else ("pop" if "pop" in sfx_catalog else "chime")],
-                        start_ms=plate_start,
-                        duration_ms=650,
-                        gain=0.28,
-                        rationale=f"Audio accent synchronized to graphic plate '{layer_dec.headline[:32]}'",
-                    )
-                )
+
+    if plan.audio.use_contextual_foley:
+        _accent_plates(motion_plates, sfx_cues, sfx_catalog)
 
     motion_webm = motion_plates[0].webm_path if motion_plates else None
 
@@ -862,8 +896,14 @@ def execute_autonomous_plan(
             "-t", f"{actual_out_ms / 1000.0:.4f}",
             str(seg_out),
         ]
+        key = _segment_key(cmd, lut.path if use_lut else None) if plan.timed_dialogue else ""
+        previous = _prior_segment(reuse_segments, key)
         try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120, **SAFE_SUBPROCESS_KWARGS)
+            if previous is None:
+                subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120, **SAFE_SUBPROCESS_KWARGS)
+            else:
+                seg_out = previous
+                applied.append("reused_verified_segment")
         except Exception as exc:
             err_msg = getattr(exc, "stderr", "") or str(exc)
             raise RuntimeError(f"Segment {idx} FFmpeg failed: {err_msg[:300]}") from exc
@@ -938,6 +978,8 @@ def execute_autonomous_plan(
                 audio_bridge=shot.audio_bridge,
                 sfx_cue=shot.sfx_cue,
                 shot_effects=list(shot.effects),
+                render_key=key,
+                render_digest=_file_digest(seg_out) if key else "",
             )
         )
 
