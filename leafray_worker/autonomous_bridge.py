@@ -156,6 +156,31 @@ def _verify_asset_hashes(
     return verified
 
 
+def _public_subject(payload):
+    from .subject_light import PUBLIC_SHA
+    return (os.environ.get("LEAFRAY_PUBLIC_MATTE") == "1"
+            and not payload.approved_external_review
+            and payload.intent.aspect_ratio == "16:9"
+            and payload.intent.prompt.startswith("Subject reveal ")
+            and list(payload.source_hashes.values()) == [PUBLIC_SHA])
+
+
+def _continuous_dialogue(plan, base_clips):
+    """A master split only for visual treatments needs no audio edit points."""
+    if not plan.timed_dialogue or len(plan.shots) != len(base_clips) or not plan.shots:
+        return False
+    cursor = 0
+    for shot, clip in zip(plan.shots, base_clips):
+        if (shot.asset_id != plan.shots[0].asset_id or shot.speed_factor != 1
+                or shot.audio_bridge != "none" or shot.transition_in != "hard_cut"
+                or shot.transition_ms or shot.in_ms != cursor
+                or clip.start_frame != round(cursor*.03)
+                or clip.start_frame + clip.frame_count != round(shot.out_ms*.03)):
+            return False
+        cursor = shot.out_ms
+    return True
+
+
 async def _materialize_plan_timeline(
     *,
     ctx,
@@ -186,12 +211,14 @@ async def _materialize_plan_timeline(
         compose_overlay_in_segments=False,
         reuse_plates=reuse_plates,
         reuse_segments=reuse_segments,
+        preserve_public_tail=_public_subject(payload),
     )
     _check_not_cancelled(ctx)
 
     imported_clips: list[tuple[Any, dict[str, Any]]] = []
     for seg in artifacts.prepared_clips:
-        rec = await ctx.media_store.import_file(ctx.project_id, seg.rendered_path, internal_stem=True)
+        rec = await ctx.media_store.import_file(ctx.project_id, seg.rendered_path, internal_stem=True,
+                                                expected_sha256=seg.render_digest or None)
         imported_clips.append((seg, rec))
         _check_not_cancelled(ctx)
 
@@ -207,7 +234,8 @@ async def _materialize_plan_timeline(
     plate_imports: list[tuple[Any, dict[str, Any]]] = []
     for plate in artifacts.motion_plates[:3]:
         if plate.webm_path.is_file():
-            prec = await ctx.media_store.import_file(ctx.project_id, plate.webm_path, internal_stem=True)
+            prec = await ctx.media_store.import_file(ctx.project_id, plate.webm_path, internal_stem=True,
+                                                     expected_sha256=plate.artifact_digest or None)
             plate_imports.append((plate, prec))
             _check_not_cancelled(ctx)
 
@@ -260,7 +288,7 @@ async def _materialize_plan_timeline(
 
     total_frames = max(12, cursor_frame)
     # Align total 30fps samples cleanly with 1024-sample AAC priming tolerance
-    while total_frames > 12 and (0 < (total_frames * _SAMPLES_PER_FRAME) % 1024 < 512):
+    while not plan.timed_dialogue and total_frames > 12 and (0 < (total_frames * _SAMPLES_PER_FRAME) % 1024 < 512):
         last = base_clips[-1]
         min_keep = (last.transition_in.duration_frames + 4) if last.transition_in else 7
         if last.frame_count <= min_keep:
@@ -276,6 +304,28 @@ async def _materialize_plan_timeline(
     overlay_clips: list[VisualClip] = []
     sub_comps: dict[str, SubComposition] = {}
     components_exec_log: list[dict[str, Any]] = []
+
+    subject_effect = None
+    if plan.timed_dialogue and not _continuous_dialogue(plan, base_clips):
+        raise WorkerError(WorkerFailure.TASK_FAILED)
+    if _public_subject(payload) and len(imported_clips) == 1:
+        from .subject_light import choose_window, illuminate, MatteRejected, COUNT
+        try:
+            start = choose_window(intel.clips[0], total_frames)
+            light, subject_effect = await illuminate(
+                ctx, imported_clips[0][0], start, exec_dir, *aspect_size(intent.aspect_ratio, high_res=mode=="final"))
+            cid = f"subject-light-{tag}"
+            overlay_clips.append(VisualClip(clip_id=cid, asset_id=light["asset_id"],
+                start_frame=start, source_frame=0, frame_count=COUNT, transform=Transform(fit="fill")))
+            decisions.append(ClipPurpose(clip_id=cid, purpose="Silhouette light at measured action peak"))
+            artifacts.engines_executed.append("mediapipe_landscape_rim")
+        except MatteRejected as exc:
+            subject_effect = {"state": "clean_fallback", "reason": str(exc)}
+        except WorkerError as exc:
+            if exc.failure not in {WorkerFailure.TASK_FAILED, WorkerFailure.TASK_TIMEOUT, WorkerFailure.INVALID_INPUT}:
+                raise
+            subject_effect = {"state": "clean_fallback", "reason": exc.failure.name}
+        _check_not_cancelled(ctx)
 
     for g_idx, (plate, prec) in enumerate(plate_imports):
         p_imported_frames = max(6, floor(float(prec["duration_seconds"]) * FPS) - 1)
@@ -415,7 +465,8 @@ async def _materialize_plan_timeline(
     has_active_bed = master_rec is not None and master_lufs > -60.0
 
     if preserve_dialog:
-        for idx, (seg, _rec) in enumerate(imported_clips):
+        continuous = plan.timed_dialogue
+        for idx, (seg, _rec) in enumerate(imported_clips[:1] if continuous else imported_clips):
             if seg.shot_index >= len(plan.shots) or idx >= len(base_clips):
                 continue
             shot = plan.shots[seg.shot_index]
@@ -425,7 +476,9 @@ async def _materialize_plan_timeline(
                 max_src_samples = floor(_stream_duration(src_asset, "audio") * SAMPLE_RATE) - 1920
                 base_c = base_clips[idx]
                 start_smp = base_c.start_frame * _SAMPLES_PER_FRAME
-                cnt_smp = base_c.frame_count * _SAMPLES_PER_FRAME
+                cnt_smp = total_samples if continuous else base_c.frame_count * _SAMPLES_PER_FRAME
+                if continuous:
+                    max_src_samples = floor(_stream_duration(src_asset, "audio") * SAMPLE_RATE)
                 src_smp = max(0, min(round(shot.in_ms * SAMPLE_RATE / 1000), max(0, max_src_samples - 12_000)))
                 # Subtle J-cut / L-cut audio bridge shift
                 bridge_smp = round(0.22 * SAMPLE_RATE)
@@ -445,7 +498,7 @@ async def _materialize_plan_timeline(
                         vol = round(min(4.0, 10 ** (db / 20)), 4)
                     else:
                         vol = 0.72
-                    fade = min(85, int((cnt_smp * 1000 / SAMPLE_RATE) // 4))
+                    fade = 0 if continuous else min(85, int((cnt_smp * 1000 / SAMPLE_RATE) // 4))
                     sc_id = f"aud-ai-{tag}-dial-{idx}"
                     dial_clips.append(
                         SoundClip(
@@ -585,6 +638,7 @@ async def _materialize_plan_timeline(
         actor=AI_AUTONOMOUS_POLICY,
     )
     meta_bundle = {
+        "subject_effect": subject_effect,
         "artifacts": artifacts,
         "timeline": timeline,
         "total_ms": total_ms,
@@ -728,7 +782,7 @@ async def _recover_existing_timeline(
             "applied_gain_db": 0.0,
             "license": recovered_artifacts.audio_license_note,
         }
-        if master_rep
+        if master_rep and not master_rep.get("silent_bed_skipped")
         else None
     )
 
@@ -848,7 +902,11 @@ async def run_autonomous_production(
 
     from leafray_stack.autonomous.semantic_direction import apply_direction
     online = isinstance(ai_hub, ProductionCreativeRouter)
-    timed = await asyncio.to_thread(apply_direction, plan_a, intel, direction_prompt, ai_hub if online else None)
+    if _public_subject(payload):
+        from .subject_light import direct_subject
+        timed = direct_subject(plan_a, intel, direction_prompt)
+    else:
+        timed = await asyncio.to_thread(apply_direction, plan_a, intel, direction_prompt, ai_hub if online else None)
     if online and not timed:
         from leafray_stack.autonomous.cards import select_graphic
         await asyncio.to_thread(select_graphic, plan_a, intel, prompt_text, ai_hub)
@@ -893,6 +951,7 @@ async def run_autonomous_production(
         work_dir=ctx.temp_dir / "eval_a",
         ai_hub=ai_hub,
         beats_s=bundle_a["artifacts"].beats_used_s,
+        cue_ms=[cue.start_ms for cue in bundle_a["artifacts"].sfx_cues],
         cut_times_s_override=[ms / 1000.0 for ms in (bundle_a["artifacts"].shot_starts_ms or [])],
     )
     _check_not_cancelled(ctx)
@@ -906,6 +965,7 @@ async def run_autonomous_production(
     refined_attempted = False
     refined_selected = False
     cand_b_score: int | None = None
+    cache_report = None
 
     plan_b, should_refine = apply_bounded_refinement(plan_a, eval_a, footage_report=intel)
     elapsed = time.monotonic() - t0
@@ -922,6 +982,7 @@ async def run_autonomous_production(
         refined_attempted = True
         await ctx.report_progress(0.68, "refining_preview:re_edit")
         try:
+            correction_start = time.monotonic()
             tl_b, bundle_b = await _materialize_plan_timeline(
                 ctx=ctx,
                 timelines=timelines,
@@ -938,6 +999,12 @@ async def run_autonomous_production(
                 reuse_plates=bundle_a["artifacts"].motion_plates,
                 reuse_segments=bundle_a["artifacts"].prepared_clips,
             )
+            segments = bundle_b["artifacts"].prepared_clips
+            cache_report = {
+                "hits": [s.shot_index for s in segments if "reused_verified_segment" in s.effects_applied],
+                "rendered": [s.shot_index for s in segments if "reused_verified_segment" not in s.effects_applied],
+                "materialize_s": round(time.monotonic() - correction_start, 3),
+            }
             preview_b = await ctx.media_store.render_timeline(
                 replace(ctx, report_progress=preview_progress),
                 alternative_timeline_id,
@@ -956,6 +1023,7 @@ async def run_autonomous_production(
                 work_dir=ctx.temp_dir / "eval_b",
                 ai_hub=ai_hub if eval_a.ai_artistic_critique_active and ai_hub.requests_remaining > 0 else None,
                 beats_s=bundle_b["artifacts"].beats_used_s,
+                cue_ms=[cue.start_ms for cue in bundle_b["artifacts"].sfx_cues],
                 cut_times_s_override=[ms / 1000.0 for ms in (bundle_b["artifacts"].shot_starts_ms or [])],
             )
             select_b, refinement_evidence = compare_candidates_editorial(
@@ -1012,6 +1080,10 @@ async def run_autonomous_production(
         refinement_evidence = None
     if inference:
         creative_eval["local_inference"] = inference
+    if selected_bundle.get("subject_effect"):
+        creative_eval["subject_effect"] = selected_bundle["subject_effect"]
+    if cache_report is not None:
+        creative_eval["alternative_cache"] = cache_report
     if timed:
         creative_eval["reused_segments"] = sum(
             "reused_verified_segment" in s.effects_applied for s in selected_bundle["artifacts"].prepared_clips)
@@ -1030,7 +1102,7 @@ async def run_autonomous_production(
             "applied_gain_db": 0.0,
             "license": selected_bundle["artifacts"].audio_license_note,
         }
-        if master_rep
+        if master_rep and not master_rep.get("silent_bed_skipped")
         else None
     )
 

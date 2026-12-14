@@ -56,7 +56,7 @@ def _file_digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def _segment_key(cmd, lut_path=None):
+def _segment_key(cmd, lut_path=None, *, engine_digest="", dependencies=None):
     """Cover every input, filter, trim and encode option. Exclude destination only."""
     args = list(map(str, cmd[:-1]))
     for i in range(1, len(args)):
@@ -64,7 +64,9 @@ def _segment_key(cmd, lut_path=None):
             args[i] = _file_digest(args[i])
     if lut_path:
         args.append(_file_digest(lut_path))
-    return hashlib.sha256(json.dumps(args).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(
+        ["leafray-stem-v13", args, engine_digest, dependencies], sort_keys=True, allow_nan=False
+    ).encode()).hexdigest()
 
 
 def _prior_segment(segments, key):
@@ -89,6 +91,7 @@ class PreparedMotionPlate:
     ai_authored: bool = False
     placement: str = "opening_beat"
     design_key: tuple[str, ...] = ()
+    artifact_digest: str = ""
 
 
 @dataclass
@@ -486,6 +489,7 @@ def execute_autonomous_plan(
     compose_overlay_in_segments: bool = True,
     reuse_plates: list[PreparedMotionPlate] | None = None,
     reuse_segments: list[PreparedClipArtifact] | None = None,
+    preserve_public_tail: bool = False,
 ) -> ExecutionArtifacts:
     """Execute full multi-engine video/audio/motion/shader production cleanly."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -518,17 +522,23 @@ def execute_autonomous_plan(
     )
     mastered_wav = work_dir / "master_audio_48k.wav"
     audio_rep_json = work_dir / "master_audio_report.json"
-    audio_rep = _master_audio_in_py_env(
-        music_path=music_path,
-        ambient_paths=ambient_sources,
-        foley_paths=[] if not compose_overlay_in_segments else foley_sources,
-        target_duration_s=estimated_total_s + 0.4,
-        target_lufs=plan.audio.target_lufs,
-        out_wav=mastered_wav,
-        report_json=audio_rep_json,
-        compute_beats=bool(plan.audio.beat_sync_cuts),
-    )
-    engines.extend(["pyloudnorm_r128", "librosa_beats"])
+    silent_bed = plan.timed_dialogue and not (music_path or ambient_sources or compose_overlay_in_segments)
+    if silent_bed:
+        # The source dialogue and SFX are mixed by the authoritative timeline.
+        # Avoid generating and importing an unused stereo WAV full of zeros.
+        audio_rep = {"beats_s": [], "final_lufs": -70.0, "silent_bed_skipped": True}
+    else:
+        audio_rep = _master_audio_in_py_env(
+            music_path=music_path,
+            ambient_paths=ambient_sources,
+            foley_paths=[] if not compose_overlay_in_segments else foley_sources,
+            target_duration_s=estimated_total_s + 0.4,
+            target_lufs=plan.audio.target_lufs,
+            out_wav=mastered_wav,
+            report_json=audio_rep_json,
+            compute_beats=bool(plan.audio.beat_sync_cuts),
+        )
+        engines.extend(["pyloudnorm_r128", "librosa_beats"])
     beats_s = audio_rep.get("beats_s", [])
 
     aligned_durs_ms = ([s.out_ms-s.in_ms for s in plan.shots] if plan.timed_dialogue
@@ -537,7 +547,7 @@ def execute_autonomous_plan(
         (s.transition_ms if s.transition_in not in ("CrossZoom", "DirectionalWarp", "custom_glsl") else 0)
         for s in plan.shots[1:]
     )
-    if abs(exact_timeline_ms / 1000.0 - estimated_total_s) > 0.25:
+    if not silent_bed and abs(exact_timeline_ms / 1000.0 - estimated_total_s) > 0.25:
         audio_rep = _master_audio_in_py_env(
             music_path=music_path,
             ambient_paths=ambient_sources,
@@ -596,7 +606,7 @@ def execute_autonomous_plan(
     reuse_by_key = {
         (p.placement, p.style, p.headline, p.safe_zone): p
         for p in (reuse_plates or [])
-        if p.webm_path.is_file()
+        if p.artifact_digest and p.webm_path.is_file() and _file_digest(p.webm_path) == p.artifact_digest
     }
     ai_authored_budget = 1
     for l_idx, layer_dec in enumerate(raw_layers[:3]):
@@ -618,7 +628,8 @@ def execute_autonomous_plan(
         target_dur_s = max(1.6, min(2.4, aligned_durs_ms[target_idx] / 1000.0 - 0.12))
         if layer_dec.cue_ms is not None:
             target_dur_s = min(2.4, (exact_timeline_ms-layer_dec.cue_ms)/1000)
-        design_key = (layer_dec.registry_id, layer_dec.subline, layer_dec.accent_hex, layer_dec.eyebrow)
+        design_key = (layer_dec.registry_id, layer_dec.subline, layer_dec.accent_hex, layer_dec.eyebrow,
+                      str(target_anchor), str(w), str(h), "30", str(l_idx), plan.niche, layer_dec.custom_brief)
         reused = reuse_by_key.get((layer_dec.placement, layer_dec.style, layer_dec.headline, shot_safe_zone))
         if reused is not None and reused.design_key == design_key and reused.duration_ms == round(target_dur_s * 1000):
             plate_start = layer_dec.cue_ms if layer_dec.cue_ms is not None else shot_starts_ms[target_idx] + (120 if l_idx == 0 else 80)
@@ -634,6 +645,7 @@ def execute_autonomous_plan(
                     engine=reused.engine,
                     design_key=design_key,
                     source_sha256=reused.source_sha256,
+                    artifact_digest=reused.artifact_digest,
                     ai_authored=reused.ai_authored,
                     placement=layer_dec.placement,
                 )
@@ -691,6 +703,7 @@ def execute_autonomous_plan(
                     engine=ares.engine,
                     design_key=design_key,
                     source_sha256=ares.source_sha256,
+                    artifact_digest=_file_digest(ares.artifact_path),
                     ai_authored=ares.ai_authored,
                     placement=layer_dec.placement,
                 )
@@ -707,7 +720,9 @@ def execute_autonomous_plan(
     wgpu_proof_png: Path | None = None
     ocio_active = False
     if plan.custom_optical.enabled:
-        avg_exp = sum(s.exposure_gain for s in plan.shots) / max(1, len(plan.shots))
+        # Timed masters start neutral. A local exposure patch belongs only
+        # to that shot's eq filter, never to the shared OCIO transform.
+        avg_exp = 0.0 if plan.timed_dialogue else sum(s.exposure_gain for s in plan.shots) / max(1, len(plan.shots))
         src_png: Path | None = None
         dst_png: Path | None = None
         if by_id[plan.shots[0].asset_id].sample_frame_paths:
@@ -760,6 +775,7 @@ def execute_autonomous_plan(
     lut = catalog.select_lut([plan.niche, plan.sub_niche], preferred_name=plan.color.lut_filename)
     engines.append("cc0_lut_color_science")
     prepared: list[PreparedClipArtifact] = []
+    engine_digest = _file_digest(ffmpeg) if plan.timed_dialogue else ""
     mean_luma = sum(by_id[s.asset_id].exposure_luma for s in plan.shots) / max(1, len(plan.shots))
 
     for idx, shot in enumerate(plan.shots):
@@ -789,6 +805,18 @@ def execute_autonomous_plan(
             f"setpts=(PTS-STARTPTS)/{shot.speed_factor:.4f}",
             "fps=30,settb=1/30",
         ]
+        if plan.timed_dialogue and shot.speed_factor == 1:
+            # One CFR grid before partitioning. Millisecond rounding of 1/30 s
+            # must never advance the start of a shot by a source frame.
+            first, stop = round(shot.in_ms*.03), round(shot.out_ms*.03)
+            # The approved WebM has a 43 ms video offset and a 624 ms
+            # audio-only tail. Hold the endpoint within that measured budget.
+            clock = (["fps=30:start_time=0", "tpad=stop_mode=clone:stop=20"]
+                     if preserve_public_tail else
+                     ["setpts=PTS-STARTPTS", "fps=30", "tpad=stop_mode=clone:stop=1"])
+            chain = [*clock, f"trim=start_frame={first}:end_frame={stop}",
+                     "setpts=PTS-STARTPTS", "settb=1/30"]
+            actual_out_ms = round((stop-first)*1000/30)
         anchor_x = clip.tracked_anchor_norm[0][0] if (shot.apply_lk_focus_nudge and clip.tracked_anchor_norm) else 0.5
         anchor_y = clip.tracked_anchor_norm[0][1] if (shot.apply_lk_focus_nudge and clip.tracked_anchor_norm) else 0.5
         anchor_end_x = clip.tracked_anchor_norm[-1][0] if (shot.apply_lk_focus_nudge and len(clip.tracked_anchor_norm) >= 2) else anchor_x
@@ -896,7 +924,14 @@ def execute_autonomous_plan(
             "-t", f"{actual_out_ms / 1000.0:.4f}",
             str(seg_out),
         ]
-        key = _segment_key(cmd, lut.path if use_lut else None) if plan.timed_dialogue else ""
+        # Cache pre-transition video only. Cross-shot effects are rebuilt from
+        # both verified neighbours downstream. Audio is mixed on one sample clock.
+        key = _segment_key(cmd, lut.path if use_lut else None, engine_digest=engine_digest,
+                           dependencies={"audio": plan.audio.model_dump(mode="json"),
+                                         "audio_bridge": shot.audio_bridge, "sfx": shot.sfx_cue,
+                                         "transition": [shot.transition_in, shot.transition_ms],
+                                         "frames": [round(shot.in_ms*.03), round(shot.out_ms*.03)]}
+                           ) if plan.timed_dialogue else ""
         previous = _prior_segment(reuse_segments, key)
         try:
             if previous is None:
@@ -950,13 +985,16 @@ def execute_autonomous_plan(
             else:
                 t_in = "smoothleft"
 
-        probe = json.loads(
-            subprocess.check_output(
+        if previous is not None:
+            # Duration was probed on A and the artifact digest still matches.
+            exact_ms = next(p.duration_ms for p in reuse_segments
+                            if p.render_key == key and p.rendered_path == previous)
+        else:
+            probe = json.loads(subprocess.check_output(
                 [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(seg_out)],
-                **SAFE_SUBPROCESS_KWARGS,
-            ).decode()
-        )
-        exact_ms = int(round(float(probe["format"]["duration"]) * 1000.0))
+                timeout=30, **SAFE_SUBPROCESS_KWARGS,
+            ))
+            exact_ms = int(round(float(probe["format"]["duration"]) * 1000.0))
         if idx == 0 or exact_ms < 1500 or (t_ms >= exact_ms - 220):
             t_in, t_ms = "hard_cut", 0
 
@@ -1007,7 +1045,7 @@ def execute_autonomous_plan(
 
     return ExecutionArtifacts(
         prepared_clips=prepared,
-        mastered_audio_path=mastered_wav,
+        mastered_audio_path=None if silent_bed else mastered_wav,
         motion_overlay_path=motion_webm,
         audio_license_note=audio_license_note,
         audio_lufs_report=audio_rep,

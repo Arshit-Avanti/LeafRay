@@ -66,7 +66,7 @@ class EvaluationReport:
     calibration_applied: list[str] = field(default_factory=list)
     operator_authority_retained: bool = True
     mediainfo_tracks: int = 0
-    rubric: str = "v12-preview-1"
+    rubric: str = "v13-preview-1"
     temporal: dict[str, Any] = field(default_factory=dict)
 
 
@@ -113,7 +113,7 @@ try:
             mono = y.mean(axis=1)
             wave_vals = mono
             on_f = librosa.onset.onset_detect(y=mono[::3], sr=sr // 3)
-            onsets_s = [round(float(t), 3) for t in librosa.frames_to_time(on_f, sr=sr // 3)[:32]]
+            onsets_s = [round(float(t), 3) for t in librosa.frames_to_time(on_f, sr=sr // 3)]
         # Export compact <= 1MB audio snippet for AI multimodal review
         subprocess.run(
             [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-t", "8.0", "-i", str(wav_tmp), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(audio_prev_out)],
@@ -157,7 +157,11 @@ previous_delta = 0
 flash_frames = []
 cut_deltas = {}
 cuts = {round(t*fps) for t in cut_times_s if t > 0}
+shot_luma = {i: [] for i in sorted({0, *cuts})}
+shot_start = 0
 for frame in container.decode(video=0):
+    if frame_count in cuts:
+        shot_start = frame_count
     # Preview renders are planar YUV. Inspect even frames between filmstrip
     # samples for a single-frame excursion followed by a return to the scene.
     if frame.format.name in ("yuv420p", "yuvj420p"):
@@ -196,6 +200,7 @@ for frame in container.decode(video=0):
         small = cv2.resize(gray, (96, 54), interpolation=cv2.INTER_AREA)
         m = float(small.mean() / 255.0)
         lumas.append(m)
+        shot_luma[shot_start].append(m)
         if m < 0.04:
             black_count += 1
         if prev_small is not None:
@@ -259,6 +264,18 @@ print(json.dumps({
     "frame_count": frame_count,
     "temporal": {"frames": frame_count, "flash_count": len(flash_frames),
                  "flash_candidates_s": flash_frames[:12], "cut_luma_deltas": cut_deltas,
+                 "fps": round(fps, 5), "sample_frames": target_indices,
+                 "audio_samples": len(wave_vals) if wave_vals is not None else 0,
+                 "onset_count": len(onsets_s),
+                 "cue_onsets": [{"cue_ms": cue, "nearest_mix_delta_ms":
+                     min((round(t*1000)-cue for t in onsets_s), key=abs, default=None)}
+                     for cue in cfg.get("cue_ms", [])],
+                 "audio_excerpt_s": min(8, round(len(wave_vals)/48000, 3))
+                     if audio_prev_out.is_file() and wave_vals is not None else 0,
+                 "shot_luma": [{"start": i, "samples": len(values),
+                                "median": round(float(np.median(values)), 4),
+                                "bright": round(float(np.percentile(values, 90)), 4)}
+                               for i, values in shot_luma.items() if values],
                  "peak_estimator": "4x_polyphase"},
     "duration_s": round(dur_s, 3),
     "mean_luma": round(float(np.mean(lumas)) if lumas else 0.0, 3),
@@ -413,6 +430,7 @@ def evaluate_rendered_video(
     ai_hub: AIProviderHub | None = None,
     beats_s: list[float] | None = None,
     cut_times_s_override: list[float] | None = None,
+    cue_ms: list[int] | None = None,
     multimodal_authorized: bool = True,
 ) -> EvaluationReport:
     """Run strict technical verification + dense 12-panel filmstrip & audio-synced editorial critique."""
@@ -442,6 +460,7 @@ def evaluate_rendered_video(
                 "sheet_path": str(sheet),
                 "audio_preview_wav": str(audio_prev),
                 "cut_times_s": cut_times_s,
+                "cue_ms": cue_ms or [],
                 "beats_s": beats_s or [],
             }
         ),
@@ -505,6 +524,10 @@ def evaluate_rendered_video(
             f"Measured QC Telemetry: duration={tech['duration_s']}s, luma={tech['mean_luma']}, "
             f"avg_motion={tech.get('avg_frame_motion_diff')}, LUFS={tech['integrated_lufs']}, peak={tech['true_peak_dbtp']} dBTP, frozen_gaps={tech['frozen_gaps_count']}.\n"
             f"Temporal evidence: {json.dumps(tech.get('temporal', {}))}. "
+            "The audio excerpt starts at zero. Never infer later dialogue fidelity from that excerpt. "
+            "A nearest mix onset could be speech or music. It does not identify the effect. "
+            "Assess continuity at measured cuts, overlay relevance to the story, and the visibility of action. "
+            "Do not infer animation fluidity from stills. "
             "Luma changes at cuts and possible flashes are cues to inspect, not proof of defects. "
             "Use the same 100 point rubric on every preview. Narrative and edit continuity 25, "
             "composition and typography 20, motion and VFX integration 20, timing and audio evidence 15, "
@@ -671,6 +694,26 @@ def apply_bounded_refinement(
             return plan, False
         updated.planning_notes.append(f"{fix} at {target:.0f} ms on shot {index+1}")
         return updated, True
+    if fix == "lift_exposure_and_lut" and plan.timed_dialogue and not eval_report.ai_artistic_critique_active:
+        # A low overall mean alone does not justify a global regrade. Protect
+        # fades to black and shots with bright sections. Try only the darkest
+        # qualifying interval and keep the shared LUT and dialogue untouched.
+        windows = eval_report.temporal.get("shot_luma", [])
+        if (not plan.shots or eval_report.temporal.get("fps") != 30
+                or [w["start"] for w in windows] != [round(s.in_ms*.03) for s in plan.shots]
+                or any(s.speed_factor != 1 or s.transition_in != "hard_cut" for s in plan.shots)
+                or any(a.out_ms != b.in_ms for a,b in zip(plan.shots, plan.shots[1:]))):
+            return plan, False
+        candidates = [(w["median"], i) for i, w in enumerate(windows)
+                      if w["samples"] >= 8 and .04 <= w["median"] < .22 and w["bright"] < .32
+                      and plan.shots[i].exposure_gain == 0]
+        if not candidates:
+            return plan, False
+        median, index = min(candidates)
+        shot = updated.shots[index]
+        shot.exposure_gain = round(min(.06, .24 - median), 4)
+        updated.planning_notes.append(f"Local exposure trial {shot.in_ms}-{shot.out_ms} ms, median {median}.")
+        return AutonomousProductionPlan.model_validate(updated.model_dump()), True
     if fix == "lift_exposure_and_lut":
         updated.color.lut_intensity = max(0.28, updated.color.lut_intensity - 0.12)
         updated.color.contrast_boost = max(1.00, updated.color.contrast_boost - 0.02)
@@ -827,7 +870,9 @@ def compare_candidates_editorial(
         and eval_b.black_frames_fraction <= eval_a.black_frames_fraction + 0.01
         and eval_b.frozen_gaps_count <= eval_a.frozen_gaps_count + 1
     )
-    comparable = (eval_a.evaluator_provider == eval_b.evaluator_provider
+    evidence_fields = ("frames", "fps", "sample_frames", "audio_samples", "audio_excerpt_s")
+    comparable = (all(eval_a.temporal.get(k) == eval_b.temporal.get(k) for k in evidence_fields)
+                  and eval_a.evaluator_provider == eval_b.evaluator_provider
                   and eval_a.rubric == eval_b.rubric
                   and eval_a.dimension_scores.keys() == eval_b.dimension_scores.keys()
                   and eval_a.ai_artistic_critique_active == eval_b.ai_artistic_critique_active)
@@ -836,7 +881,7 @@ def compare_candidates_editorial(
     better = (eval_b.overall_score > eval_a.overall_score if eval_a.ai_artistic_critique_active
               else technical_gain)
     select_b = bool(no_regression and original_sha != alternative_sha
-                    and (not eval_a.technical_passed or (comparable and better)))
+                    and comparable and (not eval_a.technical_passed or better))
     decision = "selected_refined_reedit" if select_b else "preserved_original_no_improvement"
     evidence = {
         "original_timeline_id": original_timeline_id,
