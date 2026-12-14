@@ -809,6 +809,9 @@ def execute_autonomous_plan(
             # One CFR grid before partitioning. Millisecond rounding of 1/30 s
             # must never advance the start of a shot by a source frame.
             first, stop = round(shot.in_ms*.03), round(shot.out_ms*.03)
+            if preserve_public_tail:
+                # Cover the final source sample, including the partial frame.
+                stop = (shot.out_ms * 30 + 999) // 1000
             # The approved WebM has a 43 ms video offset and a 624 ms
             # audio-only tail. Hold the endpoint within that measured budget.
             clock = (["fps=30:start_time=0", "tpad=stop_mode=clone:stop=20"]

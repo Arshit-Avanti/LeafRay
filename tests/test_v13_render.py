@@ -104,3 +104,26 @@ class Correction(unittest.TestCase):
         clip.cuts_ms.append(6500)
         with self.assertRaises(MatteRejected):
             choose_window(clip, 480)
+
+    def test_public_audio_tail_keeps_last_sample(self):
+        self.plan.shots = [ShotPlan(asset_id="a", role="hook", in_ms=0, out_ms=16067)]
+        clip = NS(start_frame=0, frame_count=483)
+        self.assertTrue(_continuous_dialogue(self.plan, [clip], cover_tail=True))
+        self.assertFalse(_continuous_dialogue(self.plan, [clip]))
+        clip.frame_count = 482
+        self.assertFalse(_continuous_dialogue(self.plan, [clip], cover_tail=True))
+
+    def test_quiet_mix_requires_headroom_and_comparable_evidence(self):
+        from leafray_worker.autonomous_bridge import _quiet_mix_gain
+        a = replace(self.report, technical_passed=False, integrated_lufs=-31.2,
+                    true_peak_dbtp=-17.2, temporal={"flash_count":0})
+        self.assertEqual(_quiet_mix_gain(a, self.plan), 12)
+        for invalid in (dict(true_peak_dbtp=-3), dict(ai_artistic_critique_active=True),
+                        dict(integrated_lufs=-70), dict(strict_decode_ok=False),
+                        dict(temporal={"flash_count":1})):
+            self.assertEqual(_quiet_mix_gain(replace(a, **invalid), self.plan), 0)
+        b = replace(a, technical_passed=True, integrated_lufs=-19.2, true_peak_dbtp=-5.2)
+        selected, _ = compare_candidates_editorial(
+            eval_a=a, eval_b=b, original_timeline_id="a", alternative_timeline_id="b",
+            original_sha="a", alternative_sha="b", trigger="measured_mix_gain")
+        self.assertTrue(selected)

@@ -29,11 +29,11 @@ async def compare(folder):
             raise ValueError("Source or export mismatch")
         effect = result["creative_evaluation"].get("subject_effect", {})
         start = int(effect.get("start_frame", 180))
-        frames = [30, start, start+15, start+29, 450]
-        if not 75 <= start < 445:
+        frames = [30, 60, start, start+15, start+29]
+        if not 75 <= start <= 446:
             raise ValueError("Invalid range")
         select = "+".join(f"eq(n\\,{i})" for i in sorted(set(frames)))
-        graph = ";".join(f"[{i}:v]fps=30:start_time=0,select='{select}',"
+        graph = ";".join(f"[{i}:v]fps=30:start_time=0,tpad=stop_mode=clone:stop=20,select='{select}',"
                          f"scale=512:288,setsar=1,setpts=N/(30*TB)[v{i}]" for i in (0,1))
         graph += ";[v0][v1]hstack=inputs=2:shortest=1,tile=1x5[out]"
         args = ["-v","error","-threads","2","-protocol_whitelist","fd","-f","matroska","-fd","3","-i","fd:",

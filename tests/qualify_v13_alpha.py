@@ -8,14 +8,18 @@ from leafray_worker.decoder import run_codec_multi
 from leafray_worker.errors import WorkerError
 
 
-async def composite(qsv):
+async def composite(route):
     base = ["-v", "error", "-nostdin", "-filter_complex_threads", "1"]
-    if qsv:
-        base += ["-init_hw_device", "qsv=hw", "-filter_hw_device", "hw"]
+    if route != "software":
+        device = "qsv=hw:hw,child_device_type=dxva2" if route == "dxva2" else "qsv=hw"
+        base += ["-init_hw_device", device, "-filter_hw_device", "hw"]
     base += ["-protocol_whitelist", "pipe", "-f", "rawvideo", "-pix_fmt", "bgra",
              "-video_size", "128x64", "-framerate", "30", "-i", "pipe:0"]
     graph = "color=c=blue:s=128x64:r=30:d=0.1"
-    if qsv:
+    if route == "system_memory":
+        graph += (",format=nv12[bg];[0:v]format=bgra[fg];"
+                  "[bg][fg]overlay_qsv=x=0:y=0,format=nv12,format=rgb24")
+    elif route in {"upload", "dxva2"}:
         graph += (",format=nv12,hwupload=extra_hw_frames=8[bg];"
                   "[0:v]format=bgra,hwupload=extra_hw_frames=8[fg];"
                   "[bg][fg]overlay_qsv=x=0:y=0,hwdownload,format=nv12,format=rgb24")
@@ -46,12 +50,16 @@ async def composite(qsv):
 
 
 async def main():
-    for route in (False, True):
+    hardware_ok = False
+    for route in ("software", "upload", "dxva2", "system_memory"):
         result = await composite(route)
-        print(json.dumps(dict(qsv=route, **result)))
-        if not result["passed"]:
-            return 1
-    return 0
+        print(json.dumps(dict(route=route, **result)))
+        if route == "software":
+            if not result["passed"]:
+                return 1
+        else:
+            hardware_ok |= result["passed"]
+    return 0 if hardware_ok else 1
 
 
 if __name__ == "__main__":

@@ -132,6 +132,8 @@ lumas = []
 flow_energy = []
 sampled_for_grid = {}
 total_est = int(vstream.frames or 0)
+if total_est <= 0 and vstream.duration:
+    total_est = round(float(vstream.duration * vstream.time_base) * float(vstream.average_rate or 30))
 if total_est <= 0 and container.duration:
     total_est = max(12, int(round(float(container.duration / av.time_base) * float(vstream.average_rate or 30))))
 
@@ -214,6 +216,8 @@ for frame in container.decode(video=0):
 dur_s = float(container.duration / av.time_base) if container.duration else (frame_count / float(vstream.average_rate or 30))
 container.close()
 
+# Container duration can include AAC padding beyond the last picture.
+target_indices = sorted(sampled_for_grid)
 # Assemble crisp 4x3 contact sheet + bottom audio/cut timeline bar
 tiles = [sampled_for_grid[k] for k in sorted(sampled_for_grid.keys())][:12]
 if tiles:
@@ -268,7 +272,8 @@ print(json.dumps({
                  "audio_samples": len(wave_vals) if wave_vals is not None else 0,
                  "onset_count": len(onsets_s),
                  "cue_onsets": [{"cue_ms": cue, "nearest_mix_delta_ms":
-                     min((round(t*1000)-cue for t in onsets_s), key=abs, default=None)}
+                     min((round(t*1000)-cue for t in onsets_s if abs(t*1000-cue) <= 250),
+                         key=abs, default=None)}
                      for cue in cfg.get("cue_ms", [])],
                  "audio_excerpt_s": min(8, round(len(wave_vals)/48000, 3))
                      if audio_prev_out.is_file() and wave_vals is not None else 0,

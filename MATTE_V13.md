@@ -10,4 +10,9 @@
 
 Repeat using [the V12 public fixture and environments](MATTE_V12.md). Run `-B -m unittest tests.test_v12_matte.MatteLimits tests.test_v13_matte.MatteWindows` under worker Python with `LEAFRAY_V12_MATTE=1`, then `-B -m unittest tests.test_v12_matte.MatteMath tests.test_v13_matte.MatteEdges` under AG02.
 
-**BLOCKED** A translated still establishes neither real human movement nor strand-level quality. No authorized moving-human clip was supplied. The Job Object does not block network or filesystem access. Leave unattended private-media processing and automatic Studio attachment disabled pending stronger isolation, authorized moving-shot validation and a verified frame-aligned plate path through the sandbox.
+**BLOCKED** A translated still establishes neither real human movement nor strand-level quality. This first probe preceded public clip authorization. See below. The Job Object does not block network or filesystem access. Unattended private-media processing remains disabled.
+
+
+## Public moving footage | 14 December
+
+**VERIFIED** [Overhead Kettlebell Squat](https://commons.wikimedia.org/wiki/File:Overhead_Kettlebell_Squat.webm), Cavemantraining, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). See [the source pin and output records](HANDOVER_V13.md). The first test omitted the timestamp reset after trimming, repeated one image and gave invalid motion evidence. The corrected 6.000–7.000 s original-clock probe used the pinned AppContainer decoder with fps=30, trim=start_frame=180, setpts=PTS-STARTPTS, scale=384:216 and 30 RGB24 frames. Thirty distinct masks, minimum aligned IoU 0.89437, 377.8 ms model time, 6.636 s elapsed, 92,946,432 bytes peak job commit. The Studio path instead measures a window on the graded stem, rejects static masks or a nearby cut and generates an outer amber rim at full resolution using inherited descriptors. The light is below title graphics. No hair accuracy or universal action tracking claim.

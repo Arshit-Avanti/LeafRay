@@ -156,6 +156,17 @@ def _verify_asset_hashes(
     return verified
 
 
+def _quiet_mix_gain(report, plan):
+    """Try a measured level correction only on a clean, offline, locked timeline."""
+    if (not plan.timed_dialogue or report.ai_artistic_critique_active or report.technical_passed
+            or not report.strict_decode_ok or report.temporal.get("flash_count") != 0
+            or not -50 < report.integrated_lufs < -22 or not -60 < report.true_peak_dbtp < -2
+            or report.black_frames_fraction >= .08):
+        return 0.
+    gain = round(min(12., -18 - report.integrated_lufs, -2 - report.true_peak_dbtp), 2)
+    return gain if report.integrated_lufs + gain >= -22 else 0.
+
+
 def _public_subject(payload):
     from .subject_light import PUBLIC_SHA
     return (os.environ.get("LEAFRAY_PUBLIC_MATTE") == "1"
@@ -165,17 +176,19 @@ def _public_subject(payload):
             and list(payload.source_hashes.values()) == [PUBLIC_SHA])
 
 
-def _continuous_dialogue(plan, base_clips):
+def _continuous_dialogue(plan, base_clips, *, cover_tail=False):
     """A master split only for visual treatments needs no audio edit points."""
     if not plan.timed_dialogue or len(plan.shots) != len(base_clips) or not plan.shots:
         return False
     cursor = 0
     for shot, clip in zip(plan.shots, base_clips):
+        end = ((shot.out_ms * FPS + 999) // 1000 if cover_tail and shot is plan.shots[-1]
+               else round(shot.out_ms*.03))
         if (shot.asset_id != plan.shots[0].asset_id or shot.speed_factor != 1
                 or shot.audio_bridge != "none" or shot.transition_in != "hard_cut"
                 or shot.transition_ms or shot.in_ms != cursor
                 or clip.start_frame != round(cursor*.03)
-                or clip.start_frame + clip.frame_count != round(shot.out_ms*.03)):
+                or clip.start_frame + clip.frame_count != end):
             return False
         cursor = shot.out_ms
     return True
@@ -239,6 +252,19 @@ async def _materialize_plan_timeline(
             plate_imports.append((plate, prec))
             _check_not_cancelled(ctx)
 
+    if _public_subject(payload):
+        from .subject_light import choose_window, MatteRejected
+        from leafray_stack.autonomous.multi_engine_executor import PreparedSfxCue, _resolve_sfx_map
+        sweep = _resolve_sfx_map(catalog).get("whoosh")
+        if sweep and len(artifacts.sfx_cues) < 6:
+            try:
+                at = choose_window(intel.clips[0], round(imported_clips[0][0].duration_ms*.03))
+            except MatteRejected:
+                pass
+            else:
+                artifacts.sfx_cues.append(PreparedSfxCue(
+                    "sfx-action", "whoosh", sweep, _ms_from_frames(at), 900, .19,
+                    "Short sweep into the observed motion peak"))
     sfx_asset_cache: dict[str, dict[str, Any]] = {}
     for cue in artifacts.sfx_cues[:6]:
         p_str = str(cue.audio_path)
@@ -306,7 +332,7 @@ async def _materialize_plan_timeline(
     components_exec_log: list[dict[str, Any]] = []
 
     subject_effect = None
-    if plan.timed_dialogue and not _continuous_dialogue(plan, base_clips):
+    if plan.timed_dialogue and not _continuous_dialogue(plan, base_clips, cover_tail=_public_subject(payload)):
         raise WorkerError(WorkerFailure.TASK_FAILED)
     if _public_subject(payload) and len(imported_clips) == 1:
         from .subject_light import choose_window, illuminate, MatteRejected, COUNT
@@ -638,6 +664,7 @@ async def _materialize_plan_timeline(
         actor=AI_AUTONOMOUS_POLICY,
     )
     meta_bundle = {
+        "spec": spec,
         "subject_effect": subject_effect,
         "artifacts": artifacts,
         "timeline": timeline,
@@ -968,6 +995,9 @@ async def run_autonomous_production(
     cache_report = None
 
     plan_b, should_refine = apply_bounded_refinement(plan_a, eval_a, footage_report=intel)
+    level_gain = _quiet_mix_gain(eval_a, plan_a) if not should_refine and not online else 0.
+    if level_gain:
+        plan_b, should_refine = plan_a, True
     elapsed = time.monotonic() - t0
     preview_cost = time.monotonic() - preview_started
     if should_refine and eval_a.ai_artistic_critique_active and isinstance(ai_hub, ProductionCreativeRouter):
@@ -983,28 +1013,42 @@ async def run_autonomous_production(
         await ctx.report_progress(0.68, "refining_preview:re_edit")
         try:
             correction_start = time.monotonic()
-            tl_b, bundle_b = await _materialize_plan_timeline(
-                ctx=ctx,
-                timelines=timelines,
-                timeline_id=alternative_timeline_id,
-                tag="cand_b",
-                plan=plan_b,
-                intel=intel,
-                catalog=catalog,
-                payload=payload,
-                source_assets=verified_inputs,
-                evidence=evidence,
-                mode=mode,
-                ai_hub=ai_hub,
-                reuse_plates=bundle_a["artifacts"].motion_plates,
-                reuse_segments=bundle_a["artifacts"].prepared_clips,
-            )
-            segments = bundle_b["artifacts"].prepared_clips
-            cache_report = {
-                "hits": [s.shot_index for s in segments if "reused_verified_segment" in s.effects_applied],
-                "rendered": [s.shot_index for s in segments if "reused_verified_segment" not in s.effects_applied],
-                "materialize_s": round(time.monotonic() - correction_start, 3),
-            }
+            if level_gain:
+                # Reuse the already imported project assets. Both previews are
+                # independently rendered and verified against their pinned spec.
+                data = bundle_a["spec"].model_dump(mode="json")
+                data["output"]["master_gain_db"] = level_gain
+                spec_b = CompositionSpec.model_validate(data)
+                tl_b = timelines.create_timeline(
+                    project_id=ctx.project_id, name="Measured mix correction", composition=spec_b,
+                    timeline_id=alternative_timeline_id, actor=AI_AUTONOMOUS_POLICY)
+                bundle_b = dict(bundle_a, timeline=tl_b, spec=spec_b)
+                cache_report = {"hits": list(range(len(plan_a.shots))), "rendered": [],
+                                "master_gain_db": level_gain, "reuse": "pinned_timeline_assets",
+                                "materialize_s": round(time.monotonic()-correction_start, 3)}
+            else:
+                tl_b, bundle_b = await _materialize_plan_timeline(
+                    ctx=ctx,
+                    timelines=timelines,
+                    timeline_id=alternative_timeline_id,
+                    tag="cand_b",
+                    plan=plan_b,
+                    intel=intel,
+                    catalog=catalog,
+                    payload=payload,
+                    source_assets=verified_inputs,
+                    evidence=evidence,
+                    mode=mode,
+                    ai_hub=ai_hub,
+                    reuse_plates=bundle_a["artifacts"].motion_plates,
+                    reuse_segments=bundle_a["artifacts"].prepared_clips,
+                )
+                segments = bundle_b["artifacts"].prepared_clips
+                cache_report = {
+                    "hits": [s.shot_index for s in segments if "reused_verified_segment" in s.effects_applied],
+                    "rendered": [s.shot_index for s in segments if "reused_verified_segment" not in s.effects_applied],
+                    "materialize_s": round(time.monotonic() - correction_start, 3),
+                }
             preview_b = await ctx.media_store.render_timeline(
                 replace(ctx, report_progress=preview_progress),
                 alternative_timeline_id,
@@ -1033,7 +1077,7 @@ async def run_autonomous_production(
                 alternative_timeline_id=alternative_timeline_id,
                 original_sha=preview_a["sha256"],
                 alternative_sha=preview_b["sha256"],
-                trigger=eval_a.recommended_refinement,
+                trigger="measured_mix_gain" if level_gain else eval_a.recommended_refinement,
             )
             if refinement_evidence["comparable_reviews"]:
                 cand_b_score = eval_b.overall_score

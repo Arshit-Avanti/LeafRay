@@ -36,7 +36,7 @@ def choose_window(clip, frames):
         clip.samples, key=lambda s: s["motion"], reverse=True))]
     for ms in targets:
         start = round(ms*.03) - COUNT//2
-        if (start >= 75 and start+COUNT < frames-6
+        if (start >= 75 and start+COUNT < frames-21
                 and all(not start-3 <= cut < start+COUNT+3 for cut in cuts)):
             return start
     raise MatteRejected("NO_WINDOW")
