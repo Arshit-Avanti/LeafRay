@@ -64,3 +64,7 @@ Open questions and owners are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Test order 
 ## CX-01 · 2026-12-08
 
 The desktop submits one production graph to the current worker. Existing analysis jobs provide cacheable evidence. The render root persists a deterministic first timeline revision and previews that revision with the same source clock before final rendering. A single preview simplification can remove optional dissolves and the intro graphic while retaining the original timeline. The renderer verifies the exact revision and output before publishing. The local workflow runs without external inference. Operator-approved, zero-cost advice uses a closed JSON format. [Implementation and handoff](CX01_REPORT.md)
+
+## V13 · 14 December 2026
+
+**VERIFIED** Keep content-addressed video reuse within the current job, compose transitions afresh and preserve a continuous audio clock. Reuse pinned project assets for mix-only candidates. Keep QSV encoding and software alpha after three failed overlay routes. Restrict experimental automatic matte processing to the exact approved public hash with external review off. [Evidence](HANDOVER_V13.md)

@@ -26,3 +26,7 @@
 | Semantic recognition, transcription, animated captions and HyperFrames | BLOCKED or MISSING. See the integration dependencies. |
 
 [Implementation and handoff](CX01_REPORT.md)
+
+## V13 · 14 December 2026
+
+**VERIFIED** Localized picture correction, measured mix correction, synchronized foreground rim on one authorized moving-human fixture, and offline Studio Create. **UNVERIFIED** Cross-project reuse, general person isolation and professional creative acceptance. [Scope and evidence](HANDOVER_V13.md)

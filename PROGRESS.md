@@ -73,3 +73,7 @@ Stage 00-B reviewed documentation, tested ignore rules, verified the proposed D:
 ## V12 checkpoint
 
 **VERIFIED** Local Whisper to Studio Create, compact spoken metrics, metallic price, two separate VFX renders, full-preview continuity checks and bounded technical correction. Latest 43 s synthetic export took 661.5 s. 38 distinct regression checks passed across two environments. **PARTIAL** MediaPipe portrait isolation and rim light. **BLOCKED** Representative creative acceptance, Qwen memory admission and independent review. See [V12 handover](HANDOVER_V12.md).
+
+## V13 · 14 December 2026
+
+**VERIFIED** Same 43 s Studio fixture 555.2 s vs 661.5 s. Ten of eleven picture stems reused. Public exercise footage through offline Create, accepted MediaPipe rim, two technical reviews and a selected mix correction. 59 targeted checks passed. **BLOCKED** Professional acceptance, independent hosted review and Qwen Vulkan performance. [V13 handover and public attribution](HANDOVER_V13.md)
