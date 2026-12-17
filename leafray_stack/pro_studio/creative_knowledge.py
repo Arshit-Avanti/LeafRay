@@ -8,11 +8,13 @@ forcing any fixed template or predetermined technology combination.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 from pathlib import Path
 from typing import Any
 
 MANIFEST_PATH = Path(__file__).resolve().parents[1] / "manifests" / "creative_repos_integration.json"
+CREATIVE_RULES_DIR = Path(__file__).resolve().with_name("creative_rules")
 
 # 1. Leonxlnx/cinetic — 16 Narrative Film Concepts & Grammar
 CINETIC_CONCEPTS: dict[str, str] = {
@@ -123,13 +125,58 @@ def load_integration_manifest() -> dict[str, Any]:
     return {"repositories": []}
 
 
+@lru_cache(maxsize=4)
+def load_curated_creative_rules(template_id: str = "") -> dict[str, Any]:
+    """Load curated shotcraft palettes, OpenMotion directives, and motion-design rules."""
+    rules: dict[str, Any] = {
+        "sources": [],
+        "palettes": {},
+        "guidelines": [],
+    }
+    if not CREATIVE_RULES_DIR.is_dir():
+        return rules
+    pal_file = CREATIVE_RULES_DIR / "video-shotcraft" / "palettes.json"
+    if pal_file.is_file():
+        try:
+            rules["palettes"] = json.loads(pal_file.read_text(encoding="utf-8"))
+            rules["sources"].append("video-shotcraft")
+        except Exception:
+            pass
+    doc_candidates = [
+        ("video-shotcraft", CREATIVE_RULES_DIR / "video-shotcraft" / "THEMES.md"),
+        ("openmotion", CREATIVE_RULES_DIR / "openmotion" / "motion-director.md"),
+        ("openmotion", CREATIVE_RULES_DIR / "openmotion" / "motion-md.md"),
+        ("motion-design-skills", CREATIVE_RULES_DIR / "motion-design-skills" / "motion-art-direction.md"),
+        ("motion-design-skills", CREATIVE_RULES_DIR / "motion-design-skills" / "shot-composition.md"),
+        ("motion-design-skills", CREATIVE_RULES_DIR / "motion-design-skills" / "beat-sync-editing.md"),
+    ]
+    for source_name, path in doc_candidates:
+        if path.is_file():
+            if source_name not in rules["sources"]:
+                rules["sources"].append(source_name)
+            lines = [
+                ln.strip() for ln in path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                if ln.strip().startswith(("#", "-", "*")) and 10 <= len(ln.strip()) <= 140
+            ]
+            if lines:
+                rules["guidelines"].extend(lines[:4])
+    if template_id:
+        rules["template_id"] = template_id
+    rules["guidelines"] = rules["guidelines"][:18]
+    return rules
+
+
 def summarize_capabilities_for_director(*, compact: bool = False) -> str:
     """Prompt summary so Qwen Creative Director knows available capabilities without bloating context."""
+    curated = load_curated_creative_rules()
     if compact:
-        return ", ".join(CAPABILITY_CATALOG.keys())
+        base = ", ".join(CAPABILITY_CATALOG.keys())
+        return f"{base}; curated_rules={','.join(curated.get('sources') or [])}"
     lines = []
     for cid, meta in CAPABILITY_CATALOG.items():
         lines.append(f"- {cid} ({meta['repo']}): {meta['when']}")
+    if curated.get("guidelines"):
+        lines.append("Curated Motion Craft Rules: " + " | ".join(curated["guidelines"][:6]))
     return "\n".join(lines)
 
 

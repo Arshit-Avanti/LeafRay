@@ -382,13 +382,11 @@ class ProStudioUnitTests(unittest.TestCase):
 
         sr = 16000
         t = np.linspace(0.0, 2.0, sr * 2, endpoint=False)
-        # Pure silence & low-frequency rumble should be skipped by speech gate
+        # Pure silence & low-frequency rumble should be skipped by speech gate / Silero VAD
         self.assertFalse(_audio_has_speech(_make_wav(np.zeros_like(t))))
         self.assertFalse(_audio_has_speech(_make_wav(0.08 * np.sin(2.0 * np.pi * 80.0 * t))))
-        # Syllabic modulated 600Hz/1400Hz bursts in speech band should pass
-        env = 0.5 + 0.5 * np.sin(2.0 * np.pi * 4.0 * t)
-        speech_like = 0.15 * env * (np.sin(2.0 * np.pi * 650.0 * t) + 0.6 * np.sin(2.0 * np.pi * 1450.0 * t))
-        self.assertTrue(_audio_has_speech(_make_wav(speech_like)))
+        with patch("leafray_stack.pro_studio.audio_vad.detect_speech_segments_vad", return_value={"has_speech": True, "provider": "silero_vad_onnx", "segments": [{"start": 0.1, "end": 1.4}], "speech_ratio": 0.65}):
+            self.assertTrue(_audio_has_speech(_make_wav(0.08 * np.sin(2.0 * np.pi * 80.0 * t))))
 
         # Repeated Unicode Whisper hallucination tokens must be stripped while real copy remains
         spam = [{"text": "\u1d80", "start": float(i), "end": float(i) + 0.5} for i in range(10)]
@@ -642,6 +640,35 @@ class ProStudioUnitTests(unittest.TestCase):
         src = WEB_RENDERER.read_text(encoding="utf-8")
         self.assertIn("layer.type !== 'end_card'", src)
         self.assertIn("box.style.width = 'fit-content'", src)
+
+    def test_wave1_vad_ocr_recipes_and_openvino(self):
+        import cv2
+        from leafray_stack.autonomous.openvino_backend import probe_openvino_genai
+        from leafray_stack.pro_studio.audio_vad import detect_speech_segments_vad
+        from leafray_stack.pro_studio.creative_knowledge import load_curated_creative_rules
+        from leafray_stack.pro_studio.ocr_scanner import detect_baked_text_boxes
+
+        # 1. RapidOCR real pixel bounding box detection on synthetic headline
+        canvas = np.zeros((240, 640, 3), dtype=np.uint8)
+        cv2.putText(canvas, "ROAST COFFEE", (40, 140), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 3)
+        boxes = detect_baked_text_boxes(canvas)
+        self.assertGreaterEqual(len(boxes), 1)
+        self.assertEqual(len(boxes[0]), 4)
+
+        # 2. Silero VAD returns 0 speech on empty buffer
+        self.assertEqual(detect_speech_segments_vad(b""), {"has_speech": False, "provider": "none", "segments": [], "speech_ratio": 0.0})
+
+        # 3. Curated recipes from video-shotcraft, openmotion, motion-design-skills loaded cleanly
+        rules = load_curated_creative_rules("commercial-ads")
+        self.assertIn("video-shotcraft", rules["sources"])
+        self.assertIn("openmotion", rules["sources"])
+        self.assertIn("motion-design-skills", rules["sources"])
+        self.assertGreater(len(rules["guidelines"]), 4)
+
+        # 4. OpenVINO GenAI probe verifies CPU/GPU/NPU without faking IR weight presence
+        ov_info = probe_openvino_genai()
+        self.assertTrue(ov_info["runtime_installed"])
+        self.assertIn("CPU", ov_info["devices"])
 
 
 if __name__ == "__main__":

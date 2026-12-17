@@ -132,37 +132,10 @@ def _extract_pcm16_16k(path: Path, max_s: float = 115.0) -> bytes:
 def _audio_has_speech(pcm_wav: bytes) -> bool:
     if not pcm_wav:
         return False
-    import numpy as np
+    from .audio_vad import detect_speech_segments_vad
 
-    with wave.open(io.BytesIO(pcm_wav)) as w:
-        raw = w.readframes(w.getnframes())
-    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    if len(samples) < 8000:
-        return False
-    rms = float(np.sqrt(np.mean(samples ** 2)))
-    if rms <= 0.010:
-        return False
-    # Check speech-band energy (300-3400 Hz) to skip non-speech hum or sub-bass beds
-    chunk = samples[:min(len(samples), 16000 * 12)]
-    win = np.hanning(len(chunk)).astype(np.float32)
-    spec = np.abs(np.fft.rfft(chunk * win)) ** 2
-    freqs = np.fft.rfftfreq(len(chunk), d=1.0 / 16000.0)
-    total_e = float(np.sum(spec))
-    if total_e <= 1e-9:
-        return False
-    speech_e = float(np.sum(spec[(freqs >= 280.0) & (freqs <= 3600.0)]))
-    speech_ratio = speech_e / total_e
-    if speech_ratio < 0.24:
-        return False
-    # Check syllabic energy modulation across 50ms windows to filter steady room-tone/music drone
-    n_win = len(chunk) // 800
-    if n_win >= 8 and rms < 0.035:
-        frames = chunk[:n_win * 800].reshape(n_win, 800)
-        f_rms = np.sqrt(np.mean(frames * frames, axis=1))
-        mod = float(np.percentile(f_rms, 90)) / max(1e-5, float(np.percentile(f_rms, 15)))
-        if mod < 1.65 and speech_ratio < 0.45:
-            return False
-    return True
+    res = detect_speech_segments_vad(pcm_wav, unload_after=False)
+    return bool(res.get("has_speech"))
 
 
 def _filter_hallucinated_words(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -584,6 +557,12 @@ def scout_sources(
             pose_tr.close()
         if face_tr:
             face_tr.close()
+        try:
+            from .audio_vad import unload_vad_model
+
+            unload_vad_model()
+        except Exception:
+            pass
 
     if stats_out is not None:
         stats_out.update(stats)

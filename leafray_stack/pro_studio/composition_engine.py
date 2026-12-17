@@ -505,7 +505,11 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
                 fallback_zone_boxes = []
                 middle = read_at(mid)
                 if middle is not None:
-                    fallback_zone_boxes = occupancy_boxes(cv2.cvtColor(middle, cv2.COLOR_BGR2GRAY))
+                    from .ocr_scanner import detect_baked_text_boxes
+
+                    fallback_zone_boxes = detect_baked_text_boxes(middle) + occupancy_boxes(
+                        cv2.cvtColor(middle, cv2.COLOR_BGR2GRAY)
+                    )
                 reserved = [caption_box] if any(a < end and start < b for a, b in caption_spans) else []
                 zone, rect = choose_overlay_zone("top_left", fallback_zone_boxes + reserved, w, h,
                                                  vertical_inset=bar_height / h + 0.012)
@@ -535,7 +539,10 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
                 if fraction == 0.50:
                     middle = frame
                 if frame is not None:
+                    from .ocr_scanner import detect_baked_text_boxes
+
                     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                    occupancy.extend(detect_baked_text_boxes(frame))
                     occupancy.extend(occupancy_boxes(gray))
             reserved = [caption_box] if any(a < end and start < b for a, b in caption_spans) else []
             zone, rect = choose_overlay_zone(content.get("preferred_zone"), occupancy + reserved, w, h,
@@ -572,6 +579,12 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
                 result.update(box=rect, contrast=contrast)
             diagnostics.append(result)
         kept.append({**layer, "content": content})
+    try:
+        from .ocr_scanner import unload_ocr_engine
+
+        unload_ocr_engine()
+    except Exception:
+        pass
     return kept, diagnostics
 
 
