@@ -918,6 +918,9 @@ async def _run_pro_studio_in_worker(
 ) -> dict[str, Any]:
     """Execute the full 9-step autonomous Pro Studio workflow via PY_ENV_PYTHON and publish through worker."""
     from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS
+    from .production_telemetry import ProductionTelemetry
+
+    ctx.production_telemetry = telemetry = ProductionTelemetry()
 
     await ctx.report_progress(0.10, "footage_analysis:ai_vision")
     studio_dir = ctx.temp_dir / "pro_studio"
@@ -949,6 +952,7 @@ async def _run_pro_studio_in_worker(
         stderr=asyncio.subprocess.PIPE,
         **SAFE_SUBPROCESS_KWARGS,
     )
+    ctx.register_process(proc)
     proj_log_dir = ctx.media_store.project(ctx.project_id) / "outputs" / "logs"
     proj_log_dir.mkdir(parents=True, exist_ok=True)
     worker_log_path = proj_log_dir / f"{ctx.job_id}_worker.log"
@@ -989,17 +993,23 @@ async def _run_pro_studio_in_worker(
                 break
             line = line_b.decode("utf-8", errors="replace").strip()
             _append_log("[stdout] ", line)
-            if "Steps 1-3" in line:
+            progress_prefix = f"[ProStudio] {ctx.job_id}: "
+            step = line[len(progress_prefix):] if line.startswith(progress_prefix) else ""
+            if step.startswith("Steps 1-3 "):
                 cur_prog, cur_stage = 0.16, "footage_analysis:Understanding footage & Qwen Vision"
-            elif "Steps 4-5" in line:
+            elif step.startswith("Steps 4-5 "):
+                telemetry.advance(1)
                 cur_prog, cur_stage = 0.30, "creative_direction:AI Creative Director planning"
-            elif "Step 6" in line:
+            elif step.startswith("Step 6 "):
+                telemetry.advance(2)
                 cur_prog, cur_stage = 0.45, "rendering_preview:Rendering initial version (v1)"
-            elif "Step 7" in line:
+            elif step.startswith("Step 7 "):
+                telemetry.advance(3)
                 cur_prog, cur_stage = 0.62, "refining_preview:AI Vision Critic reviewing v1"
-            elif "Step 8 " in line:
+            elif step.startswith("Step 8 "):
                 cur_prog, cur_stage = 0.72, "creative_direction:AI designing creative improvements (v2)"
-            elif "Step 8b" in line:
+            elif step.startswith("Step 8b "):
+                telemetry.advance(4)
                 cur_prog, cur_stage = 0.80, "rendering:Rendering improved final version (v2)"
             await ctx.report_progress(cur_prog, cur_stage)
         except asyncio.TimeoutError:
@@ -1152,7 +1162,23 @@ async def _run_pro_studio_in_worker(
             "peak_dbtp": critic_v2["true_peak_dbtp"],
             "applied_gain_db": 0.0,
         },
-        production_execution={"policy_version": AI_AUTONOMOUS_POLICY, "engines_executed": engines, "pro_studio_report": str(rep_path)},
+        production_execution={
+            "policy_version": AI_AUTONOMOUS_POLICY,
+            "engines_executed": engines,
+            "pro_studio_report": str(preserved_report),
+            "render_passes": {
+                phase: {
+                    key: metrics[key] for key in (
+                        "encoder", "encoder_preset", "hardware_fallback", "segment_cache", "active_frames"
+                    )
+                    if key in metrics
+                }
+                for phase, metrics in (
+                    ("initial", report["initial_production"]["render_metrics"]),
+                    ("final", report["final_production"]["render_metrics"]),
+                )
+            },
+        },
         ai_acceptance=acceptance,
         ai_creative_evaluation=creative_eval,
     )

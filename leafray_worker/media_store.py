@@ -854,6 +854,12 @@ class MediaStore:
         on_progress=None,
         stats: dict[str, Any] | None = None,
     ) -> None:
+        from .studio_segments import qsv_runtime_error
+
+        def note_qsv_error(line: bytes) -> None:
+            if stats is not None and qsv_runtime_error(line):
+                stats["qsv_error_reported"] = True
+
         await run_codec_multi(
             "ffmpeg",
             plan.ffmpeg_args,
@@ -868,6 +874,7 @@ class MediaStore:
             on_progress=on_progress,
             use_stdin_for_single=False,
             stats=stats,
+            on_stderr_line=note_qsv_error if plan.encoder == "h264_qsv" else None,
         )
 
     async def render_timeline(
@@ -1018,6 +1025,8 @@ class MediaStore:
             except WorkerError as exc:
                 if encoder != "h264_qsv" or exc.failure != WorkerFailure.TASK_FAILED:
                     raise
+                if ctx.production_telemetry is not None and not run_stats.get("qsv_error_reported"):
+                    raise
                 hardware_fallback = True
                 await ctx.report_progress(0.4, "hardware_encode_failed_cpu_retry")
                 dest.seek(0)
@@ -1123,6 +1132,9 @@ class MediaStore:
                     }
             if production_execution is not None:
                 result["executed_program"] = production_execution
+            if ctx.production_telemetry is not None:
+                result["encoder_preset"] = plan.ffmpeg_args[plan.ffmpeg_args.index("-preset") + 1]
+                result["stage_telemetry"] = ctx.production_telemetry.snapshot()
             from .production_runtime import current_production_audit
 
             production_audit = current_production_audit()
@@ -1155,7 +1167,7 @@ class MediaStore:
                 )
         return result
 
-    def reconcile(self, scheduler, job_id: str) -> None:
+    def reconcile(self, scheduler, job_id: str, *, telemetry=None) -> None:
         with self.db.read_connection() as conn:
             row = conn.execute(
             "SELECT e.*,j.project_id,j.attempt_count,j.task_type,j.payload_json FROM export_intents e "
@@ -1239,6 +1251,12 @@ class MediaStore:
                     conn.execute("UPDATE export_intents SET state='published' WHERE job_id=?", (job_id,))
                     if candidate == stage:
                         rename_new(file, final)
+                    if telemetry is not None:
+                        result["stage_telemetry"] = telemetry.snapshot(published=True)
+                        conn.execute("UPDATE jobs SET result_json=? WHERE job_id=?",
+                                     (json.dumps(result), job_id))
+                        conn.execute("UPDATE export_intents SET result_json=? WHERE job_id=?",
+                                     (json.dumps(result), job_id))
                 audit_event("job_succeeded")
             except (WorkerError, OSError, pywintypes.error) as exc:
                 if isinstance(exc, WorkerError) and exc.failure != WorkerFailure.DENIED:

@@ -71,6 +71,7 @@ class TaskContext:
     analysis_store: AnalysisStore
     ffprobe_path: str | None = shutil.which("ffprobe")
     ffmpeg_path: str | None = shutil.which("ffmpeg")
+    production_telemetry: Any = None
 
 
 @dataclass(frozen=True)

@@ -857,7 +857,8 @@ def compile_composition(
         "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", encoder, "-threads:v", "2",
         "-pix_fmt", "nv12" if encoder == "h264_qsv" else "yuv420p",
         *output_color,
-        "-preset", "veryfast", "-b:v", "1500k" if mode == "preview" else "6M",
+        "-preset", "medium" if encoder == "h264_qsv" else "veryfast",
+        "-b:v", "1500k" if mode == "preview" else "6M",
         "-g", str(round(2 * fr.value)), "-c:a", "aac", "-b:a", "128k" if mode == "preview" else "192k",
         "-t", duration, "-movflags", "+frag_keyframe+delay_moov+default_base_moof", "-f", "mp4", "pipe:1",
     ])
