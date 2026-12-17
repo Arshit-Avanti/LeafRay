@@ -95,7 +95,7 @@ class ProductionAcceptance(CompositionModel):
     functionality: Literal["validated_for_run"] = "validated_for_run"
     technical: Literal["valid_preview", "valid_production"]
     intelligence: Literal["degraded_local", "provided_program", "ai_driven"]
-    creative: Literal["pending", "passed"] = "pending"
+    creative: Literal["pending", "passed", "rejected_weak"] = "pending"
     operator_acceptance: Literal["pending_operator_review", "accepted", "rejected"] = Field(
         default="pending_operator_review"
     )

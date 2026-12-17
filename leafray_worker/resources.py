@@ -9,8 +9,8 @@ import threading
 from .errors import WorkerError, WorkerFailure
 
 
-def available_memory_bytes() -> int:
-    """Query currently available physical RAM in bytes on Windows (or fallback)."""
+def _memory_status() -> tuple[int, int]:
+    """Query currently available (physical_ram_bytes, commit_pagefile_bytes) on Windows."""
     if os.name == "nt":
         import ctypes
 
@@ -30,8 +30,18 @@ def available_memory_bytes() -> int:
         stat = MEMORYSTATUSEX()
         stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
-            return int(stat.ullAvailPhys)
-    return 4 * 1024 * 1024 * 1024
+            return int(stat.ullAvailPhys), int(stat.ullAvailPageFile)
+    return 4 * 1024 * 1024 * 1024, 8 * 1024 * 1024 * 1024
+
+
+def available_memory_bytes() -> int:
+    """Query currently available physical RAM in bytes on Windows (or fallback)."""
+    return _memory_status()[0]
+
+
+def available_commit_bytes() -> int:
+    """Query currently available Windows commit headroom in bytes."""
+    return _memory_status()[1]
 
 
 @dataclass(frozen=True)

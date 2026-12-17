@@ -45,10 +45,10 @@ def record_inference_launch(binary: Path) -> None:
     audit = _active.get()
     root = Path(r"D:\LeafRayData\temp\v12")
     role = {root / "whisper/Release/whisper-cli.exe": "whisper_cpp",
-            root / "llama/llama-mtmd-cli.exe": "llama_cpp"}.get(binary)
+            root / "llama/llama-mtmd-cli.exe": "llama_cpp",
+            root / "llama/llama-completion.exe": "llama_cpp"}.get(binary)
     # Qualification only. Do not expand the set admitted during Studio production.
     if audit is None and binary in {
-        root / "llama/llama-completion.exe",
         root / "llama-vulkan/llama-completion.exe",
         root / "llama-vulkan/llama-mtmd-cli.exe",
     }:

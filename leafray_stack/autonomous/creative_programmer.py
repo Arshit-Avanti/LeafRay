@@ -287,17 +287,18 @@ def _synthesize_fallback_html(spec: CreativeAuthorSpec) -> tuple[str, str]:
     body = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8" />
 <style>
+  @font-face {{ font-family: 'BarlowCondensed'; src: url('./vendor/fonts/BarlowCondensed-ExtraBoldItalic.ttf') format('truetype'); }}
   @font-face {{ font-family: 'Syne'; src: url('./vendor/fonts/Syne-Variable.ttf') format('truetype'); font-weight: 400 800; }}
   @font-face {{ font-family: 'Inter'; src: url('./vendor/fonts/Inter-Variable.ttf') format('truetype'); }}
   @font-face {{ font-family: 'JetBrains Mono'; src: url('./vendor/fonts/JetBrainsMono-Variable.ttf') format('truetype'); }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body, #root {{ width: {w}px; height: {h}px; background: transparent; overflow: hidden; font-family: 'Inter', sans-serif; }}
-  .stage {{ position: absolute; inset: 0; display: flex; align-items: {items}; justify-content: {justify}; padding: 68px 84px; }}
-  .plate {{ padding: 18px 26px; border-left: 3px solid {accent}; background: linear-gradient(95deg, rgba(12,15,20,0.72), rgba(12,15,20,0.68)); max-width: {int(w * 0.62)}px; }}
-  .eyebrow {{ font-family: 'JetBrains Mono', monospace; font-size: 13px; letter-spacing: 0.22em; color: {accent}; text-transform: uppercase; }}
-  .headline {{ font-family: 'Syne', sans-serif; font-weight: 700; font-size: {62 if not is_portrait else 46}px; color: #FAF8F4; line-height: 1.06; margin-top: 4px; }}
-  .subline {{ font-size: 16px; color: rgba(250,248,244,0.85); margin-top: 6px; }}
-  .rule {{ width: 180px; height: 2px; margin-top: 10px; background: {accent}; transform-origin: left center; }}
+  .stage {{ position: absolute; inset: 0; display: flex; align-items: {items}; justify-content: {justify}; padding: 56px 76px; }}
+  .plate {{ padding: 16px 24px; border-left: 3px solid {accent}; border-top: 1px solid rgba(255,255,255,0.12); background: linear-gradient(95deg, rgba(10,13,18,0.82), rgba(10,13,18,0.48)); backdrop-filter: blur(8px); border-radius: 3px; box-shadow: 0 14px 36px rgba(0,0,0,0.42); max-width: {int(w * 0.56)}px; }}
+  .eyebrow {{ font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.24em; color: {accent}; text-transform: uppercase; }}
+  .headline {{ font-family: 'BarlowCondensed', 'Syne', sans-serif; font-weight: 700; font-size: {64 if not is_portrait else 48}px; letter-spacing: 0.03em; color: #FAF8F4; line-height: 1.02; margin-top: 4px; text-shadow: 0 3px 14px rgba(0,0,0,0.55); }}
+  .subline {{ font-size: 15px; color: rgba(250,248,244,0.88); margin-top: 6px; }}
+  .rule {{ width: 160px; height: 2px; margin-top: 9px; background: {accent}; transform-origin: left center; }}
 </style></head>
 <body>
   <div id="root" data-composition-id="root" data-width="{w}" data-height="{h}" data-duration="{dur:.2f}" data-fps="{fps}">
@@ -311,21 +312,28 @@ def _synthesize_fallback_html(spec: CreativeAuthorSpec) -> tuple[str, str]:
     </div>
   </div>
   <script src="./vendor/gsap.min.js"></script>
-  <script src="./vendor/SplitText.min.js"></script>
   <script>
-    gsap.registerPlugin(SplitText);
-    const words = SplitText.create('#head', {{type:"words", tag:"span"}}).words;
+    const hEl = document.getElementById('head');
+    const rawWords = (hEl.textContent || '').trim().split(/\\s+/).filter(Boolean);
+    hEl.textContent = '';
+    const words = rawWords.map((w, i) => {{
+      const sp = document.createElement('span');
+      sp.style.display = 'inline-block';
+      sp.textContent = w + (i < rawWords.length - 1 ? '\u00A0' : '');
+      hEl.appendChild(sp);
+      return sp;
+    }});
     const tl = gsap.timeline({{ paused: true }});
-    tl.fromTo('#plate', {{ opacity: 0, clipPath: 'inset(0 100% 0 0)' }}, {{ opacity: 1, clipPath: 'inset(0 0% 0 0)', duration: 0.5, ease: 'power3.out' }}, 0.08)
-      .fromTo('#rule', {{ scaleX: 0 }}, {{ scaleX: 1, duration: 0.45, ease: 'expo.out' }}, 0.22)
+    tl.fromTo('#plate', {{ opacity: 0, clipPath: 'inset(0 100% 0 0)' }}, {{ opacity: 1, clipPath: 'inset(0 0% 0 0)', duration: 0.45, ease: 'power3.out' }}, 0.06)
+      .fromTo('#rule', {{ scaleX: 0 }}, {{ scaleX: 1, duration: 0.42, ease: 'expo.out' }}, 0.20)
       .fromTo(words, {{ opacity: 0, yPercent: 55, rotation: -2 }},
         {{ opacity: 1, yPercent: 0, rotation: 0, stagger: {{amount: 0.22}}, duration: 0.34, ease: 'power3.out' }}, 0.12)
-      .to('#plate', {{ opacity: 0, y: 10, duration: 0.45, ease: 'power2.in' }}, {out_t:.2f});
+      .to('#plate', {{ opacity: 0, y: 10, duration: 0.42, ease: 'power2.in' }}, {out_t:.2f});
     window.__timelines = {{ root: {{ seek: (sec) => tl.seek(sec, false) }} }};
     window.__hyperframesSeek = window.__timelines.root.seek;
   </script>
 </body></html>"""
-    return body, "chromium_cdp+gsap+SplitText+kinetic_typography"
+    return body, "chromium_cdp+gsap+kinetic_typography"
 
 
 def _synthesize_fallback_glsl(spec: CreativeAuthorSpec) -> str:

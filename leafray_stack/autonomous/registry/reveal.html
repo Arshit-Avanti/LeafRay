@@ -172,19 +172,18 @@ window.__timelines={root:{async seek(seconds){
   ctx.globalAlpha=min(clamp(t*12),clamp((1-t)*8));
   const scale=.91+.09*(1-(1-clamp(t*5))**4)+.03*sin(t*16)*Math.exp(-5*t);
   ctx.scale(scale,scale);
-  const halo=ctx.createRadialGradient(0,0,4,0,0,412);
-  halo.addColorStop(0,"#06101eee");halo.addColorStop(.6,"#09111ab0");halo.addColorStop(1,"#00000000");
-  ctx.save();ctx.scale(1,.65);ctx.fillStyle=halo;ctx.fillRect(-412,-412,824,824);ctx.restore();
+  ctx.save();
+  ctx.shadowColor="rgba(4,9,15,0.68)";ctx.shadowBlur=20;ctx.shadowOffsetY=7;
   if(P.effect==="fx-portal") portal(t);
   if(P.effect==="fx-windfall") rain(t,false);
   drawPass(t,false);
-  ctx.shadowColor="black";ctx.shadowBlur=12;ctx.shadowOffsetY=8;
   ctx.drawImage(metal,-410,-156);
   if(P.detail){
     ctx.font="750 38px Display, sans-serif";ctx.textAlign="center";ctx.fillStyle="white";
     ctx.strokeStyle="#081119";ctx.lineWidth=6;
     ctx.strokeText(P.detail,0,152,614);ctx.fillText(P.detail,0,152,614);
   }
+  ctx.restore();
   ctx.shadowBlur=0;ctx.shadowColor="transparent";
   if(P.effect==="fx-windfall") rain(t,true);
   ctx.restore();

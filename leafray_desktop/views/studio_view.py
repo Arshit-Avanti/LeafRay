@@ -52,6 +52,7 @@ class UnifiedStudioView(QWidget):
     new_creation_requested = Signal()
     prepare_delivery_requested = Signal(str, str)
     export_artifact_requested = Signal(str, str, str)  # project_id, artifact_id, dest_path
+    request_improvements_requested = Signal(str)  # improvement notes
     open_advanced_requested = Signal(str)  # tab key ("media"|"analysis"|"timeline"|"styles")
     open_projects_requested = Signal()
 
@@ -232,6 +233,7 @@ class UnifiedStudioView(QWidget):
         s3.addLayout(s3_top)
 
         self._prompt_edit = QPlainTextEdit()
+        self._prompt_edit.setAccessibleName("Creative Instructions")
         self._prompt_edit.setFixedHeight(78)
         self._prompt_edit.setPlaceholderText(
             "Optionally describe your hook, story focus, audience, or mood — or leave blank for AI Auto Director..."
@@ -435,14 +437,58 @@ class UnifiedStudioView(QWidget):
 
         del_actions.addWidget(self._download_btn)
         del_actions.addWidget(manual_tl_btn)
+        self._play_exported_btn = QPushButton("Play Exported Video")
+        self._play_exported_btn.setVisible(False)
+        self._play_exported_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._play_exported_btn.clicked.connect(self._on_play_exported)
+        del_actions.addWidget(self._play_exported_btn)
+        self._last_exported_path: str | None = None
         del_actions.addStretch(1)
         ldl.addLayout(del_actions)
         ldl.addStretch(1)
         del_split.addWidget(left_del, 3)
 
-        # Right: Quality Summary, Planned Natural Revisions, and Separated YouTube Publishing (Private default)
+        # Right: AI Creative Direction & Capabilities, Quality Review, Creative Improvements, YouTube Delivery
         right_del = QVBoxLayout()
-        right_del.setSpacing(16)
+        right_del.setSpacing(14)
+
+        dir_card = QFrame()
+        dir_card.setObjectName("GlassCard")
+        apply_glass_shadow(dir_card, blur=22, y_offset=6, alpha=14)
+        dcl = QVBoxLayout(dir_card)
+        dcl.setContentsMargins(20, 16, 20, 16)
+        dcl.setSpacing(8)
+        dt = QLabel("AI Creative Direction & Selected Capabilities")
+        dt.setFont(rounded_display_font(13.5))
+        dcl.addWidget(dt)
+        self._del_direction_lbl = QLabel("Awaiting AI creative direction summary...")
+        self._del_direction_lbl.setObjectName("MutedText")
+        self._del_direction_lbl.setWordWrap(True)
+        dcl.addWidget(self._del_direction_lbl)
+        right_del.addWidget(dir_card)
+
+        imp_card = QFrame()
+        imp_card.setObjectName("GlassCard")
+        apply_glass_shadow(imp_card, blur=22, y_offset=6, alpha=14)
+        icl = QVBoxLayout(imp_card)
+        icl.setContentsMargins(20, 16, 20, 16)
+        icl.setSpacing(8)
+        it = QLabel("Request Creative Improvements")
+        it.setFont(rounded_display_font(13.5))
+        icl.addWidget(it)
+        self._improve_edit = QPlainTextEdit()
+        self._improve_edit.setAccessibleName("Improvement Instructions")
+        self._improve_edit.setFixedHeight(64)
+        self._improve_edit.setPlaceholderText(
+            "Request edits (e.g., punchier hook, warmer film grade, adjust title timing or VFX intensity)..."
+        )
+        icl.addWidget(self._improve_edit)
+        self._improve_btn = QPushButton("Improve Production with AI")
+        self._improve_btn.setObjectName("PearlPill")
+        self._improve_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._improve_btn.clicked.connect(self._on_request_improvements)
+        icl.addWidget(self._improve_btn)
+        right_del.addWidget(imp_card)
 
         rev_card = QFrame()
         rev_card.setObjectName("GlassCard")
@@ -764,6 +810,31 @@ class UnifiedStudioView(QWidget):
             if attempts:
                 notes.append(f"OpenRouter validated {accepted_calls} of {len(attempts)} task responses.")
             self._del_qc_lbl.setText(" ".join(notes))
+
+            cdir = evaluation.get("creative_direction") or {}
+            engines = evaluation.get("engines_executed") or []
+            caps = cdir.get("selected_capabilities") or []
+            t_decs = evaluation.get("timestamped_decisions") or []
+            dir_lines = []
+            if cdir.get("theme") or cdir.get("niche"):
+                dir_lines.append(f"Direction: {cdir.get('niche', '')} — {cdir.get('theme', '')}")
+            if cdir.get("art_style"):
+                dir_lines.append(f"Art Style: {cdir['art_style']}")
+            if cdir.get("hook_strategy"):
+                dir_lines.append(f"Hook: {cdir['hook_strategy']}")
+            if caps:
+                dir_lines.append(f"Capabilities: {', '.join(caps[:8])}")
+            if engines:
+                dir_lines.append(f"Engines Executed ({len(engines)}): {', '.join(engines[:10])}")
+            if cdir.get("revision_rationale"):
+                dir_lines.append(f"AI Refinement: {cdir['revision_rationale']}")
+            if t_decs:
+                sample_d = [f"@{d.get('time_s', 0)}s {d.get('decision', '')}" for d in t_decs[:4]]
+                dir_lines.append("Timeline Beats: " + " · ".join(sample_d))
+            self._del_direction_lbl.setText("\n".join(dir_lines) if dir_lines else "Local timeline production completed.")
+            self._play_exported_btn.setVisible(False)
+            self._last_exported_path = None
+
             self._del_player.load_media(run["artifact_path"], label="Finished Video")
             self._phase_stack.setCurrentIndex(2)
             self._scroll.verticalScrollBar().setValue(0)
@@ -842,3 +913,16 @@ class UnifiedStudioView(QWidget):
         dest, _ = QFileDialog.getSaveFileName(self, "Save Finished Video", f"leafray-{aid}.mp4", "MP4 Video (*.mp4)")
         if dest:
             self.export_artifact_requested.emit(pid, aid, str(Path(dest)))
+
+    def mark_exported_path(self, exported_path: str) -> None:
+        self._last_exported_path = exported_path
+        self._play_exported_btn.setVisible(bool(exported_path))
+
+    def _on_play_exported(self) -> None:
+        if self._last_exported_path:
+            self._del_player.load_media(self._last_exported_path, label="Exported Video")
+            self._del_player.toggle_play()
+
+    def _on_request_improvements(self) -> None:
+        notes = self._improve_edit.toPlainText().strip()
+        self.request_improvements_requested.emit(notes)

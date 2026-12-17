@@ -68,6 +68,7 @@ class EvaluationReport:
     mediainfo_tracks: int = 0
     rubric: str = "v13-preview-1"
     temporal: dict[str, Any] = field(default_factory=dict)
+    creative_passed: bool = False
 
 
 _TECH_AND_FILMSTRIP_SCRIPT = r'''
@@ -359,6 +360,7 @@ def _compute_editorial_contribution(plan: AutonomousProductionPlan, tech: dict[s
         "lut_intensity": round(lut_intensity, 2),
         "editorial_techniques_count": techniques_used,
         "avg_cut_beat_delta_ms": tech.get("avg_cut_beat_delta_ms"),
+        "timed_dialogue": bool(getattr(plan, "timed_dialogue", False)),
     }
 
 
@@ -408,6 +410,29 @@ def _calibrate_editorial_score(
     if score >= 90 and not observations:
         score = min(score, 84)
         cal_notes.append("Capped <90: exceptional rating requires time-coded observations.")
+
+    if (
+        contrib["edit_shot_count"] == 1
+        and float(tech.get("duration_s", 0.0) or 0.0) > 8.0
+        and contrib["dynamic_zoom_or_speed_shots"] == 0
+        and contrib["motion_plates_active"] == 0
+    ):
+        score = min(score, 58)
+        cal_notes.append("Weak-edit rejection (<=58): single static long take (>8s) lacks pacing, reframing, or visual storytelling.")
+        msg = "Single static long take (>8s) lacks pacing cuts, dynamic reframing, or visual storytelling."
+        if msg not in out_weak:
+            out_weak.append(msg)
+        if out_fix == "none":
+            out_fix = "tighten_pacing_and_recut"
+
+    if not contrib.get("timed_dialogue", False) and float(tech.get("integrated_lufs", -70.0) or -70.0) <= -34.0:
+        score = min(score, 60)
+        cal_notes.append("Weak-edit rejection (<=60): unintended near-silent audio mix without music or SFX energy.")
+        msg = "Unintended near-silent audio mix lacks music, ambience, or SFX energy."
+        if msg not in out_weak:
+            out_weak.append(msg)
+        if out_fix == "none":
+            out_fix = "enhance_sfx_and_jl_bridges"
 
     luma_count = int(tech.get("luma_samples_count", 0) or 0)
     frozen_cnt = int(tech.get("frozen_gaps_count", 0) or 0)
@@ -504,9 +529,12 @@ def evaluate_rendered_video(
         weaknesses.append("Static low-motion intervals detected.")
 
 
+    if not tech_ok:
+        weaknesses.append(f"Technical gates failed (luma={tech['mean_luma']}, LUFS={tech['integrated_lufs']}, black={tech['black_frames_fraction']}).")
     rec_fix = (
         "lift_exposure_and_lut" if tech["mean_luma"] < 0.22
-        else ("tighten_pacing_and_recut" if weaknesses and contrib["editorial_techniques_count"] < 3 else "none")
+        else ("enhance_sfx_and_jl_bridges" if (not contrib.get("timed_dialogue") and tech["integrated_lufs"] <= -34.0)
+              else ("tighten_pacing_and_recut" if (weaknesses or (contrib["edit_shot_count"] == 1 and tech["duration_s"] > 8.0 and contrib["dynamic_zoom_or_speed_shots"] == 0)) else "none"))
     )
     provider = "classical_technical_only"
     ai_active = False
@@ -547,7 +575,8 @@ def evaluate_rendered_video(
             prompt += (" Speech timing is locked. For visible snap-back after a push-in use smooth_camera_reset. "
                        "Otherwise prefer remove_distracting_effects, soften_vignette, "
                        "lift_exposure_and_lut, upgrade_color_and_optical or none.")
-        audio_list = [audio_prev] if tech.get("audio_preview_ready") and audio_prev.is_file() else None
+        is_local_qwen = bool(getattr(ai_hub.config, "allow_local_qwen", False))
+        audio_list = None if is_local_qwen else ([audio_prev] if tech.get("audio_preview_ready") and audio_prev.is_file() else None)
         res = ai_hub.request_structured(
             task_kind="multimodal_creative_evaluation",
             prompt=prompt,
@@ -558,7 +587,7 @@ def evaluate_rendered_video(
             effort="medium",
             escalation_effort="low",
             multimodal_authorized=multimodal_authorized,
-            max_output_tokens=1600,
+            max_output_tokens=180 if is_local_qwen else 1600,
             temperature=0.2,
         )
         from jsonschema import Draft202012Validator
@@ -585,6 +614,15 @@ def evaluate_rendered_video(
         else:
             weaknesses.append(f"AI visual critic unavailable ({res.error_detail[:240]}).")
 
+    is_weak_static = (
+        contrib["edit_shot_count"] == 1
+        and float(tech.get("duration_s", 0.0) or 0.0) > 8.0
+        and contrib["dynamic_zoom_or_speed_shots"] == 0
+        and contrib["motion_plates_active"] == 0
+    )
+    is_weak_silent = not contrib.get("timed_dialogue", False) and float(tech.get("integrated_lufs", -70.0) or -70.0) <= -34.0
+    creative_ok = bool(ai_active and tech_ok and base_score >= 68 and not is_weak_static and not is_weak_silent)
+
     return EvaluationReport(
         technical_passed=tech_ok,
         strict_decode_ok=tech["strict_decode_ok"],
@@ -607,6 +645,7 @@ def evaluate_rendered_video(
         operator_authority_retained=True,
         mediainfo_tracks=int(tech.get("mediainfo_tracks", 0) or 0),
         temporal=tech.get("temporal", {}),
+        creative_passed=creative_ok,
     )
 
 
@@ -821,6 +860,7 @@ def apply_bounded_refinement(
             return updated, True
 
     if fix == "enhance_sfx_and_jl_bridges":
+        updated.audio.use_licensed_music = True
         updated.audio.use_contextual_foley = True
         updated.audio.beat_sync_cuts = True
         for i, s in enumerate(updated.shots):
@@ -829,10 +869,23 @@ def apply_bounded_refinement(
                     s.sfx_cue = "whoosh" if s.transition_in != "hard_cut" else ("sub_impact" if s.narrative_act == "climax" else "pop")
                 if s.audio_bridge == "none":
                     s.audio_bridge = "j_cut" if i % 2 == 1 else "l_cut"
-        updated.planning_notes.append("Refinement: activated J/L audio bridges and transition SFX punctuation.")
+        updated.planning_notes.append("Refinement: activated licensed music bed, J/L audio bridges, and transition SFX punctuation.")
         return updated, True
 
     if fix == "tighten_pacing_and_recut":
+        if len(updated.shots) == 1 and (updated.shots[0].out_ms - updated.shots[0].in_ms) > 7000 and not plan.timed_dialogue:
+            s0 = updated.shots[0]
+            a, b = s0.in_ms, s0.out_ms
+            span = b - a
+            t1 = a + round(span * 0.34)
+            t2 = a + round(span * 0.72)
+            updated.shots = [
+                s0.model_copy(update={"role": "hook", "narrative_act": "opening", "in_ms": a, "out_ms": t1, "zoom_start": 1.0, "zoom_end": 1.08, "push_in_zoom": 1.08, "reframe_target": "subject_follow", "transition_in": "hard_cut", "transition_ms": 0}),
+                s0.model_copy(update={"role": "hero", "narrative_act": "climax", "in_ms": t1, "out_ms": t2, "zoom_start": 1.08, "zoom_end": 1.15, "push_in_zoom": 1.15, "reframe_target": "upper_body", "transition_in": "smoothleft", "transition_ms": 280, "sfx_cue": "whoosh"}),
+                s0.model_copy(update={"role": "resolve", "narrative_act": "resolution", "in_ms": t2, "out_ms": b, "zoom_start": 1.12, "zoom_end": 1.0, "push_in_zoom": 1.12, "reframe_target": "wide_preserve", "transition_in": "fade", "transition_ms": 260, "sfx_cue": "sub_impact"}),
+            ]
+            updated.planning_notes.append("Split overly long static take into 3 narrative beats with dynamic reframing.")
+            return updated, True
         # Trim one overlong silent visual without manufacturing a new transition or SFX.
         by_id = {c.asset_id: c for c in getattr(footage_report, "clips", [])}
         eligible = [s for s in updated.shots if s.out_ms-s.in_ms >= 2200

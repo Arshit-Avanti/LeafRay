@@ -166,7 +166,7 @@ def submit_production(worker, project_id: str, request: ProductionRequest, reque
             _connection=conn, project_id=project_id, task_type=PRODUCTION_TASK,
             payload=payload.model_dump(mode="json", exclude={"program"} if payload.program is None else None),
             idempotency_key=key, depends_on=analysis_ids,
-            timeout_seconds=1200.0 if (version == AI_AUTONOMOUS_POLICY and request.program is None) else 300.0,
+            timeout_seconds=4200.0 if (version == AI_AUTONOMOUS_POLICY and request.program is None) else 300.0,
             max_attempts=2,
         )
 
@@ -196,6 +196,11 @@ def production_status(worker, project_id: str, job_id: str | None = None) -> dic
         ).fetchone()
     analysis_progress = sum(j["progress"] for j in prerequisites) / len(prerequisites) if prerequisites else 1.0
     stage = event["message"].split(":", 1)[0] if event and job["status"] == "running" else None
+    stage_detail = (
+        event["message"].split(":", 1)[1]
+        if event and ":" in event["message"] and job["status"] == "running"
+        else None
+    )
     if job["status"] == "succeeded":
         stage = "delivery"
     elif job["status"] in ("failed", "cancelled", "interrupted"):
@@ -203,7 +208,8 @@ def production_status(worker, project_id: str, job_id: str | None = None) -> dic
     elif stage is None:
         stage = "footage_analysis" if analysis_progress < 1 else "waiting_for_render"
     return {
-        "job": job, "stage": stage, "progress": 0.45 * analysis_progress + 0.55 * job["progress"],
+        "job": job, "stage": stage, "stage_detail": stage_detail,
+        "progress": 0.45 * analysis_progress + 0.55 * job["progress"],
         "aspect_ratio": intent["aspect_ratio"],
         "mode": "preview" if intent["render_quality_preset"] == "preview" else "final",
         "analysis": [{"job_id": j["job_id"], "status": j["status"], "error_code": j["error_code"]}

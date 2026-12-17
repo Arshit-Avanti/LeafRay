@@ -112,3 +112,12 @@ $ag='D:\LeafRayData\ag02\py_env\Scripts\python.exe'
 & $py -B -m pip check
 & $py -B -m tests.qualify_v13_alpha
 ```
+
+## V14 creative intelligence remediation · 2026-12-14
+
+**VERIFIED** Qwen3.5-4B Q4_K-U CPU (`-ngl 0 -t 6 -tb 8 -b 512 -ub 256 -c 4096`) + `mmproj-Qwen3.5-4B-F16.gguf` qualified via [local qualification report](QWEN_V14.md), rejecting Vulkan on shared-RAM Intel Graphics.
+
+**VERIFIED** Focused V14/V13/V12 worker suite (`tests.test_v14_intelligence`, `tests.test_v13_render`, `tests.test_v13_qwen`, `tests.test_v12_local`) passed cleanly (`27` tests run, `26` passed, `1` opt-in live Qwen test skipped, `0` failures). Legacy `_eval_schema()` schema-drift failures in `tests/test_recovery_a04.py` and `tests/test_v08_runtime.py` predate V14.
+
+**VERIFIED** Full offscreen Studio benchmarks executed on moving-human (`moving_human_001.webm`), multi-scene cafe (`benchmark_001`), and dialogue race (`race-6w7tzbee/raw.mp4`) with `endpoints: {}`, `denied: 0`, and sequential local inference (`Qwen3.5-4B-Q4_K-U`, `Whisper Small Q5_1`, `MediaPipe` segmentation, `OCIO/WGPU`, `Chromium`, `FFmpeg QSV`). See [V14 handover](HANDOVER_V14.md).
+

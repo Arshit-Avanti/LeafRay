@@ -1,0 +1,1428 @@
+"""LEAFRAY Pro Studio — Central AI Creative Director & 9-Step Autonomous Production Workflow.
+
+Implements the complete intelligent production workflow:
+1. Understand raw footage, speech (Whisper), movement (OpenCV + MediaPipe), and visual
+   moments (Qwen3.5-4B Vision).
+2. Identify niche, sub-niche, target audience, and intended emotional impact.
+3. Research relevant professional editing principles from authorized local manifests.
+4. Develop an original creative concept & palette/typography/audio/VFX direction.
+5. Generate a structured, executable Pro Composition JSON (no template substitution).
+6. Execute the production using Edge D3D11 WebGL2/Three.js/GSAP + MediaPipe + V1/V2 VFX +
+   CinematicGrader + SoundEngine + FFmpeg QSV/x264.
+7. Review the rendered video via objective checks + Qwen3.5-4B Vision Critic.
+8. Make targeted AI-directed creative improvements.
+9. Deliver initial and final 1080p MP4s with full provenance & decision logs.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+from typing import Any, Optional
+
+from leafray_stack.autonomous.local_inference import (
+    run_qwen_text_json,
+    run_qwen_vision_json,
+)
+from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS
+
+from .creative_knowledge import (
+    ART_MOTION_STYLES,
+    CAPABILITY_CATALOG,
+    MEASURED_EASES,
+    summarize_capabilities_for_director,
+)
+from .math_motion import build_parametric_svg_spec
+from .narrative_editor import build_timeline_captions
+from .pro_critic import CriticReport, evaluate_pro_production
+from .scout_worker import SourceAnalysis
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MANIFESTS_DIR = REPO_ROOT / "leafray_stack" / "manifests"
+MODELS_DIR = Path(r"D:\LeafRayData\models")
+LOCAL_SCORES_DIR = Path(r"D:\LeafRayData\ag02\renders\scores")
+LOCAL_LUTS_DIR = Path(r"D:\LeafRayData\ag02\acquired_resources\luts")
+
+
+def _run_py_env_module(module: str, args: list[str], *, timeout: int = 900) -> None:
+    """Execute a heavy CV/MediaPipe/Render module in an isolated PY_ENV_PYTHON subprocess."""
+    env = dict(os.environ)
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
+    proc = subprocess.run(
+        [str(PY_ENV_PYTHON), "-B", "-m", module, *args],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        **SAFE_SUBPROCESS_KWARGS,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()[-1200:]
+        raise RuntimeError(f"Subprocess {module} failed (exit {proc.returncode}): {err}")
+
+
+def _scout_sources_isolated(
+    sources: list[Path],
+    work_dir: Path,
+) -> tuple[list[SourceAnalysis], Optional[Path]]:
+    work_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path = work_dir / "scout_cfg.json"
+    out_json = work_dir / "scout_out.json"
+    cfg_path.write_text(
+        json.dumps({
+            "source_paths": [str(s) for s in sources],
+            "work_dir": str(work_dir),
+            "out_json": str(out_json),
+        }),
+        encoding="utf-8",
+    )
+    _run_py_env_module("leafray_stack.pro_studio.scout_worker", [str(cfg_path)], timeout=300)
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    analyses: list[SourceAnalysis] = []
+    for row in payload.get("analyses", []):
+        if row.get("face_center") is not None:
+            row["face_center"] = tuple(row["face_center"])
+        analyses.append(SourceAnalysis(**row))
+    ms = payload.get("master_sheet_path") or ""
+    return analyses, (Path(ms) if ms and Path(ms).is_file() else None)
+
+
+def _render_isolated(comp_path: Path, work_dir: Path, *, prefer_qsv: bool = True) -> dict[str, Any]:
+    metrics_out = work_dir / f"{comp_path.stem}_render_metrics.json"
+    args = [
+        str(comp_path),
+        "--work-root", str(work_dir),
+        "--metrics-out", str(metrics_out),
+    ]
+    if not prefer_qsv:
+        args.append("--no-qsv")
+    _run_py_env_module("leafray_stack.pro_studio.composition_engine", args, timeout=1800)
+    return json.loads(metrics_out.read_text(encoding="utf-8"))
+
+
+def _critic_metrics_isolated(
+    mp4_path: Path,
+    comp_path: Path,
+    sheet_path: Path,
+    work_dir: Path,
+    *,
+    expected_min_dialogue_s: float = 0.0,
+) -> dict[str, Any]:
+    cfg_path = work_dir / f"{sheet_path.stem}_critic_cfg.json"
+    out_json = work_dir / f"{sheet_path.stem}_critic_metrics.json"
+    cfg_path.write_text(
+        json.dumps({
+            "mp4_path": str(mp4_path),
+            "comp_path": str(comp_path),
+            "sheet_path": str(sheet_path),
+            "expected_min_dialogue_s": float(expected_min_dialogue_s),
+            "out_json": str(out_json),
+        }),
+        encoding="utf-8",
+    )
+    _run_py_env_module("leafray_stack.pro_studio.pro_critic", [str(cfg_path)], timeout=180)
+    return json.loads(out_json.read_text(encoding="utf-8"))
+
+
+def _analyze_sources_with_vision(
+    sources: list[Path],
+    work_dir: Path,
+    user_prompt: str,
+    *,
+    use_qwen: bool = True,
+) -> tuple[list[SourceAnalysis], dict[str, Any]]:
+    analyses, master_sheet_path = _scout_sources_isolated(sources, work_dir)
+
+    video_clips = [a for a in analyses if a.kind == "video"]
+    vision_telemetry: dict[str, Any] = {"provider": "cv_only", "calls": []}
+    if not use_qwen or not video_clips or master_sheet_path is None:
+        return analyses, vision_telemetry
+
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "clips": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": len(video_clips),
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "alias": {"type": "string", "enum": [c.alias for c in video_clips]},
+                        "summary": {"type": "string", "maxLength": 110},
+                        "story_stage": {"type": "string", "enum": ["prep", "process", "climax", "final_reveal"]},
+                        "key_moment_s": {"type": "number", "minimum": 0, "maximum": 180},
+                        "lighting_mood": {"type": "string", "maxLength": 48},
+                        "clear_zones": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 2,
+                            "items": {"type": "string", "enum": ["top_left", "top_right", "bottom_left", "bottom_right"]},
+                        },
+                        "has_burned_in_text": {"type": "boolean"},
+                    },
+                    "required": ["alias", "summary", "story_stage", "key_moment_s", "lighting_mood", "clear_zones", "has_burned_in_text"],
+                },
+            }
+        },
+        "required": ["clips"],
+    }
+
+    clip_hint = [{"row_idx": i, "alias": c.alias, "dur_s": c.duration_s, "speech": c.transcript_text[:180]} for i, c in enumerate(video_clips)]
+    prompt = (
+        "Inspect this composite contact sheet. Each HORIZONTAL ROW (row 0 = top row c0, row 1 = c1, etc.) is a SEPARATE video clip (label is printed top-left of each tile).\n"
+        "CRITICAL: Give EACH clip alias its OWN unique, accurate 4-10 word description matching ONLY that row's frames (NEVER repeat another row's description across clips!).\n"
+        "Classify story_stage ('prep'=setup/tamping/approach, 'process'=action/work, 'climax'=peak pour/peak lift, 'final_reveal'=finished product/lockout), key_moment_s, lighting_mood, and 1-2 uncluttered corners.\n"
+        f"User Brief: {user_prompt}\n"
+        f"Clips: {json.dumps(clip_hint, separators=(',', ':'))}"
+    )
+    parsed, stats = run_qwen_vision_json(
+        master_sheet_path.read_bytes(),
+        prompt,
+        schema,
+        max_tokens=480,
+        context=2560,
+        image_max_tokens=256,
+        timeout=210,
+    )
+    vision_telemetry["provider"] = stats.get("model", "Qwen3.5-4B-Vision")
+    vision_telemetry["calls"].append(stats)
+
+    by_alias = {c.alias: c for c in video_clips}
+    for item in parsed.get("clips", []):
+        c = by_alias.get(item.get("alias"))
+        if c:
+            if item.get("summary"):
+                stage = item.get("story_stage", "")
+                c.vision_summary = f"[{stage}] {item['summary']}" if stage else str(item["summary"])
+            c.vision_lighting = str(item.get("lighting_mood") or "")
+            c.vision_clear_zones = list(item.get("clear_zones") or [c.cleanest_zone])
+            if item.get("has_burned_in_text"):
+                c.cinematography["has_burned_in_text"] = True
+            if item.get("key_moment_s") is not None:
+                c.pose_peak_s = min(c.duration_s, max(0.0, float(item["key_moment_s"])))
+    try:
+        (work_dir / "vision_analyses.json").write_text(
+            json.dumps([
+                {
+                    "alias": c.alias,
+                    "vision_summary": c.vision_summary,
+                    "vision_lighting": c.vision_lighting,
+                    "vision_clear_zones": c.vision_clear_zones,
+                    "pose_peak_s": c.pose_peak_s,
+                }
+                for c in video_clips
+            ], indent=2),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+    return analyses, vision_telemetry
+
+
+def _research_niche_guidance(user_prompt: str, analyses: list[SourceAnalysis]) -> dict[str, Any]:
+    """Query local authorized niche knowledge & playbooks for verified editorial craft principles."""
+    niche_file = MANIFESTS_DIR / "niche_creative_knowledge.json"
+    if not niche_file.is_file():
+        return {}
+    data = json.loads(niche_file.read_text(encoding="utf-8"))
+    hay = (user_prompt + " " + " ".join(a.vision_summary + " " + a.transcript_text for a in analyses)).lower()
+    domain_hints = {
+        "food & culinary": ("coffee", "espresso", "latte", "crema", "barista", "roast", "cafe", "recipe", "pastry", "culinary"),
+        "restaurants": ("restaurant", "dining", "kitchen", "chef", "cafe", "bistro"),
+        "fitness": ("kettlebell", "squat", "workout", "gym", "lift", "barbell", "training"),
+        "sports": ("athlete", "sports", "sprint", "match", "vfx", "lockout"),
+        "documentary": ("story", "narrative", "dialogue", "interview", "spoken", "race", "test"),
+        "real estate": ("villa", "apartment", "bedroom", "property", "realtor", "real estate", "house tour"),
+    }
+    matched = []
+    for n in data.get("niches", []):
+        name = str(n.get("niche", "")).lower()
+        subs = " ".join(n.get("sub_niches", [])).lower()
+        score = sum(1 for tok in (name + " " + subs).split() if len(tok) > 3 and tok in hay)
+        for k_niche, kws in domain_hints.items():
+            if k_niche in name:
+                hits = sum(2 for kw in kws if kw in hay)
+                if k_niche == "real estate" and hits == 0:
+                    score = max(0, score - 2)
+                else:
+                    score += hits
+        if score > 0:
+            matched.append((score, n))
+    matched.sort(key=lambda x: x[0], reverse=True)
+    picked = matched[0][1] if matched else (data.get("niches") or [{}])[0]
+    return {
+        "niche": picked.get("niche"),
+        "sub_niches": picked.get("sub_niches", []),
+        "audience_expectations": picked.get("audience_expectations", ""),
+        "opening_hooks": picked.get("opening_hook_strategies", []),
+        "typography_principles": picked.get("typography_principles", []),
+        "mistakes_to_avoid": picked.get("editing_mistakes_to_avoid", []),
+        "available_luts": [p.name for p in sorted(LOCAL_LUTS_DIR.glob("*.cube"))] if LOCAL_LUTS_DIR.is_dir() else [],
+        "available_scores": [p.name for p in sorted(LOCAL_SCORES_DIR.glob("*.wav"))] if LOCAL_SCORES_DIR.is_dir() else [],
+    }
+
+
+def _blueprint_schema(video_aliases: list[str], available_luts: list[str], *, max_shots: int = 5, is_coffee: bool = False) -> dict[str, Any]:
+    lut_enum = available_luts + ["none"] if available_luts else ["none"]
+    sfx_enum = (
+        ["none", "sub_impact", "riser", "whoosh", "espresso_steam", "espresso_pour", "punch_snap", "soft_chime", "ui_tick", "thud", "airy", "puff", "hiss", "soft_chime"]
+        if is_coffee
+        else ["none", "sub_impact", "riser", "whoosh", "punch_snap", "soft_chime", "ui_tick", "thud", "motor", "airy", "bang", "puff", "rumble", "beep", "rattle", "hiss"]
+    )
+    sfx_enum = list(dict.fromkeys(sfx_enum))
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "production_type": {"type": "string", "enum": ["commercial", "vfx_cinematic", "dialogue_short", "editorial"]},
+            "niche": {"type": "string", "maxLength": 28},
+            "sub_niche": {"type": "string", "maxLength": 28},
+            "target_audience": {"type": "string", "maxLength": 48},
+            "emotional_intent": {"type": "string", "maxLength": 48},
+            "brand_or_subject": {"type": "string", "maxLength": 30},
+            "theme": {"type": "string", "maxLength": 52},
+            "tagline": {"type": "string", "maxLength": 42},
+            "monogram": {"type": "string", "maxLength": 4},
+            "hook_strategy": {"type": "string", "maxLength": 56},
+            "art_style": {"type": "string", "enum": list(ART_MOTION_STYLES.keys())},
+            "motion_ease": {"type": "string", "enum": list(MEASURED_EASES.keys())},
+            "selected_capabilities": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 10,
+                "items": {"type": "string", "enum": list(CAPABILITY_CATALOG.keys())},
+            },
+            "fps": {"type": "number", "enum": [24, 25, 30]},
+            "letterbox_ratio": {"type": "number", "enum": [1.78, 1.85, 2.15, 2.35]},
+            "palette": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "primary": {"type": "string", "pattern": r"^#[0-9a-fA-F]{6}$"},
+                    "secondary": {"type": "string", "pattern": r"^#[0-9a-fA-F]{6}$"},
+                    "accent": {"type": "string", "pattern": r"^#[0-9a-fA-F]{6}$"},
+                    "ink": {"type": "string", "pattern": r"^#[0-9a-fA-F]{6}$"},
+                },
+                "required": ["primary", "secondary", "accent", "ink"],
+            },
+            "display_font": {
+                "type": "string",
+                "enum": ["Cormorant Garamond", "Instrument Serif", "Barlow Condensed", "Syne", "Inter"],
+            },
+            "body_font": {"type": "string", "enum": ["Inter", "DM Sans", "JetBrains Mono"]},
+            "color_grade": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "preset": {"type": "string", "maxLength": 32},
+                    "lut_filename": {"type": "string", "enum": lut_enum},
+                    "exposure_ev": {"type": "number", "minimum": -0.6, "maximum": 0.6},
+                    "contrast": {"type": "number", "minimum": 0.95, "maximum": 1.35},
+                    "saturation": {"type": "number", "minimum": 0.70, "maximum": 1.25},
+                    "temperature": {"type": "number", "minimum": -0.35, "maximum": 0.35},
+                    "halation_strength": {"type": "number", "minimum": 0.0, "maximum": 0.45},
+                },
+                "required": ["preset", "lut_filename", "exposure_ev", "contrast", "saturation", "temperature", "halation_strength"],
+            },
+            "audio": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "music_style": {"type": "string", "enum": ["luxury_pulse", "cinematic_percussion", "warm_documentary", "minimal_ambient", "epiano_lofi"]},
+                    "bpm": {"type": "number", "minimum": 70, "maximum": 150},
+                    "music_gain_db": {"type": "number", "minimum": -20, "maximum": -6},
+                    "use_room_tone": {"type": "boolean"},
+                },
+                "required": ["music_style", "bpm", "music_gain_db", "use_room_tone"],
+            },
+            "vfx": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "enable_segmentation": {"type": "boolean"},
+                    "enable_pose_tracking": {"type": "boolean"},
+                    "enable_object_tracking": {"type": "boolean"},
+                    "enable_ground_plane": {"type": "boolean"},
+                    "ground_label": {"type": "string", "maxLength": 24},
+                    "rim_light_boost": {"type": "number", "minimum": 0.0, "maximum": 0.85},
+                    "volumetric_shafts": {"type": "number", "minimum": 0.0, "maximum": 0.45},
+                    "atmospheric_particles": {"type": "number", "minimum": 0.0, "maximum": 0.75},
+                },
+                "required": ["enable_segmentation", "enable_pose_tracking", "enable_object_tracking", "enable_ground_plane", "ground_label", "rim_light_boost", "volumetric_shafts", "atmospheric_particles"],
+            },
+            "shots": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": max_shots,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "clip": {"type": "string", "enum": video_aliases},
+                        "role": {"type": "string", "maxLength": 18},
+                        "source_in_s": {"type": "number", "minimum": 0},
+                        "source_out_s": {"type": "number", "minimum": 0.5},
+                        "speed_mode": {"type": "string", "enum": ["constant", "ramp_slow_center", "ramp_punch_in", "ease_decel"]},
+                        "zoom_end": {"type": "number", "minimum": 1.0, "maximum": 1.25},
+                        "track_mode": {"type": "string", "enum": ["none", "face", "object", "shake", "impact"]},
+                        "transition_in": {"type": "string", "enum": ["cut", "fade_from_black", "cross_dissolve", "whip_blur", "light_sweep", "angled_mask_wipe", "liquid_glsl"]},
+                        "audio_mode": {"type": "string", "enum": ["bed_only", "keep_dialogue", "j_cut", "l_cut"]},
+                        "sfx_at_start": {"type": "string", "enum": sfx_enum},
+                    },
+                    "required": ["clip", "role", "source_in_s", "source_out_s", "speed_mode", "zoom_end", "track_mode", "transition_in", "audio_mode", "sfx_at_start"],
+                },
+            },
+            "graphics": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 5,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": [
+                                "kinetic_title", "glass_card", "monumental_behind",
+                                "subject_callout", "chapter_badge", "emphasis_card",
+                                "infographic_panel", "threejs_shader", "threejs_3d_object",
+                                "webgl_fluid", "quarks_vfx", "spark_splat",
+                                "anatomy_reveal", "teardown_cutaway", "vector_math_diagram",
+                                "lottie_animation", "lip_sync_overlay", "art_style_overlay", "end_card"
+                            ],
+                        },
+                        "start_s": {"type": "number", "minimum": 0},
+                        "end_s": {"type": "number", "minimum": 0.5},
+                        "zone": {"type": "string", "enum": ["left", "right", "center", "top_left", "top_right", "bottom_left", "bottom_right"]},
+                        "kicker": {"type": "string", "maxLength": 24},
+                        "headline": {"type": "string", "maxLength": 32},
+                        "subtext": {"type": "string", "maxLength": 48},
+                        "metric": {"type": "string", "maxLength": 14},
+                    },
+                    "required": ["type", "start_s", "end_s", "zone", "kicker", "headline", "subtext", "metric"],
+                },
+            },
+            "dialogue_captions_enabled": {"type": "boolean"},
+        },
+        "required": [
+            "production_type", "niche", "sub_niche", "target_audience", "emotional_intent",
+            "brand_or_subject", "theme", "tagline", "monogram", "hook_strategy",
+            "art_style", "motion_ease", "selected_capabilities", "fps", "letterbox_ratio",
+            "palette", "display_font", "body_font", "color_grade", "audio", "vfx", "shots", "graphics",
+            "dialogue_captions_enabled",
+        ],
+    }
+
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, float(v)))
+
+
+def _hex_luma(h: str) -> float:
+    s = str(h or "").strip().lstrip("#")
+    if len(s) != 6:
+        return 0.0
+    try:
+        r, g, b = int(s[0:2], 16) / 255.0, int(s[2:4], 16) / 255.0, int(s[4:6], 16) / 255.0
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    except ValueError:
+        return 0.0
+
+
+def _clean_metric(val: str, fallback: str) -> str:
+    import re as _re
+    s = str(val or "").strip().replace("_", " ")
+    if (
+        s.lower() in ("", "none", "n/a", "na", "null", "-")
+        or _re.match(r"^\d+(\.\d+)?\s*(s|sec|ms)?$", s.lower())
+        or any(t in s.lower() for t in ("contrast", "overlay", "reposition", "readable", "brightness", "obscur", "matte", "typography", "opacity"))
+    ):
+        return fallback
+    return s
+
+
+def _clean_copy(val: str) -> str:
+    return str(val or "").strip().replace("_", " ")
+
+
+def _compile_blueprint_to_composition(
+    bp: dict[str, Any],
+    analyses: list[SourceAnalysis],
+    *,
+    comp_id: str,
+    version: str,
+    output_mp4: Path,
+    width: int = 1920,
+    height: int = 1080,
+) -> dict[str, Any]:
+    by_alias = {a.alias: a for a in analyses if a.kind == "video"}
+    video_clips = list(by_alias.values())
+    by_path = {a.path: a for a in video_clips}
+    audio_assets = [a for a in analyses if a.kind == "audio"]
+    is_dialogue = bp["production_type"] == "dialogue_short"
+
+    # Build timeline shots cleanly
+    shots_out: list[dict[str, Any]] = []
+    sfx_cues: list[dict[str, Any]] = []
+    timestamped_decisions: list[dict[str, Any]] = []
+    cursor_s = 0.0
+    for idx, sh in enumerate(bp["shots"]):
+        src = by_alias.get(sh["clip"]) or next(iter(by_alias.values()))
+        s_in = max(0.0, min(src.duration_s - 0.8, float(sh["source_in_s"])))
+        s_out = max(s_in + 0.8, min(src.duration_s, float(sh["source_out_s"])))
+        span = s_out - s_in
+        audio_mode = str(sh.get("audio_mode", "bed_only"))
+        keep_src_audio = bool(sh["keep_source_audio"]) if "keep_source_audio" in sh else (audio_mode != "bed_only")
+        if is_dialogue and keep_src_audio:
+            # Keep natural 1.0x speed for dialogue intelligibility
+            tl_dur = span
+            speed_mode = "constant"
+        else:
+            tl_dur = max(1.2, span)
+            speed_mode = sh["speed_mode"]
+
+        tr_type = sh["transition_in"] if idx > 0 else ("fade_from_black" if sh["transition_in"] == "fade_from_black" else "cut")
+        tr_dur = float(sh.get("transition_dur_s", 0.32)) if tr_type != "cut" else 0.0
+        if idx > 0 and tr_type != "cut" and tr_dur < 0.15:
+            tr_dur = 0.28
+
+        # Overlap on cross-transitions slightly (except fade_from_black / cut)
+        overlap = tr_dur * 0.5 if (idx > 0 and tr_type in ("cross_dissolve", "light_sweep", "angled_mask_wipe", "liquid_glsl") and tl_dur > tr_dur + 0.8) else 0.0
+        tl_start = max(0.0, cursor_s - overlap)
+        tl_end = tl_start + tl_dur
+
+        track_mode = str(sh.get("track_mode", "none"))
+        face_tr = bool(sh.get("face_track")) or (track_mode == "face")
+        obj_tr = bool(sh.get("object_track")) or (track_mode == "object")
+        shake_val = float(sh.get("shake_intensity", 0.14 if track_mode in ("shake", "impact") else 0.0))
+        impact_t = float(sh.get("shockwave_at_local_s", tl_dur * 0.48 if track_mode == "impact" else -1.0))
+
+        raw_ze = float(sh["zoom_end"])
+        default_ze = 1.12 if idx % 2 == 0 else 1.03
+        z_end = _clamp(default_ze if raw_ze < 0.96 else raw_ze, 0.98, 1.25)
+        raw_zs = sh.get("zoom_start")
+        if raw_zs is None or float(raw_zs) < 0.96:
+            z_start = 1.02 if idx % 2 == 0 else _clamp(z_end + 0.07, 1.04, 1.18)
+        else:
+            z_start = _clamp(float(raw_zs), 0.98, 1.25)
+        cam: dict[str, Any] = {
+            "start_scale": round(z_start, 3),
+            "end_scale": round(z_end, 3),
+            "start_x": float(sh.get("pan_x_start", -0.015 if idx % 2 == 0 else 0.015)),
+            "end_x": float(sh.get("pan_x_end", 0.015 if idx % 2 == 0 else -0.015)),
+            "easing": "in_out_cubic",
+            "handheld_amp": 0.0014 if bp["production_type"] in ("commercial", "vfx_cinematic") else 0.0,
+            "face_track": face_tr,
+            "object_track": obj_tr,
+        }
+        if shake_val > 0.01:
+            cam["shake_intensity"] = shake_val
+        if impact_t >= 0.0:
+            cam["impact_times_local_s"] = [round(impact_t, 3)]
+
+        j_cut_s = float(sh["j_cut_s"]) if "j_cut_s" in sh else (0.55 if audio_mode == "j_cut" else 0.0)
+        l_cut_s = float(sh["l_cut_s"]) if "l_cut_s" in sh else (0.85 if audio_mode == "l_cut" else 0.0)
+        shot_dict: dict[str, Any] = {
+            "id": f"shot_{idx:02d}_{sh['clip']}",
+            "role": sh["role"],
+            "source_path": src.path,
+            "source_in_s": round(s_in, 3),
+            "source_out_s": round(s_out, 3),
+            "timeline_start_s": round(tl_start, 3),
+            "timeline_end_s": round(tl_end, 3),
+            "speed_profile": {"mode": speed_mode},
+            "camera": cam,
+            "transition_in": {"type": tr_type, "duration_s": round(tr_dur, 3)},
+            "audio_offset": {
+                "keep_source_audio": keep_src_audio,
+                "j_cut_lead_s": j_cut_s,
+                "l_cut_trail_s": l_cut_s,
+                "source_audio_gain_db": 1.5 if keep_src_audio else 0.0,
+            },
+        }
+        if impact_t >= 0.0:
+            shot_dict["vfx_effects"] = {"shockwave_at_local_s": round(impact_t, 3)}
+
+        # Automatic shot-to-shot warmth/exposure match if sources differ noticeably
+        if abs(src.mean_luma - 0.45) > 0.14 or abs(src.warmth_rb) > 0.08:
+            shot_dict["grade_override"] = {
+                "exposure_ev": round(max(-0.22, min(0.22, (0.44 - src.mean_luma) * 0.55)), 3),
+                "temperature": round(max(-0.18, min(0.18, -src.warmth_rb * 0.45)), 3),
+            }
+
+        shots_out.append(shot_dict)
+        if sh["sfx_at_start"] != "none":
+            sfx_cues.append({
+                "type": sh["sfx_at_start"],
+                "time_s": round(max(0.0, tl_start + (0.05 if idx == 0 else -0.08)), 3),
+                "duration_s": 0.9 if sh["sfx_at_start"] != "riser" else 1.4,
+                "gain_db": -6.5,
+            })
+        timestamped_decisions.append({
+            "time_s": round(tl_start, 2),
+            "decision": f"Shot {idx + 1} ({sh['clip']} -> {sh['role']}, {tr_type}, track={track_mode})",
+            "why": sh.get("why") or f"Story beat '{sh['role']}' with {speed_mode} curve",
+        })
+        cursor_s = tl_end
+
+    # Commercial craft pacing & clip-coverage guard (3+ clips): prevent sluggish 12s uncut dumps or skipped macro clips
+    if not is_dialogue and bp["production_type"] == "commercial" and len(video_clips) >= 3:
+        used_paths = {s["source_path"] for s in shots_out}
+        missing_clips = [a for a in video_clips if a.path not in used_paths]
+        for miss in missing_clips:
+            if len(shots_out) >= 6:
+                break
+            m_mid = _clamp(miss.pose_peak_s if miss.pose_peak_s > 0.5 else miss.duration_s * 0.5, 1.8, max(1.8, miss.duration_s - 1.8))
+            m_in = round(max(0.0, m_mid - 1.7), 3)
+            m_out = round(min(miss.duration_s, m_in + 3.4), 3)
+            ins_pos = max(0, len(shots_out) - 1)
+            shots_out.insert(ins_pos, {
+                "id": f"shot_add_{miss.alias}",
+                "role": "craft_detail",
+                "source_path": miss.path,
+                "source_in_s": m_in,
+                "source_out_s": m_out,
+                "timeline_start_s": 0.0,
+                "timeline_end_s": m_out - m_in,
+                "speed_profile": {"mode": "constant"},
+                "camera": {"start_scale": 1.02, "end_scale": 1.11, "start_x": -0.01, "end_x": 0.01, "easing": "in_out_cubic", "handheld_amp": 0.0012, "face_track": False, "object_track": True},
+                "transition_in": {"type": "cross_dissolve", "duration_s": 0.35},
+                "audio_offset": {"keep_source_audio": False, "j_cut_lead_s": 0.0, "l_cut_trail_s": 0.0, "source_audio_gain_db": 0.0},
+            })
+        # Ensure commercial story arc doesn't open with a final_reveal shot when prep/process shots exist
+        def _story_rank(sh_item: dict[str, Any]) -> int:
+            s_obj = by_path.get(sh_item["source_path"])
+            vs = (s_obj.vision_summary if s_obj else "").lower()
+            rl = str(sh_item.get("role", "")).lower()
+            if "[prep]" in vs or "prep" in rl or "tamp" in vs:
+                return 0
+            if "[process]" in vs or "process" in rl or "machine" in vs or "pour" in vs or "crema" in vs:
+                return 1
+            if "climax" in rl or "action" in rl:
+                return 2
+            if "[final_reveal]" in vs or "reveal" in rl or "hero" in rl:
+                return 3
+            return 1
+
+        reordered = False
+        if len(shots_out) >= 3 and _story_rank(shots_out[0]) > min(_story_rank(s) for s in shots_out):
+            shots_out.sort(key=_story_rank)
+            shots_out[0]["transition_in"] = {"type": "fade_from_black", "duration_s": 0.35}
+            for k_r in range(1, len(shots_out)):
+                if shots_out[k_r]["transition_in"]["type"] in ("cut", "fade_from_black"):
+                    shots_out[k_r]["transition_in"] = {"type": ("light_sweep" if k_r == 1 else "cross_dissolve"), "duration_s": 0.36}
+            reordered = True
+
+        # Skip blurred rack-focus intros on long final_reveal clips
+        if shots_out:
+            last_sh = shots_out[-1]
+            last_src = by_path.get(last_sh["source_path"])
+            if last_src is not None and last_src.duration_s >= 7.0 and last_sh["source_in_s"] < 1.8 and "[final_reveal]" in last_src.vision_summary.lower():
+                span_l = min(4.2, max(3.8, last_sh["source_out_s"] - last_sh["source_in_s"]))
+                last_sh["source_in_s"] = round(min(2.4, last_src.duration_s - span_l), 3)
+                last_sh["source_out_s"] = round(min(last_src.duration_s, last_sh["source_in_s"] + span_l), 3)
+                reordered = True
+
+        raw_sum = sum(s["timeline_end_s"] - s["timeline_start_s"] for s in shots_out)
+        has_short_shot = any((s["source_out_s"] - s["source_in_s"]) < 2.6 for s in shots_out) or ((shots_out[-1]["source_out_s"] - shots_out[-1]["source_in_s"]) < 3.8 if shots_out else False)
+        if reordered or missing_clips or raw_sum > 20.5 or any((s["source_out_s"] - s["source_in_s"]) > 5.4 for s in shots_out) or has_short_shot:
+            c_cur = 0.0
+            for s_idx, sh in enumerate(shots_out):
+                s_src = by_path.get(sh["source_path"])
+                span = sh["source_out_s"] - sh["source_in_s"]
+                is_last = (s_idx == len(shots_out) - 1)
+                min_span = 3.8 if is_last else 2.7
+                max_span = 4.4 if is_last else 3.8
+                if s_src is not None and (span > max_span or span < min_span):
+                    target_span = min(s_src.duration_s, max(min_span, min(max_span, span)))
+                    # Prefer second half / sharp reveal window on long clips
+                    mid_hint = sh["source_in_s"] + span * 0.55 if span >= 1.5 else (s_src.pose_peak_s if s_src.pose_peak_s > 0.8 else s_src.duration_s * 0.55)
+                    center = min(s_src.duration_s - target_span * 0.5, max(target_span * 0.5, mid_hint))
+                    sh["source_in_s"] = round(max(0.0, center - target_span * 0.5), 3)
+                    sh["source_out_s"] = round(min(s_src.duration_s, sh["source_in_s"] + target_span), 3)
+                    span = sh["source_out_s"] - sh["source_in_s"]
+                tr_t = sh["transition_in"]["type"]
+                tr_d = float(sh["transition_in"].get("duration_s", 0.0))
+                ov = tr_d * 0.5 if (s_idx > 0 and tr_t in ("cross_dissolve", "light_sweep", "angled_mask_wipe", "liquid_glsl") and span > tr_d + 0.8) else 0.0
+                st_t = max(0.0, c_cur - ov)
+                sh["timeline_start_s"] = round(st_t, 3)
+                sh["timeline_end_s"] = round(st_t + span, 3)
+                c_cur = sh["timeline_end_s"]
+            cursor_s = c_cur
+
+    total_dur = round(max(2.5, cursor_s), 3)
+
+    # Dialogue narrative integrity check: preserve all clean spoken beats without chopping (8s) or duplicating (92s)
+    dlg_sources = [a for a in analyses if a.kind == "video" and len(a.clean_dialogue_windows) >= 2]
+    expected_dlg_dur = sum((w["source_out_s"] - w["source_in_s"]) for a in dlg_sources for w in a.clean_dialogue_windows)
+    has_dup_overlap = False
+    if len(shots_out) >= 2:
+        for i_s in range(len(shots_out)):
+            for j_s in range(i_s + 1, len(shots_out)):
+                if shots_out[i_s]["source_path"] == shots_out[j_s]["source_path"]:
+                    ov_s = min(shots_out[i_s]["source_out_s"], shots_out[j_s]["source_out_s"]) - max(shots_out[i_s]["source_in_s"], shots_out[j_s]["source_in_s"])
+                    if ov_s > 2.5:
+                        has_dup_overlap = True
+                        break
+    if is_dialogue and dlg_sources and expected_dlg_dur >= 20.0 and (
+        total_dur < expected_dlg_dur * 0.78 or total_dur > expected_dlg_dur * 1.30 or has_dup_overlap
+    ):
+        dsrc = dlg_sources[0]
+        shots_out = []
+        sfx_cues = []
+        timestamped_decisions = []
+        cursor_s = 0.0
+        for w_idx, w_win in enumerate(dsrc.clean_dialogue_windows):
+            win_in = max(0.0, float(w_win["source_in_s"]))
+            win_out = min(dsrc.duration_s, float(w_win["source_out_s"]))
+            win_dur = max(1.0, win_out - win_in)
+            z_a = 1.01 if w_idx % 2 == 0 else 1.10
+            z_b = 1.11 if w_idx % 2 == 0 else 1.02
+            shots_out.append({
+                "id": f"shot_{w_idx:02d}_{dsrc.alias}",
+                "role": f"beat_{w_idx + 1:02d}",
+                "source_path": dsrc.path,
+                "source_in_s": round(win_in, 3),
+                "source_out_s": round(win_out, 3),
+                "timeline_start_s": round(cursor_s, 3),
+                "timeline_end_s": round(cursor_s + win_dur, 3),
+                "speed_profile": {"mode": "constant"},
+                "camera": {
+                    "start_scale": z_a,
+                    "end_scale": z_b,
+                    "start_x": -0.01 if w_idx % 2 == 0 else 0.01,
+                    "end_x": 0.01 if w_idx % 2 == 0 else -0.01,
+                    "easing": "in_out_cubic",
+                    "handheld_amp": 0.0,
+                    "face_track": dsrc.human_fraction > 0.2,
+                    "object_track": False,
+                },
+                "transition_in": {"type": "fade_from_black" if w_idx == 0 else "cut", "duration_s": 0.35 if w_idx == 0 else 0.0},
+                "audio_offset": {
+                    "keep_source_audio": True,
+                    "j_cut_lead_s": 0.25 if w_idx > 0 else 0.0,
+                    "l_cut_trail_s": 0.35 if w_idx < len(dsrc.clean_dialogue_windows) - 1 else 0.0,
+                    "source_audio_gain_db": 1.5,
+                },
+            })
+            if w_idx in (0, 2, len(dsrc.clean_dialogue_windows) - 1):
+                sfx_cues.append({
+                    "type": "ui_tick" if w_idx > 0 else "soft_chime",
+                    "time_s": round(cursor_s + 0.05, 3),
+                    "duration_s": 0.65,
+                    "gain_db": -12.0,
+                })
+            timestamped_decisions.append({
+                "time_s": round(cursor_s, 2),
+                "decision": f"Dialogue Beat {w_idx + 1} (preserved {win_in:.1f}-{win_out:.1f}s)",
+                "why": f"Preserve full narrative meaning: {str(w_win.get('text') or '')[:42]}",
+            })
+            cursor_s += win_dur
+        total_dur = round(max(2.5, cursor_s), 3)
+
+    # Build graphics layers
+    layers_out: list[dict[str, Any]] = []
+    vfx_cfg = bp["vfx"]
+    for idx, g in enumerate(bp["graphics"]):
+        g_start = max(0.0, min(total_dur - 0.6, float(g["start_s"])))
+        g_end = max(g_start + 0.6, min(total_dur, float(g["end_s"])))
+        gtype = g["type"]
+        z_layer = "behind_subject" if gtype == "monumental_behind" else "foreground_overlay"
+        zone = g["zone"]
+        content: dict[str, Any] = {}
+
+        if gtype == "kinetic_title":
+            hl = _clean_copy(g["headline"])
+            words = hl.split()
+            mid = max(1, len(words) // 2)
+            lines = [" ".join(words[:mid]), " ".join(words[mid:])] if len(words) >= 2 else [hl]
+            align = "right" if "right" in zone else ("center" if zone == "center" else "left")
+            content = {
+                "align": align,
+                "eyebrow": _clean_copy(g["kicker"]),
+                "lines": [ln.upper() for ln in lines if ln],
+                "accent_line": len(lines) - 1,
+                "font_size": 116 if width >= height else 74,
+                "subtitle": _clean_copy(g["subtext"]),
+            }
+        elif gtype == "glass_card":
+            is_right = "right" in zone
+            is_top = "top" in zone
+            clean_met = _clean_metric(g.get("metric", ""), (_clean_copy(g["headline"]) or _clean_copy(g["kicker"])).split()[0].upper()[:12])
+            raw_pct = g.get("bar_pct")
+            if raw_pct is None:
+                import re as _re
+                m_pct = _re.search(r"(\d{1,3})\s*%", clean_met)
+                raw_pct = min(100, max(20, int(m_pct.group(1)))) if m_pct else 88
+            content = {
+                "width_px": 465 if width >= height else 420,
+                "kicker": _clean_copy(g["kicker"]),
+                "metric": clean_met,
+                "desc": _clean_copy(g["subtext"]),
+                "bar_pct": int(raw_pct) if int(raw_pct) > 0 else 86,
+            }
+            if is_right:
+                content["right_px"] = 95
+            else:
+                content["x_px"] = 105
+            if is_top:
+                content["y_px"] = 110
+            else:
+                content["bottom_px"] = 120
+        elif gtype == "monumental_behind":
+            txt = _clean_copy(g["headline"] or "MOMENTUM").upper()
+            content = {
+                "text": txt,
+                "subtext": _clean_copy(g["subtext"] or g["kicker"]),
+                "font_size": 280 if len(txt) <= 10 else 220,
+                "bottom_pad_px": 250,
+            }
+        elif gtype == "subject_callout":
+            content = {
+                "track_mode": "object" if vfx_cfg["enable_object_tracking"] and not vfx_cfg["enable_pose_tracking"] else "pose",
+                "joint": "right_wrist",
+                "label": _clean_copy(g["kicker"] or g["headline"]),
+                "static_value": _clean_metric(g.get("metric", ""), "LOCKED"),
+            }
+        elif gtype == "chapter_badge":
+            content = {
+                "align": "top_left" if "left" in zone else "top_right",
+                "code": _clean_metric(g.get("metric", ""), f"{idx + 1:02d}"),
+                "label": _clean_copy(g["headline"] or g["kicker"]),
+            }
+        elif gtype == "emphasis_card":
+            content = {
+                "kicker": _clean_copy(g["kicker"]),
+                "headline": _clean_copy(g["headline"]),
+                "detail": _clean_copy(g["subtext"]),
+                "width_px": 460,
+                "top_px": 105 if "top" in zone else None,
+                "bottom_px": 165 if "bottom" in zone else None,
+                "left_px": 84 if "left" in zone else None,
+                "right_px": 84 if "left" not in zone else None,
+            }
+            content = {k: v for k, v in content.items() if v is not None}
+        elif gtype == "infographic_panel":
+            raw_pct = g.get("bar_pct")
+            if raw_pct is None:
+                import re as _re
+                m_pct = _re.search(r"(\d{1,3})", str(g.get("metric") or ""))
+                raw_pct = min(100, max(15, int(m_pct.group(1)))) if m_pct else 78
+            content = {
+                "kicker": g["kicker"] or "TELEMETRY",
+                "title": g["headline"],
+                "bars": [
+                    {"label": g["subtext"][:28] or "PERFORMANCE", "value_text": g["metric"] or "100%", "value_pct": max(15, int(raw_pct) or 78)},
+                ],
+                "right_px": 84,
+                "top_px": 110,
+                "width_px": 465,
+            }
+        elif gtype == "threejs_shader":
+            content = {"intensity": 0.42, "show_rings": False, "style": "kinetic_grid" if bp["production_type"] == "vfx_cinematic" else "warm_sweep"}
+        elif gtype == "threejs_3d_object":
+            content = {"geometry": "sculpt_pedestal" if bp["production_type"] == "commercial" else "orbital_rings", "x_norm": 0.85, "y_norm": 0.24, "scale": 0.65}
+        elif gtype == "webgl_fluid":
+            content = {"intensity": 0.28, "secondary_color": bp["palette"].get("secondary", "#1e3a5f")}
+        elif gtype == "quarks_vfx":
+            content = {"emitter": "cone" if bp["production_type"] == "vfx_cinematic" else "sphere", "rate": 36, "x_norm": 0.5, "y_norm": 0.62, "color": bp["palette"].get("accent", "#e0a964")}
+        elif gtype == "spark_splat":
+            content = {"color": bp["palette"].get("accent", "#e0a964")}
+        elif gtype in ("anatomy_reveal", "teardown_cutaway"):
+            content = {
+                "kicker": _clean_copy(g["kicker"]) or ("SUBSYSTEM CUTAWAY" if gtype == "teardown_cutaway" else "ANATOMY"),
+                "headline": _clean_copy(g["headline"]) or "PRECISION BUILD",
+                "subtext": _clean_copy(g["subtext"]),
+                "right_px": 84 if "right" in zone else None,
+                "left_px": 84 if "left" in zone else None,
+                "top_px": 110 if "top" in zone else None,
+                "bottom_px": 140 if "bottom" in zone else None,
+            }
+            content = {k: v for k, v in content.items() if v is not None}
+        elif gtype == "vector_math_diagram":
+            pts = None
+            content = build_parametric_svg_spec(
+                kind="damped_spring" if bp["production_type"] == "vfx_cinematic" else "velocity_curve",
+                title=_clean_copy(g["headline"]) or "MOTION TRAJECTORY",
+                kicker=_clean_copy(g["kicker"]) or "VECTOR ANALYSIS",
+                caption=_clean_copy(g["subtext"]),
+                points=pts,
+            )
+            content["right_px" if "left" not in zone else "left_px"] = 84
+            content["top_px" if "bottom" not in zone else "bottom_px"] = 115
+        elif gtype == "lottie_animation":
+            content = {"size_px": 148, "right_px": 72 if "left" not in zone else None, "left_px": 72 if "left" in zone else None, "top_px": 92 if "bottom" not in zone else None, "bottom_px": 120 if "bottom" in zone else None}
+            content = {k: v for k, v in content.items() if v is not None}
+        elif gtype == "lip_sync_overlay":
+            all_visemes = [c for src in analyses for c in (src.lip_sync_cues or [])]
+            content = {"label": _clean_copy(g["kicker"]) or "VOICE SYNC", "cues": all_visemes[:120], "left_px": 76, "top_px": 96}
+        elif gtype == "art_style_overlay":
+            content = {"style": bp.get("art_style", "kinetic_hud")}
+        elif gtype == "end_card":
+            g_end = total_dur
+            # Preserve >=1.85s of un-occluded hero reveal shot before end_card enters, and cap end_card <=2.35s
+            last_shot_start = float(shots_out[-1]["timeline_start_s"]) if shots_out else 0.0
+            last_dur = max(0.0, total_dur - last_shot_start)
+            ec_len = min(2.35, max(1.75, g_end - g_start))
+            min_hero_end = (last_shot_start + min(1.85, max(1.15, last_dur * 0.48))) if last_dur >= 2.2 else max(0.0, total_dur - 1.8)
+            g_start = max(min_hero_end, min(total_dur - 1.65, total_dur - ec_len))
+            content = {
+                "monogram": _clean_copy(bp["monogram"]) or "LR",
+                "brand": _clean_copy(bp["brand_or_subject"]),
+                "tagline": _clean_copy(bp["tagline"]),
+                "intensity": 0.78,
+                "show_rings": True,
+            }
+
+        layers_out.append({
+            "id": f"lyr_{idx:02d}_{gtype}",
+            "type": gtype,
+            "start_s": round(g_start, 3),
+            "end_s": round(g_end, 3),
+            "z_layer": z_layer,
+            "content": content,
+        })
+        timestamped_decisions.append({
+            "time_s": round(g_start, 2),
+            "decision": f"Graphic '{gtype}' ({g['headline'] or g['kicker']})",
+            "why": g.get("why") or f"{zone} emphasis for '{g['headline'] or g['kicker']}'",
+        })
+
+    # Add perspective ground telemetry if enabled
+    if vfx_cfg["enable_ground_plane"]:
+        layers_out.append({
+            "id": "ground_telemetry_plane",
+            "type": "ground_telemetry",
+            "start_s": 0.25,
+            "end_s": max(0.8, total_dur - 0.3),
+            "z_layer": "ground_plane",
+            "content": {"label": _clean_copy(vfx_cfg["ground_label"]) or "KINETIC TRACK"},
+        })
+
+    # Map synchronized Whisper word-level captions across edited timeline!
+    all_words: list[dict[str, Any]] = []
+    for src in analyses:
+        if src.transcript_words:
+            all_words.extend(src.transcript_words)
+    if bp.get("dialogue_captions_enabled") and all_words:
+        cues = build_timeline_captions(all_words, shots_out)
+        if cues:
+            emp_words = list(bp.get("caption_emphasis_words") or [])
+            if not emp_words:
+                emp_words = [
+                    str(w.get("word") or w.get("text") or "").strip(".,!?")
+                    for w in all_words
+                    if any(ch.isdigit() for ch in str(w.get("word") or w.get("text") or ""))
+                ][:6]
+            layers_out.append({
+                "id": "broadcast_captions",
+                "type": "caption_track",
+                "start_s": 0.0,
+                "end_s": total_dur,
+                "z_layer": "foreground_overlay",
+                "content": {
+                    "cues": cues,
+                    "emphasis_words": emp_words,
+                },
+            })
+
+    # Build color grading config (clamping out-of-range AI floats defensively)
+    cg = bp["color_grade"]
+    lut_file = "" if cg["lut_filename"] == "none" else str(LOCAL_LUTS_DIR / cg["lut_filename"])
+    raw_con = float(cg["contrast"])
+    raw_sat = float(cg["saturation"])
+    con_val = (1.0 + max(0.05, raw_con)) if raw_con < 0.75 else raw_con
+    sat_val = (1.0 + max(0.02, raw_sat)) if raw_sat < 0.55 else raw_sat
+    color_cfg = {
+        "preset": cg["preset"],
+        "auto_exposure_wb": 0.25,
+        "exposure_ev": round(_clamp(cg["exposure_ev"], -0.38, 0.42), 3),
+        "contrast": round(_clamp(con_val, 0.95, 1.32), 3),
+        "saturation": round(_clamp(sat_val, 0.82, 1.22), 3),
+        "temperature": round(_clamp(cg["temperature"], -0.25, 0.25), 3),
+        "highlight_rolloff": float(cg.get("highlight_rolloff", 0.48)),
+        "skin_tone_protection": float(cg.get("skin_tone_protection", 0.72)),
+        "halation_strength": round(_clamp(cg["halation_strength"], 0.0, 0.40), 3),
+        "vignette_strength": float(cg.get("vignette_strength", 0.26)),
+        "film_grain": float(cg.get("film_grain", 0.08)),
+        "lut_path": lut_file,
+        "lut_intensity": float(cg.get("lut_intensity", 0.42)) if lut_file else 0.0,
+    }
+
+    # Build audio config
+    au = bp["audio"]
+    raw_bpm = float(au["bpm"])
+    bpm_val = _clamp(96.0 if raw_bpm < 70.0 else raw_bpm, 76.0, 145.0)
+    room_tone_path = str(audio_assets[0].path) if (au.get("use_room_tone") and audio_assets) else ""
+    audio_cfg = {
+        "master_lufs": -14.0,
+        "music_bed": {
+            "style": au["music_style"],
+            "bpm": round(bpm_val, 1),
+            "root_hz": float(au.get("root_hz", 110.0)),
+            "gain_db": round(_clamp(au["music_gain_db"], -17.5, -7.5), 2),
+            "room_tone_path": room_tone_path,
+            "room_tone_gain_db": -14.5 if room_tone_path else -40.0,
+        },
+        "dialogue_processing": {
+            "enabled": any(sh["audio_offset"]["keep_source_audio"] for sh in shots_out),
+            "ducking_db": float(au.get("ducking_db", -10.5)),
+            "hpf_hz": 85.0,
+            "presence_db": 2.5,
+        },
+        "sfx_cues": sfx_cues,
+    }
+
+    needs_seg = bool(vfx_cfg["enable_segmentation"]) and (
+        bp["production_type"] == "vfx_cinematic" or any(l["type"] == "monumental_behind" for l in layers_out)
+    )
+    vfx_out = {
+        "enabled": bool(needs_seg or vfx_cfg["enable_pose_tracking"] or vfx_cfg["enable_object_tracking"] or vfx_cfg["enable_ground_plane"] or float(vfx_cfg["volumetric_shafts"]) > 0.01 or float(vfx_cfg["atmospheric_particles"]) > 0.01),
+        "segmentation": {
+            "model_path": str(MODELS_DIR / "selfie_segmenter.tflite"),
+            "threshold": float(vfx_cfg.get("seg_threshold", 0.52)),
+            "temporal_alpha": 0.72,
+            "edge_feather_px": 7,
+        } if needs_seg else None,
+        "pose_tracking": {
+            "enabled": bool(vfx_cfg["enable_pose_tracking"]),
+            "model_path": str(MODELS_DIR / "pose_landmarker_lite.task"),
+            "callout_joints": ["right_wrist", "left_wrist"],
+        },
+        "object_tracking": {
+            "enabled": bool(vfx_cfg["enable_object_tracking"]),
+            "init_xy_norm": [float(vfx_cfg.get("obj_init_x", 0.5)), float(vfx_cfg.get("obj_init_y", 0.5))],
+            "start_s": 0.0,
+            "end_s": total_dur,
+            "smoothing_alpha": 0.28,
+        },
+        "perspective_plane": {
+            "enabled": bool(vfx_cfg["enable_ground_plane"]),
+            "dst_quad_norm": [[0.0, 0.72], [1.0, 0.78], [1.0, 1.00], [0.0, 0.94]],
+            "opacity": 0.76,
+            "blend_mode": "screen",
+        },
+        "lighting_integration": {
+            "ambient_tint_strength": 0.35,
+            "contact_shadow_strength": 0.60,
+            "rim_light_boost": round(_clamp(vfx_cfg["rim_light_boost"], 0.0, 0.85), 3),
+            "volumetric_shafts": round(_clamp(vfx_cfg["volumetric_shafts"], 0.0, 0.45), 3),
+            "anamorphic_streak": round(_clamp(vfx_cfg.get("anamorphic_streak", float(vfx_cfg["volumetric_shafts"]) * 0.6), 0.0, 0.35), 3),
+            "atmospheric_particles": round(_clamp(vfx_cfg["atmospheric_particles"], 0.0, 0.75), 3),
+        },
+    }
+    if vfx_out["segmentation"] is None:
+        del vfx_out["segmentation"]
+
+    timestamped_decisions.sort(key=lambda d: d["time_s"])
+    pal = dict(bp["palette"])
+    if _hex_luma(pal.get("ink", "")) < 0.70:
+        pal["ink"] = "#f7f2ea"
+    if _hex_luma(pal.get("accent", "")) < 0.35:
+        pal["accent"] = "#e0a964"
+
+    # Guard against burned-in top-left source titles (e.g. "Head start" / "Wing lab")
+    source_top_left_busy = any(
+        bool(a.cinematography.get("has_burned_in_text")) or bool(a.cinematography.get("top_left_busy"))
+        for a in analyses if a.kind == "video"
+    )
+    if source_top_left_busy:
+        for lyr in layers_out:
+            c_dict = lyr.get("content") or {}
+            if lyr["type"] == "chapter_badge" and c_dict.get("align") == "top_left":
+                c_dict["align"] = "top_right"
+            elif lyr["type"] in ("emphasis_card", "glass_card", "vector_math_diagram"):
+                if "left_px" in c_dict and "top_px" in c_dict:
+                    c_dict["right_px"] = c_dict.pop("left_px")
+                elif "x_px" in c_dict and "y_px" in c_dict:
+                    c_dict["right_px"] = c_dict.pop("x_px")
+
+    # Distribute stacked graphics or resolve overlaps with end_card cleanly
+    end_cards = [l for l in layers_out if l["type"] == "end_card"]
+    ec_start = min((ec["start_s"] for ec in end_cards), default=total_dur + 1.0)
+    for lyr in layers_out:
+        if lyr["z_layer"] == "foreground_overlay" and lyr["type"] not in ("caption_track", "threejs_shader", "end_card"):
+            if lyr["end_s"] > ec_start - 0.15:
+                lyr["end_s"] = round(max(lyr["start_s"] + 0.6, ec_start - 0.15), 3)
+                if lyr["start_s"] >= ec_start - 0.75:
+                    lyr["start_s"] = round(max(0.2, ec_start - 2.3), 3)
+                    lyr["end_s"] = round(ec_start - 0.15, 3)
+
+    non_cap_fg = [l for l in layers_out if l["z_layer"] == "foreground_overlay" and l["type"] not in ("caption_track", "threejs_shader")]
+    if non_cap_fg and total_dur > 14.0 and max(l["end_s"] for l in non_cap_fg) < total_dur * 0.48:
+        usable_dur = max(4.0, total_dur - 2.6)
+        step = usable_dur / max(1, len(non_cap_fg))
+        for k_idx, lyr in enumerate(non_cap_fg):
+            if lyr["type"] == "end_card" or (k_idx == len(non_cap_fg) - 1 and bp["production_type"] == "commercial" and not any(x["type"] == "end_card" for x in non_cap_fg)):
+                lyr["start_s"] = round(max(0.0, total_dur - 2.4), 3)
+                lyr["end_s"] = round(total_dur, 3)
+            else:
+                s_t = round(0.25 + k_idx * step, 3)
+                e_t = round(min(total_dur - 0.3, s_t + min(3.2, max(1.8, step - 0.35))), 3)
+                lyr["start_s"] = s_t
+                lyr["end_s"] = e_t
+    else:
+        # Stagger overlapping non-end-card foreground cards cleanly so title + glass cards never collide
+        cards = sorted(
+            [l for l in layers_out if l["z_layer"] == "foreground_overlay" and l["type"] in ("kinetic_title", "glass_card", "emphasis_card", "infographic_panel")],
+            key=lambda x: x["start_s"],
+        )
+        prev_end = -0.35
+        for c_lyr in cards:
+            dur_c = max(1.6, min(2.8, c_lyr["end_s"] - c_lyr["start_s"]))
+            if c_lyr["start_s"] < prev_end + 0.30:
+                c_lyr["start_s"] = round(prev_end + 0.30, 3)
+            c_lyr["end_s"] = round(min(ec_start - 0.25, c_lyr["start_s"] + dur_c), 3)
+            if c_lyr["end_s"] <= c_lyr["start_s"] + 0.7:
+                c_lyr["start_s"] = round(max(0.0, ec_start - 1.5), 3)
+                c_lyr["end_s"] = round(max(c_lyr["start_s"] + 0.7, ec_start - 0.25), 3)
+            prev_end = c_lyr["end_s"]
+
+    return {
+        "meta": {
+            "id": comp_id,
+            "title": f"{bp['brand_or_subject']} — {bp['theme'][:60]}",
+            "production_type": bp["production_type"],
+            "version": version,
+            "width": width,
+            "height": height,
+            "fps": float(bp["fps"]),
+            "duration_s": total_dur,
+            "output_path": str(output_mp4),
+        },
+        "creative_concept": {
+            "theme": bp["theme"],
+            "niche": bp["niche"],
+            "sub_niche": bp["sub_niche"],
+            "target_audience": bp["target_audience"],
+            "emotional_intent": bp["emotional_intent"],
+            "reference_style_notes": bp.get("reference_style_notes", f"{bp['fps']}fps {bp['niche']} aesthetic"),
+            "brand_or_subject": bp["brand_or_subject"],
+            "tagline": bp["tagline"],
+            "hook_strategy": bp["hook_strategy"],
+            "art_style": bp.get("art_style", "cinematic_editorial"),
+            "selected_capabilities": [
+                cap for cap in dict.fromkeys(bp.get("selected_capabilities") or [])
+                if not (cap == "rhubarb_viseme_lip_sync" and not is_dialogue and not any(a.transcript_words for a in analyses))
+                and not (cap == "realesrgan_upscale_adapter" and all(a.width >= width for a in video_clips))
+                and not (cap == "mediapipe_depth_compositing" and not vfx_cfg.get("enable_segmentation"))
+            ],
+            "narrative_arc": [d["decision"] + ": " + d["why"] for d in timestamped_decisions[:8]],
+            "mood": bp.get("mood", bp["emotional_intent"]),
+            "timestamped_decisions": timestamped_decisions,
+        },
+        "design_system": {
+            "palette": {**pal, "surface": pal["primary"], "muted": "#9aa4b2"},
+            "typography": {
+                "display_font": bp["display_font"],
+                "body_font": bp["body_font"],
+                "mono_font": "JetBrains Mono",
+                "display_tracking_em": 0.04,
+                "uppercase_headers": bp["production_type"] != "dialogue_short",
+            },
+            "materials": {
+                "glass_blur_px": 16,
+                "glass_opacity": 0.76,
+                "specular_intensity": 0.65,
+                "letterbox_ratio": float(bp["letterbox_ratio"]),
+                "motion_ease": bp.get("motion_ease", "softLand"),
+                "art_style": bp.get("art_style", "cinematic_editorial"),
+            },
+        },
+        "timeline": {"shots": shots_out},
+        "motion_graphics": {"engine": "chromium_gsap_three", "layers": layers_out},
+        "vfx_compositing": vfx_out,
+        "color_grading": color_cfg,
+        "audio_design": audio_cfg,
+    }
+
+
+def _generate_ai_blueprint(
+    analyses: list[SourceAnalysis],
+    guidance: dict[str, Any],
+    user_prompt: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    video_clips = [a for a in analyses if a.kind == "video"]
+    aliases = [c.alias for c in video_clips]
+    clip_summaries = []
+    for c in video_clips:
+        clip_summaries.append({
+            "alias": c.alias,
+            "dur_s": c.duration_s,
+            "luma": c.mean_luma,
+            "motion": c.motion_score,
+            "human": c.human_fraction,
+            "peak_s": c.pose_peak_s,
+            "clear_zones": c.vision_clear_zones or [c.cleanest_zone],
+            "visual": c.vision_summary,
+            "lighting": c.vision_lighting,
+            "cinematography": c.cinematography,
+            "bpm_detected": c.beat_grid.get("bpm") if c.beat_grid else None,
+            "dialogue_windows": [
+                {"in": w["source_in_s"], "out": w["source_out_s"], "text": w["text"][:140]}
+                for w in c.clean_dialogue_windows
+            ],
+        })
+
+    has_dialogue = any(len(c.transcript_words) >= 8 for c in video_clips)
+    has_human = any(c.human_fraction >= 0.45 for c in video_clips) and ("vfx" in user_prompt.lower() or "athlete" in user_prompt.lower() or "mask" in user_prompt.lower())
+    is_coffee = any(k in user_prompt.lower() for k in ("cafe", "coffee", "espresso", "latte"))
+    dialogue_rule = (
+        "CRITICAL DIALOGUE RULE: This footage has spoken narration! Set production_type='dialogue_short', dialogue_captions_enabled=true, "
+        "use audio_mode='keep_dialogue' (or 'j_cut'/'l_cut'), and include ALL clean `dialogue_windows` in chronological story order so the full narrative meaning is preserved (do NOT compress 54s into 8s!). "
+        "Use punch-in reframes (`zoom_end` 1.05..1.16), `chapter_badge`, `emphasis_card`, and `infographic_panel` for numeric/key facts."
+        if has_dialogue
+        else
+        (
+            "CINEMATIC VFX CHOREOGRAPHY: Split into 3-4 punchy beats (`approach`, `drive`, `overhead_lockout`, `squat_control`) with `speed_mode='ramp_slow_center'` on peak lift and `transition_in` ('fade_from_black', 'light_sweep', 'angled_mask_wipe'). "
+            "Set `enable_segmentation=true`, `enable_pose_tracking=true`, `enable_ground_plane=true`, subtle `rim_light_boost` (<=0.25, no white sticker outline), `volumetric_shafts` (<=0.20). "
+            "Use `kinetic_title` early in clear corner, `monumental_behind` behind the athlete at lockout (one bold verb like 'IRON', 'ASCEND', 'LOCKED' — NEVER 'POWER'!), `subject_callout` for pose-tracked wrist telemetry, and `end_card` last 2.3s."
+            if has_human
+            else
+            "PACING & CRAFT RULES (COMMERCIAL): NEVER dump raw full-length 8-12s clips back-to-back with all 'cut' edits! "
+            "Trim tight 2.7-4.4s crisp hero windows (`source_in_s`..`source_out_s`) so total edit runs ~13-17s in natural craft story order: start with sharp tactile prep/craft (`[prep]` tamp or `[process]` barista at machine), peak on the golden crema extraction macro, and save the sharpest in-focus ceramic cup reveal (`source_in_s >= 2.2` if a reveal clip opens out-of-focus) for the finale before `end_card`! "
+            "Use varied transitions (`fade_from_black`, `light_sweep`, `cross_dissolve`, `whip_blur`), motivated `sfx_at_start`, and spread 3-4 varied graphics cleanly (`kinetic_title`, `glass_card`, `end_card` last 2.2s). Keep enable_segmentation=false for products."
+        )
+    )
+
+    schema = _blueprint_schema(aliases, guidance.get("available_luts", []), max_shots=7 if has_dialogue else 5, is_coffee=is_coffee)
+    niche_brief = {
+        "niche": guidance.get("niche"),
+        "audience": guidance.get("audience_expectations", ""),
+        "hooks": (guidance.get("opening_hooks") or [])[:3],
+        "typography": (guidance.get("typography_principles") or [])[:3],
+        "avoid": (guidance.get("mistakes_to_avoid") or [])[:3],
+        "luts": guidance.get("available_luts", []),
+    }
+    cap_summary = summarize_capabilities_for_director()
+    prompt = (
+        "You are LEAFRAY's Top-1% Chief Creative Director, Editor, VFX Supervisor, Colorist & Sound Designer.\n"
+        "You have complete creative freedom over all integrated engines and capabilities below.\n"
+        "CRITICAL FREEDOM RULE: Choose ONLY the capabilities, art_style, motion_ease, transitions, and graphics that genuinely fit THIS specific footage and brief. "
+        "Do NOT force every effect into one edit or follow repetitive boilerplate.\n"
+        f"Available Capabilities:\n{cap_summary}\n"
+        f"{dialogue_rule}\n"
+        "EXACT NUMERIC SCALES: contrast multiplier ~1.08..1.24 (neutral=1.0, NEVER <0.95); saturation ~1.00..1.16 (neutral=1.0, NEVER <0.85); zoom_end ~1.06..1.16 (NEVER 0); temperature in [-0.22..+0.22]; bpm in [88..136]; music_gain_db in [-14..-8]; palette.ink MUST be bright ivory '#f7f2ea'.\n"
+        "Never use placeholder copy like 'POWER', 'none', 'Daily Roised', or technical jargon like 'MEDIAPIPE'; use natural domain copy with spaces (no underscores), cohesive palette, typography, camera choreography, and BPM-matched audio.\n"
+        "Keep all text fields ultra-concise (2-6 words, at most 4-5 graphics items) so the full composition fits cleanly in JSON.\n"
+        f"User Brief: {user_prompt}\n"
+        f"Niche Research: {json.dumps(niche_brief, separators=(',', ':'))}\n"
+        f"Source Clips: {json.dumps(clip_summaries, separators=(',', ':'))}\n"
+    )
+    parsed, stats = run_qwen_text_json(
+        prompt,
+        schema,
+        max_tokens=2048 if has_dialogue else 1650,
+        context=4096,
+        timeout=540,
+    )
+    return parsed, stats
+
+
+def _revise_blueprint_with_ai(
+    bp: dict[str, Any],
+    critic: CriticReport,
+    user_prompt: str,
+    *,
+    user_feedback: str = "",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "revision_rationale": {"type": "string", "maxLength": 180},
+            "fps": {"type": "number", "enum": [24, 25, 30]},
+            "exposure_ev": {"type": "number", "minimum": -0.6, "maximum": 0.6},
+            "contrast": {"type": "number", "minimum": 0.95, "maximum": 1.38},
+            "temperature": {"type": "number", "minimum": -0.35, "maximum": 0.35},
+            "halation_strength": {"type": "number", "minimum": 0.0, "maximum": 0.48},
+            "seg_threshold": {"type": "number", "minimum": 0.38, "maximum": 0.65},
+            "rim_light_boost": {"type": "number", "minimum": 0.0, "maximum": 0.85},
+            "music_gain_db": {"type": "number", "minimum": -20, "maximum": -6},
+            "graphic_adjustments": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "index": {"type": "integer", "minimum": 0, "maximum": 7},
+                        "new_zone": {"type": "string", "enum": ["left", "right", "center", "top_left", "top_right", "bottom_left", "bottom_right"]},
+                        "new_headline": {"type": "string", "maxLength": 42},
+                        "new_subtext": {"type": "string", "maxLength": 72},
+                    },
+                    "required": ["index", "new_zone", "new_headline", "new_subtext"],
+                },
+            },
+        },
+        "required": ["revision_rationale", "fps", "exposure_ev", "contrast", "temperature", "halation_strength", "seg_threshold", "rim_light_boost", "music_gain_db", "graphic_adjustments"],
+    }
+    compact_g = [
+        {"idx": i, "type": g["type"], "zone": g["zone"], "t": [g["start_s"], g["end_s"]], "headline": g["headline"]}
+        for i, g in enumerate(bp.get("graphics", []))
+    ]
+    fb_line = f"Operator Improvement Request: {user_feedback.strip()}\n" if user_feedback.strip() else ""
+    prompt = (
+        "You are revising an existing 1080p production based on visual/technical Critic findings and any operator feedback.\n"
+        "Make targeted, high-impact improvements fixing the reported flaws (contrast, overlap, matte edge, color balance, loudness, copy typos).\n"
+        "NEVER echo placeholder text like 'Briefly explain the fix strategy' — write a concrete 1-sentence engineering rationale.\n"
+        "CRITICAL COPY GUARD: Keep original domain copy in new_headline/new_subtext unless fixing a typo — NEVER put critic/editing instructions like 'high contrast', 'dark overlay', 'reposition', or 'readable' into new_headline or new_subtext!\n"
+        f"Brief: {user_prompt}\n"
+        f"{fb_line}"
+        f"Current Grade: {json.dumps(bp['color_grade'], separators=(',', ':'))}\n"
+        f"Current Graphics: {json.dumps(compact_g, separators=(',', ':'))}\n"
+        f"Critic Findings: {json.dumps(critic.revision_instructions, separators=(',', ':'))}\n"
+    )
+    rev, stats = run_qwen_text_json(prompt, schema, max_tokens=640, context=3072, timeout=300)
+
+    updated = json.loads(json.dumps(bp))
+    updated["fps"] = rev["fps"] if rev["fps"] in (24, 25, 30) else 24
+    raw_rc = float(rev["contrast"])
+    updated["color_grade"]["exposure_ev"] = round(_clamp(rev["exposure_ev"], -0.38, 0.42), 3)
+    updated["color_grade"]["contrast"] = round(_clamp((1.0 + max(0.05, raw_rc)) if raw_rc < 0.75 else raw_rc, 0.95, 1.32), 3)
+    updated["color_grade"]["temperature"] = round(_clamp(rev["temperature"], -0.25, 0.25), 3)
+    updated["color_grade"]["halation_strength"] = round(_clamp(rev["halation_strength"], 0.0, 0.40), 3)
+    updated["vfx"]["seg_threshold"] = round(_clamp(rev["seg_threshold"], 0.38, 0.65), 3)
+    updated["vfx"]["rim_light_boost"] = round(_clamp(rev["rim_light_boost"], 0.0, 0.85), 3)
+    updated["audio"]["music_gain_db"] = round(_clamp(rev["music_gain_db"], -17.5, -7.5), 2)
+    _meta_leak = ("contrast", "overlay", "reposition", "readable", "readability", "brightness", "obscur", "matte", "typography", "drop shadow", "opacity", "negative space", "briefly explain", "roised", "clean space")
+    for adj in rev.get("graphic_adjustments", []):
+        i = int(adj["index"])
+        if 0 <= i < len(updated.get("graphics", [])):
+            updated["graphics"][i]["zone"] = adj["new_zone"]
+            nh = adj["new_headline"].strip()
+            ns = adj["new_subtext"].strip()
+            if nh and not any(tok in nh.lower() for tok in _meta_leak):
+                updated["graphics"][i]["headline"] = nh
+            if ns and not any(tok in ns.lower() for tok in _meta_leak):
+                updated["graphics"][i]["subtext"] = ns
+    rationale = str(rev.get("revision_rationale") or "").strip()
+    if not rationale or "briefly explain" in rationale.lower():
+        rationale = "Refined exposure/contrast, safe-zone overlay placement, and audio balance."
+    return updated, {**stats, "revision_rationale": rationale}
+
+
+def run_pro_studio_workflow(
+    *,
+    benchmark_id: str,
+    source_paths: list[Path],
+    user_prompt: str,
+    out_dir: Path,
+    width: int = 1920,
+    height: int = 1080,
+    prefer_qsv: bool = True,
+    user_feedback: str = "",
+) -> dict[str, Any]:
+    """Execute the full 9-step autonomous Pro Studio workflow and deliver initial + revised final 1080p MP4s."""
+    t_start = time.monotonic()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = out_dir / "work"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    # Steps 1-3: Footage understanding (CV + MediaPipe + Whisper + Qwen Vision + rea-video + beat_grid) & Research
+    print(f"[ProStudio] {benchmark_id}: Steps 1-3 scouting & Qwen Vision intake...", flush=True)
+    analyses, vision_tel = _analyze_sources_with_vision(source_paths, work_dir, user_prompt, use_qwen=True)
+    guidance = _research_niche_guidance(user_prompt, analyses)
+    expected_dlg_s = sum(
+        (w["source_out_s"] - w["source_in_s"])
+        for a in analyses for w in a.clean_dialogue_windows
+    )
+
+    # Steps 4-5: AI Director generates original composition blueprint -> v1 JSON
+    print(f"[ProStudio] {benchmark_id}: Steps 4-5 authoring AI v1 blueprint...", flush=True)
+    bp_v1, dir_stats = _generate_ai_blueprint(analyses, guidance, user_prompt)
+    bp_v1_path = out_dir / f"{benchmark_id}_blueprint_v1.json"
+    bp_v1_path.write_text(json.dumps(bp_v1, indent=2), encoding="utf-8")
+    v1_mp4 = out_dir / f"{benchmark_id}_initial.mp4"
+    comp_v1 = _compile_blueprint_to_composition(
+        bp_v1, analyses, comp_id=benchmark_id, version="v1_initial",
+        output_mp4=v1_mp4, width=width, height=height,
+    )
+    comp_v1_path = out_dir / f"{benchmark_id}_composition_v1.json"
+    comp_v1_path.write_text(json.dumps(comp_v1, indent=2), encoding="utf-8")
+
+    # Step 6: Render Initial Production (isolated PY_ENV_PYTHON subprocess)
+    print(f"[ProStudio] {benchmark_id}: Step 6 rendering initial 1080p MP4 ({comp_v1['meta']['duration_s']}s)...", flush=True)
+    render_v1_metrics = _render_isolated(comp_v1_path, work_dir, prefer_qsv=prefer_qsv)
+
+    # Step 7: Review Initial Production via Objective Checks (isolated) + Qwen Vision Critic
+    print(f"[ProStudio] {benchmark_id}: Step 7 Qwen Vision Critic reviewing initial render...", flush=True)
+    sheet_v1 = out_dir / f"{benchmark_id}_sheet_v1.jpg"
+    metrics_v1 = _critic_metrics_isolated(
+        v1_mp4, comp_v1_path, sheet_v1, work_dir, expected_min_dialogue_s=expected_dlg_s,
+    )
+    critic_v1 = evaluate_pro_production(
+        v1_mp4, comp_v1, sheet_v1,
+        expected_min_dialogue_s=expected_dlg_s, use_qwen_vision=True,
+        precomputed_metrics=metrics_v1,
+    )
+
+    # Step 8: Targeted AI-Directed Revision -> v2 JSON & Final Render
+    print(f"[ProStudio] {benchmark_id}: Step 8 AI revising composition -> v2 final...", flush=True)
+    bp_v2, rev_stats = _revise_blueprint_with_ai(bp_v1, critic_v1, user_prompt, user_feedback=user_feedback)
+    bp_v2_path = out_dir / f"{benchmark_id}_blueprint_v2.json"
+    bp_v2_path.write_text(json.dumps(bp_v2, indent=2), encoding="utf-8")
+    v2_mp4 = out_dir / f"{benchmark_id}_final.mp4"
+    comp_v2 = _compile_blueprint_to_composition(
+        bp_v2, analyses, comp_id=benchmark_id, version="v2_final",
+        output_mp4=v2_mp4, width=width, height=height,
+    )
+    comp_v2_path = out_dir / f"{benchmark_id}_composition_v2.json"
+    comp_v2_path.write_text(json.dumps(comp_v2, indent=2), encoding="utf-8")
+
+    print(f"[ProStudio] {benchmark_id}: Step 8b rendering final 1080p MP4 & verifying...", flush=True)
+    render_v2_metrics = _render_isolated(comp_v2_path, work_dir, prefer_qsv=prefer_qsv)
+    sheet_v2 = out_dir / f"{benchmark_id}_sheet_v2.jpg"
+    metrics_v2 = _critic_metrics_isolated(
+        v2_mp4, comp_v2_path, sheet_v2, work_dir, expected_min_dialogue_s=expected_dlg_s,
+    )
+    critic_v2 = evaluate_pro_production(
+        v2_mp4, comp_v2, sheet_v2,
+        expected_min_dialogue_s=expected_dlg_s, use_qwen_vision=True,
+        precomputed_metrics=metrics_v2,
+    )
+
+    total_wall_s = round(time.monotonic() - t_start, 2)
+    report = {
+        "benchmark_id": benchmark_id,
+        "user_prompt": user_prompt,
+        "user_feedback": user_feedback,
+        "total_wall_seconds": total_wall_s,
+        "source_analyses": [
+            {
+                "alias": a.alias, "path": a.path, "duration_s": a.duration_s,
+                "vision_summary": a.vision_summary, "cleanest_zone": a.cleanest_zone,
+                "cinematography": a.cinematography,
+                "beat_bpm": a.beat_grid.get("bpm") if a.beat_grid else None,
+                "transcript_words_count": len(a.transcript_words),
+            }
+            for a in analyses
+        ],
+        "ai_telemetry": {
+            "vision_intake": vision_tel,
+            "director_v1": dir_stats,
+            "director_v2_revision": rev_stats,
+        },
+        "initial_production": {
+            "blueprint_json": str(bp_v1_path),
+            "composition_json": str(comp_v1_path),
+            "render_metrics": render_v1_metrics,
+            "critic": critic_v1.to_dict(),
+        },
+        "final_production": {
+            "blueprint_json": str(bp_v2_path),
+            "composition_json": str(comp_v2_path),
+            "render_metrics": render_v2_metrics,
+            "critic": critic_v2.to_dict(),
+        },
+    }
+    (out_dir / f"{benchmark_id}_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report

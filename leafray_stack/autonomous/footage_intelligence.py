@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 from typing import Any
 
@@ -82,6 +84,12 @@ class ClipIntelligence:
     narrative_beats: list[str] = field(default_factory=list)
     usable_quality_score: float = 0.5
     samples: list[dict] = field(default_factory=list)
+    human_presence_fraction: float = 0.0
+    subject_trajectory: list[dict[str, float]] = field(default_factory=list)
+    free_safe_zones: list[str] = field(default_factory=lambda: ["bottom_left", "bottom_right", "top_left", "top_right"])
+    transcript_words: list[dict[str, Any]] = field(default_factory=list)
+    transcript_language: str = ""
+    transcript_summary: str = ""
 
 
 @dataclass
@@ -171,6 +179,12 @@ class FootageIntelligenceReport:
                     "lighting_mood": c.lighting_mood,
                     "shot_scale": c.shot_scale,
                     "narrative_beats": c.narrative_beats,
+                    "human_presence_fraction": round(c.human_presence_fraction, 3),
+                    "subject_trajectory": c.subject_trajectory[:8],
+                    "free_safe_zones": c.free_safe_zones[:4],
+                    "transcript_language": c.transcript_language,
+                    "transcript_summary": c.transcript_summary[:240],
+                    "transcript_word_count": len(c.transcript_words),
                 }
                 for c in self.clips
             ],
@@ -178,7 +192,7 @@ class FootageIntelligenceReport:
 
 
 _CV_AND_AUDIO_SCRIPT = r'''
-import json, pathlib, subprocess, sys
+import json, pathlib, shutil, subprocess, sys
 import av, cv2, librosa, numpy as np, pyloudnorm as pyln, soundfile as sf
 from scenedetect import SceneManager, open_video
 from scenedetect.detectors import ContentDetector
@@ -292,6 +306,14 @@ def analyze_audio_stream(src_path, aid, is_external):
     except Exception:
         pass
     finally:
+        if spec.get("keep_speech_wav") and tmp_wav.is_file():
+            try:
+                dst_wav = out_dir / f"{aid}_speech_16k.wav"
+                if tmp_wav.stat().st_size <= 4_000_000:
+                    shutil.copy2(tmp_wav, dst_wav)
+                    tel["speech_wav_path"] = str(dst_wav)
+            except Exception:
+                pass
         if spec.get("local_dialogue") and tmp_wav.is_file():
             tmp_wav.rename(out_dir / "dialogue.wav")
         else:
@@ -396,13 +418,21 @@ for item in spec["assets"]:
     warmth_vals = []
     flow_vec_sum = [0.0, 0.0]
 
-    # Pick 4 chronological positions across the video for filmstrip grid
-    strip_picks = sorted({indices[0], indices[len(indices)//3], indices[(2*len(indices))//3], indices[-1]})
-    if cuts:
+    # Pick chronological positions across the video for filmstrip grid (6 panels for single video, 4 for multi).
+    want_tiles = 6 if len([a for a in spec["assets"] if a["asset_kind"] in ("video", "image")]) == 1 else 4
+    if len(indices) >= want_tiles:
+        strip_picks = sorted({indices[int(round(k * (len(indices) - 1) / max(1, want_tiles - 1)))] for k in range(want_tiles)})
+    else:
+        strip_picks = list(indices)
+    if cuts and want_tiles == 4:
         center = cuts[len(cuts)//2]
         strip_picks = sorted({indices[0], indices[-1], *[min(indices, key=lambda i: abs(i*1000/fps-center-offset))
                                                          for offset in (-100, 100)]})
     strip_tiles = []
+    matte_want = min(10, max(4, len(indices)))
+    matte_picks = set(indices[i] for i in np.linspace(0, len(indices) - 1, min(matte_want, len(indices)), dtype=int)) if indices else set()
+    matte_frames_rgb = []
+    matte_ts_ms = []
 
     for idx in indices:
         cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
@@ -481,33 +511,62 @@ for item in spec["assets"]:
             cv2.rectangle(labeled, (0, 0), (tw, 22), (10, 12, 16), -1)
             cv2.putText(labeled, f"{aid[-8:]} @ {ts_ms/1000.0:.2f}s  m={flow_mag:.1f} q={q_score:.2f}", (6, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (240, 240, 245), 1, cv2.LINE_AA)
             strip_tiles.append(labeled)
+        if idx in matte_picks and len(matte_frames_rgb) < 10:
+            probe_rgb = cv2.cvtColor(cv2.resize(bgr, (256, 144), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+            matte_frames_rgb.append(probe_rgb.tobytes())
+            matte_ts_ms.append(int(ts_ms))
     cap.release()
+    if matte_frames_rgb:
+        mpath = out_dir / f"{aid}_matte_probe.rgb"
+        mpath.write_bytes(b"".join(matte_frames_rgb))
+        info["matte_probe_path"] = str(mpath)
+        info["matte_probe_ts_ms"] = matte_ts_ms
 
     info["samples"] = [{"ms": int(t), "possible_type_zone": type_zones.get(t), "motion": round(float(m),2), "luma": round(float(l),3),
                         "quality": round(float(q),2)} for t, _, l, _, m, _, q in frame_scores]
     if strip_tiles:
-        while len(strip_tiles) < 4:
-            strip_tiles.append(strip_tiles[-1].copy())
-        top_row = np.hstack(strip_tiles[:2])
-        bot_row = np.hstack(strip_tiles[2:4])
-        grid = np.vstack([top_row, bot_row])
         grid_path = out_dir / f"{aid}_filmstrip.jpg"
-        cv2.imwrite(str(grid_path), grid, [int(cv2.IMWRITE_JPEG_QUALITY), 86])
-        info["filmstrip_grid_path"] = str(grid_path)
-        strip_1x4 = np.hstack(strip_tiles[:4])
-        band_h = 26
-        band = np.full((band_h, strip_1x4.shape[1], 3), (18, 22, 28), dtype=np.uint8)
-        cv2.putText(
-            band,
-            f"CLIP {len(master_rows)+1} id={aid} | dur={info['duration_ms']}ms | chronological samples",
-            (10, 18),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.48,
-            (145, 225, 255),
-            1,
-            cv2.LINE_AA,
-        )
-        master_rows.append(np.vstack([band, strip_1x4]))
+        if len(strip_tiles) >= 6:
+            r0 = np.hstack(strip_tiles[:3])
+            r1 = np.hstack(strip_tiles[3:6])
+            grid = np.vstack([r0, r1])
+            cv2.imwrite(str(grid_path), grid, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+            info["filmstrip_grid_path"] = str(grid_path)
+            band_h = 26
+            band = np.full((band_h, grid.shape[1], 3), (18, 22, 28), dtype=np.uint8)
+            cv2.putText(
+                band,
+                f"CLIP {len(master_rows)+1} id={aid} | dur={info['duration_ms']}ms | 6 chronological keyframes",
+                (10, 18),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.48,
+                (145, 225, 255),
+                1,
+                cv2.LINE_AA,
+            )
+            master_rows.append(np.vstack([band, grid]))
+        else:
+            while len(strip_tiles) < 4:
+                strip_tiles.append(strip_tiles[-1].copy())
+            top_row = np.hstack(strip_tiles[:2])
+            bot_row = np.hstack(strip_tiles[2:4])
+            grid = np.vstack([top_row, bot_row])
+            cv2.imwrite(str(grid_path), grid, [int(cv2.IMWRITE_JPEG_QUALITY), 86])
+            info["filmstrip_grid_path"] = str(grid_path)
+            strip_1x4 = np.hstack(strip_tiles[:4])
+            band_h = 26
+            band = np.full((band_h, strip_1x4.shape[1], 3), (18, 22, 28), dtype=np.uint8)
+            cv2.putText(
+                band,
+                f"CLIP {len(master_rows)+1} id={aid} | dur={info['duration_ms']}ms | chronological samples",
+                (10, 18),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.48,
+                (145, 225, 255),
+                1,
+                cv2.LINE_AA,
+            )
+            master_rows.append(np.vstack([band, strip_1x4]))
 
     if mid_frame is not None:
         info["dominant_hex"] = extract_palette(mid_frame)
@@ -615,34 +674,137 @@ print(json.dumps({"clips": results, "waveform_sheet_path": wave_sheet_path, "mas
 '''
 
 
-def _vision_schema() -> dict[str, Any]:
+def _vision_schema(num_clips: int = 8, valid_ids: list[str] | None = None) -> dict[str, Any]:
+    mc = max(1, min(12, int(num_clips)))
+    id_prop: dict[str, Any] = {"type": "string"}
+    if valid_ids:
+        id_prop["enum"] = list(valid_ids)
     return {
         "type": "object",
         "properties": {
-            "detected_subject_domain": {"type": "string"},
-            "semantic_overview": {"type": "string"},
-            "story_potential": {"type": "string"},
-            "audio_environment": {"type": "string"},
-            "story_order_hint": {"type": "array", "items": {"type": "string"}},
+            "detected_subject_domain": {"type": "string", "maxLength": 48},
+            "semantic_overview": {"type": "string", "maxLength": 160},
+            "story_potential": {"type": "string", "maxLength": 140},
+            "audio_environment": {"type": "string", "maxLength": 80},
+            "story_order_hint": {"type": "array", "maxItems": mc, "items": dict(id_prop)},
             "clips": {
                 "type": "array",
+                "maxItems": mc,
                 "items": {
                     "type": "object",
                     "properties": {
-                        "asset_id": {"type": "string"},
-                        "semantic_summary": {"type": "string"},
-                        "temporal_progression": {"type": "string"},
-                        "detected_subjects": {"type": "array", "items": {"type": "string"}},
-                        "lighting_mood": {"type": "string"},
-                        "shot_scale": {"type": "string"},
-                        "narrative_beats": {"type": "array", "items": {"type": "string"}},
+                        "asset_id": dict(id_prop),
+                        "semantic_summary": {"type": "string", "maxLength": 140},
+                        "temporal_progression": {"type": "string", "maxLength": 140},
+                        "detected_subjects": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 24}},
+                        "lighting_mood": {"type": "string", "maxLength": 40},
+                        "shot_scale": {"type": "string", "maxLength": 32},
+                        "narrative_beats": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 64}},
                     },
-                    "required": ["asset_id", "semantic_summary", "detected_subjects", "lighting_mood", "shot_scale"],
+                    "required": ["asset_id", "semantic_summary", "temporal_progression", "detected_subjects", "lighting_mood", "shot_scale"],
                 },
             },
         },
         "required": ["detected_subject_domain", "semantic_overview", "story_order_hint", "clips"],
     }
+
+
+def _enrich_human_trajectory(ci: ClipIntelligence, probe_path: Path, ts_list: list[int]) -> None:
+    """Measure human segmentation trajectory and non-colliding safe overlay corners via AppContainer matte."""
+    if not probe_path.is_file() or not ts_list:
+        return
+    try:
+        from .matting import segment
+        rgb = probe_path.read_bytes()
+        frame_bytes = 256 * 144 * 3
+        n = min(len(ts_list), len(rgb) // frame_bytes)
+        if n < 2:
+            return
+        rgb = rgb[:n * frame_bytes]
+        matte = segment(rgb, 256, 144, cuts=tuple(range(1, n)))
+        alpha = matte.alpha
+        plane = 256 * 144
+        traj: list[dict[str, float]] = []
+        corner_scores = {"top_left": 0.0, "top_right": 0.0, "bottom_left": 0.0, "bottom_right": 0.0}
+        human_frames = 0
+        for i in range(n):
+            frame = alpha[i * plane:(i + 1) * plane]
+            xs: list[int] = []
+            ys: list[int] = []
+            tl = tr = bl = br = 0
+            for y in range(144):
+                row = frame[y * 256:(y + 1) * 256]
+                for x in range(256):
+                    if row[x] >= 128:
+                        xs.append(x)
+                        ys.append(y)
+                        if y < 64:
+                            if x < 118:
+                                tl += 1
+                            elif x >= 138:
+                                tr += 1
+                        elif y >= 82:
+                            if x < 118:
+                                bl += 1
+                            elif x >= 138:
+                                br += 1
+            corner_scores["top_left"] += tl / (64 * 118)
+            corner_scores["top_right"] += tr / (64 * 118)
+            corner_scores["bottom_left"] += bl / (62 * 118)
+            corner_scores["bottom_right"] += br / (62 * 118)
+            frac = len(xs) / plane
+            if frac >= 0.025:
+                human_frames += 1
+                x0, x1 = min(xs) / 256.0, max(xs) / 256.0
+                y0, y1 = min(ys) / 144.0, max(ys) / 144.0
+                traj.append({
+                    "ms": float(ts_list[i]),
+                    "cx": round((x0 + x1) * 0.5, 3),
+                    "cy": round((y0 + y1) * 0.5, 3),
+                    "bw": round(max(0.05, x1 - x0), 3),
+                    "bh": round(max(0.08, y1 - y0), 3),
+                    "area": round(frac, 3),
+                })
+        ci.human_presence_fraction = round(human_frames / max(1, n), 3)
+        if traj:
+            ci.subject_trajectory = traj
+            ranked = sorted(
+                corner_scores.keys(),
+                key=lambda k: (corner_scores[k] / n, 0 if k == ci.cleanest_overlay_zone else 1),
+            )
+            ci.free_safe_zones = ranked
+            if corner_scores.get(ci.cleanest_overlay_zone, 0.0) / n > 0.08 and ranked:
+                ci.cleanest_overlay_zone = ranked[0]
+    except Exception:
+        pass
+    finally:
+        probe_path.unlink(missing_ok=True)
+
+
+def _enrich_whisper_transcript(ci: ClipIntelligence, wav_path: Path) -> None:
+    """Run local Whisper speech transcription when embedded audio contains plausible speech."""
+    if not wav_path.is_file():
+        return
+    try:
+        if (
+            ci.audio_telemetry.rms_dbfs <= -46.0
+            or not 1000 <= ci.duration_ms <= 120000
+            or wav_path.stat().st_size > 4_000_000
+        ):
+            return
+        from .local_inference import transcribe
+        res = transcribe(wav_path.read_bytes(), language="auto")
+        words = [
+            w for w in (res.get("words") or [])
+            if str(w.get("text") or "").strip()
+            and not str(w.get("text") or "").strip().startswith(("[", "("))
+        ]
+        if len(words) >= 2:
+            ci.transcript_words = words
+            ci.transcript_language = str(res.get("language") or "")
+            ci.transcript_summary = " ".join(str(w["text"]).strip() for w in words[:48])[:280]
+    except Exception:
+        pass
 
 
 def analyze_project_footage(
@@ -673,11 +835,13 @@ def analyze_project_footage(
             }
         )
 
+    local_ai_active = bool(ai_hub is not None and getattr(ai_hub.config, "allow_local_qwen", False))
     spec_path.write_text(
         json.dumps(
             {
                 "assets": normalized_assets,
                 "local_dialogue": local_dialogue and len(normalized_assets) == 1,
+                "keep_speech_wav": local_ai_active and os.environ.get("LEAFRAY_TEST_OFFLINE_AI") != "1",
                 "frames_dir": str(frames_dir),
                 "repo_root": str(Path(__file__).resolve().parents[2]),
             }
@@ -704,7 +868,9 @@ def analyze_project_footage(
 
     for c in raw_cv.get("clips", []):
         best_wins = [ShotCandidate(**bw) for bw in c.get("best_windows", [])]
-        atel = AudioTelemetry(**(c.get("audio_telemetry") or {}))
+        atel_dict = dict(c.get("audio_telemetry") or {})
+        swav = atel_dict.pop("speech_wav_path", None)
+        atel = AudioTelemetry(**atel_dict)
         ci = ClipIntelligence(
             asset_id=c["asset_id"],
             path=c["path"],
@@ -735,6 +901,15 @@ def analyze_project_footage(
             audio_telemetry=atel, samples=c.get("samples", []),
             usable_quality_score=c.get("usable_quality_score", 0.6),
         )
+        mprobe = c.get("matte_probe_path")
+        if mprobe and ci.asset_kind == "video" and (local_ai_active or os.environ.get("LEAFRAY_LOCAL_MATTE_SCAN") == "1"):
+            _enrich_human_trajectory(ci, Path(mprobe), list(c.get("matte_probe_ts_ms") or []))
+        elif mprobe:
+            Path(mprobe).unlink(missing_ok=True)
+        if swav and local_ai_active and not local_dialogue:
+            _enrich_whisper_transcript(ci, Path(swav))
+        elif swav:
+            Path(swav).unlink(missing_ok=True)
         clips.append(ci)
         if ci.asset_kind == "audio":
             has_external_audio = True
@@ -794,32 +969,43 @@ def analyze_project_footage(
                         f"motion={vc.camera_motion_class} ({vc.flow_direction}), peak_action={vc.peak_action_ms}ms, "
                         f"safe_zone={vc.cleanest_overlay_zone}, audio={vc.audio_telemetry.audio_character}"
                     )
-        if wave_sheet and Path(wave_sheet).is_file() and len(image_paths) < 2:
+        if wave_sheet and Path(wave_sheet).is_file() and len(image_paths) < 2 and not local_ai_active:
             image_paths.append(Path(wave_sheet))
             frame_map_lines.append(f"- audio_waveforms_and_onsets: image[{len(image_paths) - 1}]")
-        if audio_prev and Path(audio_prev).is_file():
+        if audio_prev and Path(audio_prev).is_file() and not local_ai_active:
             audio_paths.append(Path(audio_prev))
 
         if image_paths:
+            trajectory_lines = []
+            for vc in visual_clips:
+                extra = []
+                if vc.human_presence_fraction > 0:
+                    extra.append(f"human_presence={vc.human_presence_fraction:.2f}, free_corners={vc.free_safe_zones[:2]}")
+                if vc.transcript_summary:
+                    extra.append(f"speech={vc.transcript_summary[:140]!r}")
+                if extra:
+                    trajectory_lines.append(f"  * {vc.asset_id}: " + "; ".join(extra))
+            traj_block = ("Specialist measurements:\n" + "\n".join(trajectory_lines) + "\n") if trajectory_lines else ""
             prompt = (
                 "You are LeafRay's Chief Multimodal & Temporal Footage Analyst.\n"
-                "Inspect ALL labeled chronological strips in the attached contact sheet (plus audio waveform/snippet when present).\n"
+                "Inspect ALL labeled chronological strips in the attached contact sheet.\n"
                 f"Optional User Prompt: {user_prompt!r}\n"
                 "Media mapping:\n" + "\n".join(frame_map_lines) + "\n"
+                + traj_block +
                 "Audio summary:\n" + audio_env + "\n"
                 "Describe only visible samples, timestamp the progression in seconds, flag uncertainty. Provide exact asset_ids in causal story_order_hint (setup/prep -> process -> climax action -> finished reveal) and describe real subjects, lighting mood, shot scale, temporal progression, and best narrative beats without inventing unseen objects."
             )
             vres = ai_hub.request_structured(
                 task_kind="multimodal_footage_understanding",
                 prompt=prompt,
-                schema=_vision_schema(),
+                schema=_vision_schema(len(visual_clips), [vc.asset_id for vc in visual_clips]),
                 image_paths=image_paths,
                 audio_paths=audio_paths if audio_paths else None,
                 prefer_antigravity=False,
                 effort="medium",
                 escalation_effort="low",
                 multimodal_authorized=multimodal_authorized,
-                max_output_tokens=3600,
+                max_output_tokens=512 if local_ai_active else 3600,
                 temperature=0.2,
             )
             if vres.ok and vres.is_real_ai and vres.payload:

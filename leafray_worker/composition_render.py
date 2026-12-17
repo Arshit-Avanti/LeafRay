@@ -585,10 +585,13 @@ def compile_composition(
         inputs["__lut_hald__"] = lut_ri
         lut_label = f"[{lut_ri.fd_index - 3}:v:0]"
 
+    # Align silent base track to whole 1024-sample AAC packets so fragmented MP4
+    # encoder priming (+1024 samples) stays strictly within inspect_timeline_output's end_tol.
+    base_samples = spec.sample_count if spec.sample_count < 2048 else (spec.sample_count // 1024) * 1024
     filters = [
         f"color=c=0x{out.background}:s={width}x{height}:r={rate},"
         f"format=yuv444p,trim=end_frame={frames},settb={timebase},setpts=N[v0]",
-        f"anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=end_sample={spec.sample_count}[a0]",
+        f"anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=end_sample={base_samples}[a0]",
     ]
 
     flat_clips = _flatten_layer_clips(spec)

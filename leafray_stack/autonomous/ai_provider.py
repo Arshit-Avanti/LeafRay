@@ -139,6 +139,7 @@ class AIProviderConfig:
     enable_gemini_audio: bool = True
     enable_gemini_video: bool = True
     agy_quota_preserve_threshold: float = 0.08
+    allow_local_qwen: bool = False
 
     def __post_init__(self) -> None:
         if self.gemini_credential_target not in GEMINI_CREDENTIAL_TARGETS:
@@ -152,7 +153,7 @@ class AIProviderConfig:
 @dataclass
 class AIProviderResult:
     ok: bool
-    provider: str  # "antigravity" | "gemini_3_8_flash" | "ai_unavailable"
+    provider: str  # "antigravity" | "gemini_3_8_flash" | "local_qwen_4b" | "ai_unavailable"
     model: str
     task_kind: str
     payload: dict[str, Any] = field(default_factory=dict)
@@ -162,6 +163,7 @@ class AIProviderResult:
     is_real_ai: bool = False
     effort: str = "medium"
     multimodal_kinds: list[str] = field(default_factory=list)
+    telemetry: dict[str, Any] = field(default_factory=dict)
 
 
 def _strip_json_fences(text: str) -> str:
@@ -276,20 +278,98 @@ class AIProviderHub:
         return AGY_MODELS_BY_EFFORT.get(eff, AGY_MODEL_DEFAULT), eff
 
     def _record_event(self, res: AIProviderResult) -> AIProviderResult:
-        self.event_log.append(
-            {
-                "task_kind": res.task_kind,
-                "ok": res.ok,
-                "is_real_ai": res.is_real_ai,
-                "provider": res.provider,
-                "model": res.model,
-                "effort": res.effort,
-                "multimodal_kinds": list(res.multimodal_kinds),
-                "latency_ms": res.latency_ms,
-                "error_detail": res.error_detail[:180],
-            }
-        )
+        entry: dict[str, Any] = {
+            "task_kind": res.task_kind,
+            "ok": res.ok,
+            "is_real_ai": res.is_real_ai,
+            "provider": res.provider,
+            "model": res.model,
+            "effort": res.effort,
+            "multimodal_kinds": list(res.multimodal_kinds),
+            "latency_ms": res.latency_ms,
+            "error_detail": res.error_detail[:180],
+        }
+        if res.telemetry:
+            entry["telemetry"] = dict(res.telemetry)
+        self.event_log.append(entry)
         return res
+
+    def _call_local_qwen(
+        self,
+        *,
+        task_kind: str,
+        prompt: str,
+        schema: dict[str, Any],
+        image_paths: list[Path] | None = None,
+        effort: str = "medium",
+        max_output_tokens: int = 1024,
+    ) -> AIProviderResult:
+        t0 = time.monotonic()
+        eff = _normalize_effort(effort)
+        if not self.config.allow_local_qwen:
+            return AIProviderResult(
+                ok=False, provider="ai_unavailable", model="Qwen3.5-4B-Q4_K-U.gguf",
+                task_kind=task_kind, error_detail="Local Qwen 4B disabled in hub config.",
+                effort=eff,
+            )
+        if self._requests_used >= self.config.max_requests_per_run or self._remaining_seconds() < 12.0:
+            return AIProviderResult(
+                ok=False, provider="ai_unavailable", model="Qwen3.5-4B-Q4_K-U.gguf",
+                task_kind=task_kind, error_detail="Local Qwen 4B request/wall budget exhausted.",
+                effort=eff,
+            )
+        self._requests_used += 1
+        img_bytes: list[bytes] = []
+        if image_paths:
+            for p in image_paths[:4]:
+                path = Path(p)
+                if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} and path.stat().st_size <= 8 * 1024 * 1024:
+                    img_bytes.append(path.read_bytes())
+        timeout_s = max(35, min(int(self._remaining_seconds()) - 5, 180))
+        try:
+            from .local_inference import run_qwen_text_json, run_qwen_vision_json
+            if img_bytes:
+                parsed, stats = run_qwen_vision_json(
+                    img_bytes,
+                    prompt,
+                    schema,
+                    max_tokens=max(128, min(int(max_output_tokens), 512)),
+                    context=4096,
+                    image_max_tokens=384,
+                    timeout=timeout_s,
+                )
+            else:
+                parsed, stats = run_qwen_text_json(
+                    prompt,
+                    schema,
+                    max_tokens=max(128, min(int(max_output_tokens), 640)),
+                    context=4096,
+                    timeout=timeout_s,
+                )
+            return AIProviderResult(
+                ok=True,
+                provider="local_qwen_4b",
+                model=str(stats.get("model") or "Qwen3.5-4B-Q4_K-U.gguf"),
+                task_kind=task_kind,
+                payload=parsed,
+                raw_text=json.dumps(parsed),
+                latency_ms=int((time.monotonic() - t0) * 1000),
+                is_real_ai=True,
+                effort=eff,
+                multimodal_kinds=["image"] if img_bytes else [],
+                telemetry=stats,
+            )
+        except Exception as exc:
+            return AIProviderResult(
+                ok=False,
+                provider="ai_unavailable",
+                model="Qwen3.5-4B-Q4_K-U.gguf",
+                task_kind=task_kind,
+                latency_ms=int((time.monotonic() - t0) * 1000),
+                error_detail=f"local_qwen_failed:{type(exc).__name__}:{exc}",
+                is_real_ai=False,
+                effort=eff,
+            )
 
     @staticmethod
     def _mime_for_media(path: Path) -> str | None:
@@ -791,6 +871,18 @@ class AIProviderHub:
         """Route structured task between Antigravity (preferred complex) and Gemini 3.8 Flash only."""
         eff = _normalize_effort(effort)
         esc_eff = _normalize_effort(escalation_effort or effort)
+        if self.config.allow_local_qwen:
+            qwen_res = self._call_local_qwen(
+                task_kind=task_kind,
+                prompt=prompt,
+                schema=schema,
+                image_paths=image_paths,
+                effort=eff,
+                max_output_tokens=max_output_tokens,
+            )
+            if qwen_res.ok or (not self.config.allow_gemini_api and not self.config.allow_agy_subprocess):
+                return self._record_event(qwen_res)
+
         if prefer_antigravity and self.config.prefer_antigravity_for_complex:
             agy_res = self._call_antigravity_cli(
                 task_kind=task_kind,

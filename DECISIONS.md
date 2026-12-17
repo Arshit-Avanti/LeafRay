@@ -68,3 +68,13 @@ The desktop submits one production graph to the current worker. Existing analysi
 ## V13 · 14 December 2026
 
 **VERIFIED** Keep content-addressed video reuse within the current job, compose transitions afresh and preserve a continuous audio clock. Reuse pinned project assets for mix-only candidates. Keep QSV encoding and software alpha after three failed overlay routes. Restrict experimental automatic matte processing to the exact approved public hash with external review off. [Evidence](HANDOVER_V13.md)
+
+## V14 · 14 December 2026 (Creative Intelligence & Multi-Engine Editing)
+
+**VERIFIED** Run `Qwen3.5-4B-Q4_K-U` + `mmproj-Qwen3.5-4B-F16` sequentially on CPU (`-ngl 0 -t 6 -tb 8`) gated by `available_commit_bytes()` + physical reserve instead of shared-RAM Vulkan (`-ngl 99`). Constrain local Qwen 4B structured schemas (`_director_schema_local`) using short clip aliases and `additionalProperties: false` enum controls so planning stays deterministic (~75 s) without hex-ID hallucinations or token truncation. Enforce separate `technical_passed` and `creative_passed` acceptance gates (`rejected_weak` on single static long takes or unintended near-silent mixes) and raise `WorkerFailure.RESOURCE_BLOCKED`/`TASK_FAILED` when an active local Qwen leader fails rather than falling back silently to offline deterministic templates. [Handover](HANDOVER_V14.md) · [Qwen qualification](QWEN_V14.md)
+
+## Desktop Production & Engine Hardening · 2026-12-17
+
+- **VERIFIED** Align `anullsrc` `[a0]` length in `leafray_worker/composition_render.py` to `(spec.sample_count // 1024) * 1024` (when `>= 2048`) so fragmented MP4 AAC encoder priming (`+1024` samples) never pushes `a_dur - v_dur` past `inspect_timeline_output`'s `end_tol` (`1/fps` at `30fps` = `0.03343s`), eliminating `30fps` final publish rejections while keeping lip-sync `start_time=0.0`.
+- **VERIFIED** Replace the single-poll `128 MiB` physical RAM emergency abort in `leafray_stack/autonomous/local_inference.py` with a sustained `3.0s` (`15` consecutive 200ms samples `< 64 MiB`) physical floor plus immediate `< 256 MiB` commit abort so transient standby/pagecache pressure during 4B GGUF `mmap` does not falsely abort when `> 7 GiB` Windows commit headroom remains free.
+- **VERIFIED** Keep all 20 creative repositories integrated behind `leafray_stack/pro_studio/` with AI Creative Director autonomy, deterministic craft pacing guards (4-clip commercial ordering, blurred intro trimming, opaque `.end-card` hero separation), `worker_runner.py` unbuffered piped logging, and real desktop exports verified via `leafray.sqlite3` SHA-256 provenance.
