@@ -691,7 +691,7 @@ def _enforce_graphics_discipline(
         ltype = str(lyr.get("type") or "")
         if ltype == "end_card":
             orig_len = float(lyr["end_s"]) - float(lyr["start_s"])
-            ec_len = _clamp(orig_len if orig_len > 0 else 1.35, 1.0, 1.5)
+            ec_len = _clamp(orig_len if orig_len > 0 else 1.5, 1.0, 1.5)
             min_start = min(last_out - 1.0, last_in + 0.15)
             lyr["start_s"] = round(max(min_start, last_out - ec_len), 3)
             lyr["end_s"] = round(last_out, 3)
@@ -1677,8 +1677,19 @@ def _compile_blueprint_to_composition(
             "why": g.get("why") or f"{zone} emphasis for '{g['headline'] or g['kicker']}'",
         })
 
-    # Add perspective ground telemetry if enabled
-    if vfx_cfg["enable_ground_plane"]:
+    # Add perspective ground telemetry ONLY when explicitly allowed by niche/template
+    _sports_disallowed_tpl = {"commercial-ads", "restaurant-food", "cinematic", "documentary", "podcast"}
+    _sports_prompt_hit = bool(re.search(
+        r"\b(sport|sports|fitness|workout|athlete|basketball|soccer|running|sprint|hud|telemetry|joint_callout)\b",
+        str(user_prompt or ""),
+        re.IGNORECASE,
+    ))
+    sports_hud_allowed = (
+        template_id == "high-energy-motion"
+        or (_sports_prompt_hit and template_id not in _sports_disallowed_tpl)
+        or (bp["production_type"] == "vfx_cinematic" and template_id not in _sports_disallowed_tpl and _sports_prompt_hit)
+    )
+    if vfx_cfg["enable_ground_plane"] and sports_hud_allowed:
         layers_out.append({
             "id": "ground_telemetry_plane",
             "type": "ground_telemetry",
@@ -1688,29 +1699,58 @@ def _compile_blueprint_to_composition(
             "content": {"label": _clean_copy(vfx_cfg["ground_label"]) or "KINETIC TRACK", "tokens": tokens},
         })
 
-    # Map synchronized Whisper word-level captions across edited timeline!
+    # Ensure commercial / brand edits always land with a crisp opaque closing end_card
+    if not any(l.get("type") == "end_card" for l in layers_out) and (
+        bp["production_type"] == "commercial" or template_id in ("commercial-ads", "restaurant-food", "personal-branding")
+    ):
+        ec_len = 1.50
+        ec_start = round(max(0.0, total_dur - ec_len), 3)
+        layers_out.append({
+            "id": f"lyr_{len(layers_out):02d}_end_card",
+            "type": "end_card",
+            "start_s": ec_start,
+            "end_s": round(total_dur, 3),
+            "z_layer": "foreground_overlay",
+            "content": {
+                "monogram": _clean_copy(bp.get("monogram") or "LR") or "LR",
+                "brand": _clean_copy(bp.get("brand_or_subject") or "LEAFRAY"),
+                "tagline": _clean_copy(bp.get("tagline") or ""),
+                "intensity": 0.85,
+                "show_rings": True,
+                "preferred_zone": "center",
+            },
+        })
+
+    # Map synchronized Whisper word-level captions ONLY when real spoken words exist (>= 2 clean words)
     all_words = [word for src in video_clips for word in src.transcript_words]
-    if bp.get("dialogue_captions_enabled") and all_words:
-        cues = build_timeline_captions(all_words, shots_out, words_by_path={a.path: a.transcript_words for a in video_clips})
+    clean_spoken_words = [
+        w for w in all_words
+        if len(re.sub(r"[^A-Za-z0-9\u0900-\u097F]", "", str(w.get("text") or w.get("word") or ""))) >= 1
+    ]
+    if bp.get("dialogue_captions_enabled") and len(clean_spoken_words) >= 2:
+        cues = build_timeline_captions(clean_spoken_words, shots_out, words_by_path={a.path: a.transcript_words for a in video_clips})
         if cues:
             emp_words = list(bp.get("caption_emphasis_words") or [])
             if not emp_words:
                 emp_words = [
                     str(w.get("word") or w.get("text") or "").strip(".,!?")
-                    for w in all_words
+                    for w in clean_spoken_words
                     if any(ch.isdigit() for ch in str(w.get("word") or w.get("text") or ""))
                 ][:6]
-            layers_out.append({
-                "id": "broadcast_captions",
-                "type": "caption_track",
-                "start_s": 0.0,
-                "end_s": total_dur,
-                "z_layer": "foreground_overlay",
-                "content": {
-                    "cues": cues,
-                    "emphasis_words": emp_words,
-                },
-            })
+            cap_start = max(0.0, min(float(c.get("start_s", 0.0)) for c in cues) - 0.05)
+            cap_end = min(total_dur, max(float(c.get("end_s", total_dur)) for c in cues) + 0.10)
+            if cap_end - cap_start >= 0.35:
+                layers_out.append({
+                    "id": "broadcast_captions",
+                    "type": "caption_track",
+                    "start_s": round(cap_start, 3),
+                    "end_s": round(cap_end, 3),
+                    "z_layer": "foreground_overlay",
+                    "content": {
+                        "cues": cues,
+                        "emphasis_words": emp_words,
+                    },
+                })
 
     # Build color grading config (clamping out-of-range AI floats defensively)
     cg = bp["color_grade"]
@@ -1835,7 +1875,7 @@ def _compile_blueprint_to_composition(
             "smoothing_alpha": 0.28,
         },
         "perspective_plane": {
-            "enabled": bool(vfx_cfg["enable_ground_plane"]),
+            "enabled": bool(vfx_cfg["enable_ground_plane"] and sports_hud_allowed),
             "dst_quad_norm": [[0.0, 0.72], [1.0, 0.78], [1.0, 1.00], [0.0, 0.94]],
             "opacity": 0.76,
             "blend_mode": "screen",

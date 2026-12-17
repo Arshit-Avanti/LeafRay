@@ -562,6 +562,87 @@ class ProStudioUnitTests(unittest.TestCase):
         self.assertNotIn("secret", err.safe_message)
         self.assertIn("<path>", err.safe_message)
 
+    def test_wave0_visual_gating_and_overlay_layout(self):
+        from leafray_stack.pro_studio.composition_engine import WEB_RENDERER
+
+        # 1. Verify ground_telemetry is blocked on commercial/coffee templates, allowed on high-energy-motion
+        analysis = SourceAnalysis(
+            alias="c0",
+            path="coffee.mp4",
+            kind="video",
+            duration_s=10.0,
+            width=1280,
+            height=720,
+            fps=24.0,
+            has_audio=True,
+            mean_luma=0.52,
+            warmth_rb=0.1,
+            motion_score=4.5,
+            human_fraction=0.6,
+            pose_peak_s=4.0,
+            cleanest_zone="top_right",
+            transcript_words=[{"text": "ᶀ", "start": 0.2, "end": 0.4}],
+        )
+        bp = {
+            "production_type": "commercial",
+            "niche": "coffee",
+            "sub_niche": "specialty coffee",
+            "target_audience": "coffee lovers",
+            "emotional_intent": "warm craft",
+            "theme": "Morning pour-over craft",
+            "brand_or_subject": "Roast",
+            "tagline": "Crafted daily",
+            "monogram": "R",
+            "hook_strategy": "Steam closeup",
+            "art_style": "editorial_glass",
+            "display_font": "Instrument Serif",
+            "motion_ease": "softLand",
+            "fps": 24,
+            "letterbox_ratio": 0.0,
+            "dialogue_captions_enabled": True,
+            "caption_emphasis_words": [],
+            "palette": {"primary": "#0c0a09", "secondary": "#1e3a5f", "accent": "#e0a964", "ink": "#f7f2ea"},
+            "shots": [
+                {"clip": "c0", "role": "prep", "source_in_s": 0.5, "source_out_s": 3.5, "camera_move": "breathing_push", "speed_mode": "constant", "transition_in": "fade_from_black", "zoom_end": 1.08, "keep_source_audio": False, "audio_mode": "bed_only", "why": "Open frame"},
+                {"clip": "c0", "role": "reveal", "source_in_s": 4.0, "source_out_s": 7.5, "camera_move": "locked_off", "speed_mode": "constant", "transition_in": "cut", "zoom_end": 1.04, "keep_source_audio": False, "audio_mode": "bed_only", "why": "Close frame"},
+            ],
+            "graphics": [
+                {"type": "chapter_badge", "zone": "top_left", "start_s": 0.2, "end_s": 2.4, "kicker": "01", "headline": "BARISTA", "subtext": "", "metric": "01"},
+            ],
+            "vfx": {
+                "enable_segmentation": False,
+                "enable_pose_tracking": False,
+                "enable_object_tracking": False,
+                "enable_ground_plane": True,
+                "ground_label": "01M TRACK",
+                "rim_light_boost": 0.0,
+                "volumetric_shafts": 0.1,
+                "atmospheric_particles": 0.0,
+            },
+            "color_grade": {"preset": "warm_golden_hour", "lut_filename": "none", "exposure_ev": 0.1, "contrast": 1.08, "saturation": 1.04, "temperature": 0.08, "halation_strength": 0.08},
+            "audio": {"music_style": "minimal_ambient", "bpm": 100, "music_gain_db": -12.0, "sfx_gain_db": -6.5, "use_room_tone": False},
+        }
+        comp_coffee = _compile_blueprint_to_composition(
+            bp, [analysis], comp_id="w0_coffee", version="v1", output_mp4=Path("out.mp4"),
+            user_prompt="fast pacing crisp brew", template_id="commercial-ads",
+        )
+        ltypes = [l["type"] for l in comp_coffee["motion_graphics"]["layers"]]
+        self.assertNotIn("ground_telemetry", ltypes)
+        self.assertNotIn("caption_track", ltypes)
+        self.assertIn("end_card", ltypes)
+        self.assertFalse(comp_coffee["vfx_compositing"]["perspective_plane"]["enabled"])
+
+        comp_sport = _compile_blueprint_to_composition(
+            bp, [analysis], comp_id="w0_sport", version="v1", output_mp4=Path("out.mp4"),
+            user_prompt="athlete sprint telemetry", template_id="high-energy-motion",
+        )
+        self.assertIn("ground_telemetry", [l["type"] for l in comp_sport["motion_graphics"]["layers"]])
+
+        # 2. Verify web_renderer keeps chapter_badge / caption_track fit-content and end_card opaque
+        src = WEB_RENDERER.read_text(encoding="utf-8")
+        self.assertIn("layer.type !== 'end_card'", src)
+        self.assertIn("box.style.width = 'fit-content'", src)
+
 
 if __name__ == "__main__":
     unittest.main()

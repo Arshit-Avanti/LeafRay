@@ -331,11 +331,12 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   /* Broadcast Animated Captions */
   .caption-dock {
     position: absolute; left: 50%; transform: translateX(-50%);
-    max-width: ${isPortrait ? 920 : 1240}px; text-align: center;
-    padding: 15px 32px; border-radius: 14px;
-    background: linear-gradient(180deg, rgba(12,14,18,0.82), rgba(10,12,15,0.90));
-    border: 1px solid rgba(255,255,255,0.14);
-    box-shadow: 0 18px 48px rgba(0,0,0,0.48);
+    width: fit-content; height: fit-content;
+    max-width: ${isPortrait ? 880 : 1120}px; text-align: center;
+    padding: 12px 26px; border-radius: 14px;
+    background: linear-gradient(180deg, rgba(12,14,18,0.84), rgba(10,12,15,0.92));
+    border: 1px solid rgba(255,255,255,0.16);
+    box-shadow: 0 14px 36px rgba(0,0,0,0.44);
   }
   .cap-word {
     display: inline-block; margin: 0 9px;
@@ -378,9 +379,10 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   .letterbox-bot { bottom: 0; }
 
   .end-card {
-    width: 100%; height: 100%;
+    position: absolute; inset: 0;
+    width: 100%; height: 100%; opacity: 1;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: radial-gradient(circle at 50% 46%, color-mix(in srgb, ${pal.primary} 46%, transparent) 0%, #050506a6 100%);
+    background: radial-gradient(circle at 50% 44%, ${pal.primary || '#161922'} 0%, #07080c 100%);
   }
   .end-monogram {
     width: 96px; height: 96px; border: 1.5px solid ${pal.accent};
@@ -809,14 +811,15 @@ const domLayers = LAYERS.map(layer => {
     \`;
   } else if (layer.type === 'caption_track') {
     const botPx = c.bottom_px ?? (W < H ? 240 : 72);
+    el.style.opacity = '0';
     el.innerHTML = \`<div class="caption-dock" style="bottom:\${botPx}px;"></div>\`;
   } else if (layer.type === 'chapter_badge') {
     const pos = c.align === 'top_left' ? 'left:84px; top:68px;' : 'right:84px; top:68px;';
     el.innerHTML = \`
-      <div style="position:absolute; \${pos} display:flex; align-items:center; gap:calc(1.75 * var(--grid)); background:color-mix(in srgb, var(--surface-dark) 88%, transparent); border:var(--stroke) solid color-mix(in srgb, \${PAL.accent} 42%, transparent); border-radius:var(--radius); padding:12px 22px; box-shadow:var(--shadow);">
-        <span style="width:9px; height:9px; border-radius:50%; background:\${PAL.accent}; display:inline-block;"></span>
-        <span style="font-family:'${typo.mono_font || 'JetBrains Mono'}','${scriptFallback}',monospace; font-size:15px; letter-spacing:0.22em; color:\${PAL.accent}; font-weight:700;">\${esc(c.code || '01')}</span>
-        <span style="font-family:'${typo.body_font}','${scriptFallback}',sans-serif; font-size:16px; letter-spacing:0.16em; text-transform:uppercase; color:var(--surface-light); font-weight:600;">\${esc(c.label || '')}</span>
+      <div style="position:absolute; \${pos} width:fit-content; height:fit-content; white-space:nowrap; display:inline-flex; align-items:center; gap:calc(1.5 * var(--grid)); background:color-mix(in srgb, var(--surface-dark) 88%, transparent); border:var(--stroke) solid color-mix(in srgb, \${PAL.accent} 42%, transparent); border-radius:var(--radius); padding:14px 24px; box-shadow:var(--shadow);">
+        <span style="width:10px; height:10px; border-radius:50%; background:\${PAL.accent}; display:inline-block; flex-shrink:0;"></span>
+        <span style="font-family:'${typo.mono_font || 'JetBrains Mono'}','${scriptFallback}',monospace; font-size:20px; letter-spacing:0.20em; color:\${PAL.accent}; font-weight:700;">\${esc(c.code || '01')}</span>
+        <span style="font-family:'${typo.body_font}','${scriptFallback}',sans-serif; font-size:22px; letter-spacing:0.14em; text-transform:uppercase; color:var(--surface-light); font-weight:600;">\${esc(c.label || '')}</span>
       </div>
     \`;
   } else if (layer.type === 'lower_third') {
@@ -983,19 +986,35 @@ const domLayers = LAYERS.map(layer => {
     el.innerHTML = c.__sanitized_html || '';
   }
 
-  if (c.editorial_box && c.local_contrast) {
+  if (c.editorial_box && c.local_contrast && layer.type !== 'end_card') {
     const [x1, y1, x2, y2] = c.editorial_box;
-    const box = el.querySelector('.glass-card, .caption-dock, .end-card, .lower-third, .monumental-wrap') || (layer.type === 'chapter_badge' ? el.firstElementChild : el);
+    const box = el.querySelector('.glass-card, .caption-dock, .lower-third, .monumental-wrap') || (layer.type === 'chapter_badge' ? el.firstElementChild : el);
     box.className = box.className.replace(/align-\w+/g, '');
     box.classList.add('editorial-box');
     if (layer.type === 'chapter_badge') box.classList.add('chapter-box');
     const contrast = c.local_contrast;
     box.style.inset = 'auto';
-    box.style.left = (x1 * W) + 'px';
-    box.style.top = (y1 * H) + 'px';
-    box.style.width = ((x2 - x1) * W) + 'px';
-    box.style.height = ((y2 - y1) * H) + 'px';
-    box.style.maxWidth = 'none';
+    if (layer.type === 'caption_track') {
+      box.style.left = '50%';
+      box.style.transform = 'translateX(-50%)';
+      box.style.width = 'fit-content';
+      box.style.height = 'fit-content';
+      box.style.maxWidth = ((x2 - x1) * W) + 'px';
+      box.style.bottom = Math.max(48, Math.round((1 - y2) * H)) + 'px';
+    } else if (layer.type === 'chapter_badge' || layer.type === 'lower_third' || layer.type === 'emphasis_card' || layer.type === 'glass_card') {
+      box.style.left = (x1 * W) + 'px';
+      box.style.top = (y1 * H) + 'px';
+      box.style.width = 'fit-content';
+      box.style.height = 'fit-content';
+      box.style.maxWidth = Math.max(320, (x2 - x1) * W) + 'px';
+      box.style.maxHeight = Math.max(120, (y2 - y1) * H) + 'px';
+    } else {
+      box.style.left = (x1 * W) + 'px';
+      box.style.top = (y1 * H) + 'px';
+      box.style.width = ((x2 - x1) * W) + 'px';
+      box.style.height = ((y2 - y1) * H) + 'px';
+      box.style.maxWidth = 'none';
+    }
     if (layer.type === 'monumental_behind') box.style.padding = 'var(--grid)';
     box.style.textAlign = 'left';
     box.style.color = contrast.ink;
