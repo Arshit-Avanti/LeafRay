@@ -17,7 +17,7 @@ import shutil
 import subprocess
 from typing import Any
 
-from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS
+from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS, studio_python
 
 from .ai_provider import AIProviderHub
 
@@ -851,7 +851,7 @@ def analyze_project_footage(
     script_path.write_text(_CV_AND_AUDIO_SCRIPT, encoding="utf-8")
 
     proc = subprocess.run(
-        [str(PY_ENV_PYTHON), "-B", str(script_path), str(spec_path)],
+        studio_python(str(script_path), str(spec_path)),
         capture_output=True, text=True, timeout=180, **SAFE_SUBPROCESS_KWARGS,
     )
     if proc.returncode != 0:

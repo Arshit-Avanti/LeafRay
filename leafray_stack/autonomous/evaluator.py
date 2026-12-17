@@ -20,7 +20,7 @@ import statistics
 import subprocess
 from typing import Any
 
-from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg
+from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg, studio_python
 
 from .ai_provider import AIProviderHub
 from .research_director import AutonomousProductionPlan, MotionGraphicDecision, ShotPlan
@@ -498,7 +498,7 @@ def evaluate_rendered_video(
     )
     qc_script.write_text(_TECH_AND_FILMSTRIP_SCRIPT, encoding="utf-8")
     proc = subprocess.run(
-        [str(PY_ENV_PYTHON), "-B", str(qc_script), str(qc_cfg), str(_REPO_ROOT)],
+        studio_python(str(qc_script), str(qc_cfg), str(_REPO_ROOT)),
         capture_output=True, text=True, timeout=90, **SAFE_SUBPROCESS_KWARGS,
     )
     if proc.returncode != 0:

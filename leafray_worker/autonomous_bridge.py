@@ -906,9 +906,12 @@ async def _recover_existing_timeline(
     )
 
 
-def _studio_process_failure(stderr_tail: list[str]) -> WorkerError:
+def _studio_process_failure(stderr_tail: list[str], returncode: int | None = None) -> WorkerError:
     # Relay only known package names. A traceback may contain footage paths or prompt text.
     diagnostics = "".join(stderr_tail)
+    if any(line.strip() in ("RuntimeError: Inference busy", "InferenceBusy: Inference busy")
+           for line in stderr_tail):
+        return WorkerError(WorkerFailure.INFERENCE_BUSY)
     for module in ("mediapipe", "cv2", "numpy", "psutil", "jsonschema", "scipy", "soundfile", "PIL",
                    "win32api", "win32event", "win32job", "pywintypes", "pydantic"):
         if f"ModuleNotFoundError: No module named '{module}'" in diagnostics:
@@ -918,10 +921,82 @@ def _studio_process_failure(stderr_tail: list[str]) -> WorkerError:
             )
     if "MemoryError" in diagnostics:
         return WorkerError(WorkerFailure.RESOURCE_BLOCKED)
+    status = f" (exit {returncode})" if returncode else ""
     return WorkerError(
         WorkerFailure.TASK_FAILED,
-        safe_message="Pro Studio exited before completing production. See this job's worker log for the cause.",
+        safe_message=f"Pro Studio exited before completing production{status}. See this job's worker log for the cause.",
     )
+
+
+async def _read_studio_process(ctx, proc, rep_path: Path, telemetry) -> None:
+    proj_log_dir = ctx.media_store.project(ctx.project_id) / "outputs" / "logs"
+    proj_log_dir.mkdir(parents=True, exist_ok=True)
+    worker_log_path = proj_log_dir / f"{ctx.job_id}_worker.log"
+    stderr_tail: list[str] = []
+
+    def _append_log(prefix: str, text: str) -> None:
+        try:
+            with worker_log_path.open("a", encoding="utf-8", errors="replace") as lf:
+                lf.write(f"{prefix}{text}\n")
+        except OSError:
+            pass
+
+    async def _drain_stderr() -> None:
+        assert proc.stderr is not None
+        while True:
+            chunk = await proc.stderr.readline()
+            if not chunk:
+                break
+            dec = chunk.decode("utf-8", errors="replace")
+            _append_log("[stderr] ", dec.rstrip("\r\n"))
+            stderr_tail.append(dec)
+            if len(stderr_tail) > 40:
+                del stderr_tail[0]
+
+    stderr_task = asyncio.create_task(_drain_stderr())
+    try:
+        cur_prog = 0.12
+        cur_stage = "footage_analysis:Understanding footage and AI Vision intake"
+        while True:
+            if ctx.cancel_event.is_set():
+                raise WorkerError(WorkerFailure.CANCELLED)
+            try:
+                assert proc.stdout is not None
+                line_b = await asyncio.wait_for(proc.stdout.readline(), timeout=3.0)
+                if not line_b:
+                    break
+                line = line_b.decode("utf-8", errors="replace").strip()
+                _append_log("[stdout] ", line)
+                progress_prefix = f"[ProStudio] {ctx.job_id}: "
+                step = line[len(progress_prefix):] if line.startswith(progress_prefix) else ""
+                if step.startswith("Steps 1-3 "):
+                    cur_prog, cur_stage = 0.16, "footage_analysis:Understanding footage & Qwen Vision"
+                elif step.startswith("Steps 4-5 "):
+                    telemetry.advance(1)
+                    cur_prog, cur_stage = 0.30, "creative_direction:AI Creative Director planning"
+                elif step.startswith("Step 6 "):
+                    telemetry.advance(2)
+                    cur_prog, cur_stage = 0.45, "rendering_preview:Rendering initial version (v1)"
+                elif step.startswith("Step 7 "):
+                    telemetry.advance(3)
+                    cur_prog, cur_stage = 0.62, "refining_preview:AI Vision Critic reviewing v1"
+                elif step.startswith("Step 8 "):
+                    cur_prog, cur_stage = 0.72, "creative_direction:AI designing creative improvements (v2)"
+                elif step.startswith("Step 8b "):
+                    telemetry.advance(4)
+                    cur_prog, cur_stage = 0.80, "rendering:Rendering improved final version (v2)"
+                await ctx.report_progress(cur_prog, cur_stage)
+            except asyncio.TimeoutError:
+                await ctx.report_progress(cur_prog, cur_stage)
+        await proc.wait()
+        await stderr_task
+        if proc.returncode != 0 or not rep_path.is_file():
+            _append_log("[worker] ", f"Pro Studio process exit code: {proc.returncode}")
+            raise _studio_process_failure(stderr_tail, proc.returncode)
+    finally:
+        if not stderr_task.done():
+            stderr_task.cancel()
+            await asyncio.gather(stderr_task, return_exceptions=True)
 
 
 async def _run_pro_studio_in_worker(
@@ -964,79 +1039,17 @@ async def _run_pro_studio_in_worker(
         ),
         encoding="utf-8",
     )
-    proc = await asyncio.create_subprocess_exec(
+    from .process_tree import owned_process_tree
+
+    async with owned_process_tree(
         *studio_python_command("leafray_stack.pro_studio.worker_runner", str(cfg_path)),
         cwd=str(REPO_ROOT),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         **SAFE_SUBPROCESS_KWARGS,
-    )
-    ctx.register_process(proc)
-    proj_log_dir = ctx.media_store.project(ctx.project_id) / "outputs" / "logs"
-    proj_log_dir.mkdir(parents=True, exist_ok=True)
-    worker_log_path = proj_log_dir / f"{ctx.job_id}_worker.log"
-    stderr_tail: list[str] = []
-
-    def _append_log(prefix: str, text: str) -> None:
-        try:
-            with worker_log_path.open("a", encoding="utf-8", errors="replace") as lf:
-                lf.write(f"{prefix}{text}\n")
-        except OSError:
-            pass
-
-    async def _drain_stderr() -> None:
-        assert proc.stderr is not None
-        while True:
-            chunk = await proc.stderr.readline()
-            if not chunk:
-                break
-            dec = chunk.decode("utf-8", errors="replace")
-            _append_log("[stderr] ", dec.rstrip("\r\n"))
-            stderr_tail.append(dec)
-            if len(stderr_tail) > 40:
-                del stderr_tail[0]
-
-    stderr_task = asyncio.create_task(_drain_stderr())
-    cur_prog = 0.12
-    cur_stage = "footage_analysis:Understanding footage and AI Vision intake"
-    while proc.returncode is None:
-        if ctx.cancel_event.is_set():
-            proc.kill()
-            await proc.wait()
-            stderr_task.cancel()
-            raise WorkerError(WorkerFailure.CANCELLED)
-        try:
-            assert proc.stdout is not None
-            line_b = await asyncio.wait_for(proc.stdout.readline(), timeout=3.0)
-            if not line_b:
-                break
-            line = line_b.decode("utf-8", errors="replace").strip()
-            _append_log("[stdout] ", line)
-            progress_prefix = f"[ProStudio] {ctx.job_id}: "
-            step = line[len(progress_prefix):] if line.startswith(progress_prefix) else ""
-            if step.startswith("Steps 1-3 "):
-                cur_prog, cur_stage = 0.16, "footage_analysis:Understanding footage & Qwen Vision"
-            elif step.startswith("Steps 4-5 "):
-                telemetry.advance(1)
-                cur_prog, cur_stage = 0.30, "creative_direction:AI Creative Director planning"
-            elif step.startswith("Step 6 "):
-                telemetry.advance(2)
-                cur_prog, cur_stage = 0.45, "rendering_preview:Rendering initial version (v1)"
-            elif step.startswith("Step 7 "):
-                telemetry.advance(3)
-                cur_prog, cur_stage = 0.62, "refining_preview:AI Vision Critic reviewing v1"
-            elif step.startswith("Step 8 "):
-                cur_prog, cur_stage = 0.72, "creative_direction:AI designing creative improvements (v2)"
-            elif step.startswith("Step 8b "):
-                telemetry.advance(4)
-                cur_prog, cur_stage = 0.80, "rendering:Rendering improved final version (v2)"
-            await ctx.report_progress(cur_prog, cur_stage)
-        except asyncio.TimeoutError:
-            await ctx.report_progress(cur_prog, cur_stage)
-    await proc.wait()
-    await stderr_task
-    if proc.returncode != 0 or not rep_path.is_file():
-        raise _studio_process_failure(stderr_tail)
+    ) as proc:
+        ctx.register_process(proc)
+        await _read_studio_process(ctx, proc, rep_path, telemetry)
 
     report = json.loads(rep_path.read_text(encoding="utf-8"))
     # A vetoed revision can reuse the initial render and omit the Step 8b marker.

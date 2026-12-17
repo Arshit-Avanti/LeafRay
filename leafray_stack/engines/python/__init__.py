@@ -26,9 +26,13 @@ FFMPEG_DEFAULT = Path(
 FFPROBE_DEFAULT = FFMPEG_DEFAULT.with_name("ffprobe.exe")
 
 
+def studio_python(*args: str) -> list[str]:
+    return [str(PY_ENV_PYTHON), "-E", "-s", "-X", "utf8", "-u", "-B", *args]
+
+
 def studio_python_command(module: str, *args: str) -> list[str]:
     """Run repository modules from the canonical Studio venv without Python environment overrides."""
-    return [str(PY_ENV_PYTHON), "-E", "-s", "-u", "-B", "-m", module, *args]
+    return studio_python("-m", module, *args)
 
 
 def resolve_ffmpeg() -> str:

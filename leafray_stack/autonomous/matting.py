@@ -68,40 +68,12 @@ def segment(rgb: bytes, width: int, height: int, behind: bytes = b'', front: byt
 
 
 def _resume_launcher(pid):
-    """Popen closes the primary thread handle. Find and verify the suspended thread."""
-    import ctypes as ct
-    from ctypes import wintypes as wt
-    import win32api
-    import win32process
+    from leafray_worker.process_tree import resume_suspended_process
 
-    class ThreadEntry(ct.Structure):
-        _fields_ = [(name, wt.DWORD) for name in (
-            "size", "usage", "tid", "owner", "priority", "delta", "flags")]
-
-    kernel = ct.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateToolhelp32Snapshot.restype = wt.HANDLE
-    snapshot = kernel.CreateToolhelp32Snapshot(4, 0)  # TH32CS_SNAPTHREAD
-    if snapshot == wt.HANDLE(-1).value:
-        raise ct.WinError(ct.get_last_error())
     try:
-        entry = ThreadEntry(ct.sizeof(ThreadEntry))
-        rows = []
-        advance = kernel.Thread32First
-        while advance(wt.HANDLE(snapshot), ct.byref(entry)):
-            if entry.owner == pid:
-                rows.append(entry.tid)
-            advance = kernel.Thread32Next
-        if ct.get_last_error() != 18 or len(rows) != 1:  # ERROR_NO_MORE_FILES
-            raise MatteRejected("LAUNCH")
-    finally:
-        win32api.CloseHandle(snapshot)
-    thread = win32api.OpenThread(0x0802, False, rows[0])  # query limited + resume
-    try:
-        if (kernel.GetProcessIdOfThread(wt.HANDLE(int(thread))) != pid
-                or win32process.ResumeThread(thread) != 1):
-            raise MatteRejected("LAUNCH")
-    finally:
-        thread.Close()
+        resume_suspended_process(pid)
+    except RuntimeError:
+        raise MatteRejected("LAUNCH") from None
 
 
 def _invoke(header, rgb, behind, front, scratch):

@@ -18,7 +18,7 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS, aspect_size, resolve_ffmpeg, resolve_ffprobe
+from leafray_stack.engines.python import studio_python, SAFE_SUBPROCESS_KWARGS, aspect_size, resolve_ffmpeg, resolve_ffprobe
 
 from .ai_provider import AIProviderHub
 from .composition_engine import run_gl_transition_clip
@@ -271,7 +271,7 @@ print("AUDIO_OK")
         encoding="utf-8",
     )
     script_path.write_text(code, encoding="utf-8")
-    proc = subprocess.run([str(PY_ENV_PYTHON), "-B", str(script_path), str(cfg_path)], capture_output=True, text=True, timeout=90, **SAFE_SUBPROCESS_KWARGS)
+    proc = subprocess.run(studio_python(str(script_path), str(cfg_path)), capture_output=True, text=True, timeout=90, **SAFE_SUBPROCESS_KWARGS)
     if proc.returncode != 0 or not report_json.is_file():
         raise RuntimeError(f"Audio mastering failed: {proc.stderr[:300]}")
     return json.loads(report_json.read_text(encoding="utf-8"))
@@ -507,7 +507,7 @@ pathlib.Path(cfg["rep_json"]).write_text(json.dumps({"ok": True, "proof_ok": pro
     )
     sc_p.write_text(code, encoding="utf-8")
     try:
-        proc = subprocess.run([str(PY_ENV_PYTHON), "-B", str(sc_p), str(cfg_p)], capture_output=True, text=True, timeout=45, **SAFE_SUBPROCESS_KWARGS)
+        proc = subprocess.run(studio_python(str(sc_p), str(cfg_p)), capture_output=True, text=True, timeout=45, **SAFE_SUBPROCESS_KWARGS)
         if proc.returncode == 0 and hald_out.is_file() and rep_json.is_file():
             rep = json.loads(rep_json.read_text(encoding="utf-8"))
             return hald_out, (proof_out_png if rep.get("proof_ok") else None), rep
@@ -1116,7 +1116,7 @@ def execute_autonomous_plan(
             "export_recipes_to_otio(cfg['name'], cfg['clips'], pathlib.Path(cfg['out']), fps=30.0)",
             encoding="utf-8",
         )
-        if subprocess.run([str(PY_ENV_PYTHON), "-B", str(otio_sc), str(otio_cfg)], capture_output=True, timeout=20, **SAFE_SUBPROCESS_KWARGS).returncode == 0 and otio_path.is_file():
+        if subprocess.run(studio_python(str(otio_sc), str(otio_cfg)), capture_output=True, timeout=20, **SAFE_SUBPROCESS_KWARGS).returncode == 0 and otio_path.is_file():
             engines.append("opentimelineio")
     except Exception:
         otio_path = None

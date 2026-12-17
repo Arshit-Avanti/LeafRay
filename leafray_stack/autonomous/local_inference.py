@@ -1,5 +1,6 @@
 """Offline, operator-only inference on decoded proxies. No path or command from a plan."""
 from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
 import hashlib
 import io
 import json
@@ -11,6 +12,7 @@ import tempfile
 import time
 import wave
 import zipfile
+import sys
 
 from leafray_worker.resources import available_commit_bytes, available_memory_bytes
 from leafray_worker.errors import WorkerError
@@ -68,14 +70,37 @@ def _verify(engine, digest, *, text_only=False):
     return binary, models
 
 
+class InferenceBusy(RuntimeError):
+    """Another local job is still holding the shared inference slot."""
+
+
+_slot_wait_ms: ContextVar[int] = ContextVar("local_inference_wait_ms", default=0)
+
+
+@contextmanager
+def wait_for_inference_slot(seconds: int):
+    """Allow a bounded wait in a Studio process without changing other callers."""
+    token = _slot_wait_ms.set(seconds * 1000)
+    try:
+        yield
+    finally:
+        _slot_wait_ms.reset(token)
+
+
 @contextmanager
 def _slot(engine):
     import win32event
     import win32api
     lock = win32event.CreateMutex(None, False, r"Local\LeafRayV12Inference")
     try:
-        if win32event.WaitForSingleObject(lock, 0) not in (0, 128):
-            raise RuntimeError("Inference busy")
+        acquired = win32event.WaitForSingleObject(lock, 0)
+        if acquired == win32event.WAIT_TIMEOUT and (wait_ms := _slot_wait_ms.get()):
+            print("Local inference slot occupied. Waiting for the other job to finish.", file=sys.stderr, flush=True)
+            acquired = win32event.WaitForSingleObject(lock, wait_ms)
+        if acquired == win32event.WAIT_TIMEOUT:
+            raise InferenceBusy("Inference busy")
+        if acquired not in (win32event.WAIT_OBJECT_0, win32event.WAIT_ABANDONED):
+            raise RuntimeError("Local inference slot wait failed")
         try:
             if engine in ("llama_4b", "llama_4b_vision"):
                 limit = 4608 if engine == "llama_4b" else 5632

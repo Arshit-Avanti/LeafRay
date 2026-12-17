@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import sys
 
+from leafray_stack.autonomous.local_inference import wait_for_inference_slot
+
 from .pro_director import run_pro_studio_workflow
 
 
@@ -15,17 +17,18 @@ def main() -> int:
         return 2
     cfg_path = Path(sys.argv[1]).resolve()
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    report = run_pro_studio_workflow(
-        benchmark_id=str(cfg["benchmark_id"]),
-        source_paths=[Path(p) for p in cfg["source_paths"]],
-        user_prompt=str(cfg["user_prompt"]),
-        out_dir=Path(cfg["out_dir"]),
-        width=int(cfg.get("width", 1920)),
-        height=int(cfg.get("height", 1080)),
-        prefer_qsv=bool(cfg.get("prefer_qsv", True)),
-        user_feedback=str(cfg.get("user_feedback", "")),
-        template_id=str(cfg.get("template_id", "")),
-    )
+    with wait_for_inference_slot(300):
+        report = run_pro_studio_workflow(
+            benchmark_id=str(cfg["benchmark_id"]),
+            source_paths=[Path(p) for p in cfg["source_paths"]],
+            user_prompt=str(cfg["user_prompt"]),
+            out_dir=Path(cfg["out_dir"]),
+            width=int(cfg.get("width", 1920)),
+            height=int(cfg.get("height", 1080)),
+            prefer_qsv=bool(cfg.get("prefer_qsv", True)),
+            user_feedback=str(cfg.get("user_feedback", "")),
+            template_id=str(cfg.get("template_id", "")),
+        )
     out_report = Path(cfg["report_path"])
     out_report.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("PRO_STUDIO_OK")

@@ -98,7 +98,7 @@ def _render_behind_text_rgba(width: int, height: int, headline: str, accent_hex:
     """Render clean high-contrast wide typography plate (RGBA8888) headlessly via PY_ENV_PYTHON Pillow."""
     import json
     import subprocess
-    from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS
+    from leafray_stack.engines.python import studio_python, SAFE_SUBPROCESS_KWARGS
     font_path = Path(__file__).resolve().parents[1] / "leafray_stack/engines/web/motion/editorial_callout/vendor/fonts/BarlowCondensed-ExtraBoldItalic.ttf"
     text = (headline or "POWER").strip().upper()[:18]
     code = (
@@ -117,7 +117,7 @@ def _render_behind_text_rgba(width: int, height: int, headline: str, accent_hex:
     )
     cfg = json.dumps({"w": int(width), "h": int(height), "text": text,
                       "font": str(font_path) if font_path.is_file() else "", "hex": accent_hex})
-    proc = subprocess.run([str(PY_ENV_PYTHON), "-E", "-s", "-B", "-c", code, cfg],
+    proc = subprocess.run(studio_python("-c", code, cfg),
                           capture_output=True, timeout=20, check=True, **SAFE_SUBPROCESS_KWARGS)
     if len(proc.stdout) != width * height * 4:
         raise MatteRejected("TEXT_RENDER")

@@ -16,6 +16,7 @@ class WorkerFailure(str, Enum):
     RESOURCE_BLOCKED = "Insufficient memory, disk space, or worker concurrency."
     TASK_FAILED = "Registered task execution failed."
     STUDIO_DEPENDENCY = "The local Pro Studio Python runtime is missing a required dependency."
+    INFERENCE_BUSY = "Inference busy. Another local job still holds the AI slot. Retry after it finishes."
     TASK_TIMEOUT = "Registered task exceeded its execution deadline."
     CANCELLED = "Job was cancelled."
     INTERRUPTED = "Job was interrupted by a worker restart."

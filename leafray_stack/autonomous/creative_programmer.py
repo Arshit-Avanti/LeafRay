@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from leafray_stack.engines.python import (
     NODE_STACK_DIR,
-    PY_ENV_PYTHON,
+    studio_python,
     SAFE_SUBPROCESS_KWARGS,
     STACK_ROOT,
     resolve_ffmpeg,
@@ -636,7 +636,7 @@ img[:, :, 3] = 255
 out, info = run_custom_wgsl_compute(img, {repr(candidate)}, p0=0.25, p1=0.35, p2=0.2, p3=0.1, time_s=0.5)
 pathlib.Path({repr(str(probe_out_json))}).write_text(json.dumps({{"info": info, "mean_rgb": [float(out[:,:,i].mean()) for i in range(3)], "std_rgb": float(out[:,:,:3].std())}}))
 """
-        proc = subprocess.run([str(PY_ENV_PYTHON), "-B", "-c", py_script], capture_output=True, text=True, timeout=45, **SAFE_SUBPROCESS_KWARGS)
+        proc = subprocess.run(studio_python("-c", py_script), capture_output=True, text=True, timeout=45, **SAFE_SUBPROCESS_KWARGS)
         if proc.returncode != 0 or not probe_out_json.is_file():
             return False, CreativeArtifactResult(
                 False, spec.component_id, spec.kind, "wgpu_vulkan_wgsl",
