@@ -1270,6 +1270,24 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 # Base color grade (WB/exposure + curve + sat + LUT + skin protection; grain/halation deferred!)
                 frame = grader.grade_frame(frame, override=shot.get("grade_override"), frame_idx=fidx, defer_finishing_pass=True)
 
+                # Optional Depth-Anything-V2 2.5D parallax + bokeh (strictly gated on depth enablement)
+                depth_bokeh = float(light_cfg.get("depth_bokeh", 0.0))
+                if vfx_enabled and (vfx_cfg.get("enable_depth_parallax") or depth_bokeh > 0.02):
+                    from .depth_fx import DepthAnythingEstimator, apply_depth_bokeh_and_parallax_bgr
+
+                    if not hasattr(resources, "_depth_estimator"):
+                        resources._depth_estimator = DepthAnythingEstimator()
+                        resources.callback(resources._depth_estimator.close)
+                    d_norm = resources._depth_estimator.estimate_depth(frame, infer_size=280)
+                    frame = apply_depth_bokeh_and_parallax_bgr(
+                        frame, d_norm,
+                        bokeh_strength=max(0.22, depth_bokeh),
+                        parallax_px=5.0 if vfx_cfg.get("enable_depth_parallax") else 0.0,
+                        phase=prog * math.pi,
+                    )
+                    if "depth_anything_v2_25d" not in segment_engines:
+                        segment_engines.append("depth_anything_v2_25d")
+
                 # Sample real highlight/shadow ambient colors from graded shot
                 ambient = sample_ambient_colors(frame)
 

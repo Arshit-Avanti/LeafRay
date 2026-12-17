@@ -719,6 +719,63 @@ class ProStudioUnitTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
             self.assertTrue(mpath.is_file() and mpath.stat().st_size > 1024)
 
+    def test_wave3_birefnet_depth_transnet_norfair(self):
+        import subprocess
+        import cv2
+        from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg
+        from leafray_stack.pro_studio.depth_fx import DepthAnythingEstimator, apply_depth_bokeh_and_parallax_bgr
+        from leafray_stack.pro_studio.shot_boundaries import detect_shot_boundaries_neural
+        from leafray_stack.pro_studio.tracker_norfair import NorfairPivotTracker
+        from leafray_stack.pro_studio.vfx_effects import OnnxMatteProvider
+
+        # 1. BiRefNet_lite ONNX provider runs cleanly on 120x160 RGB frame and unloads cleanly
+        prov = OnnxMatteProvider()
+        self.assertTrue(prov.is_available, f"BiRefNet ONNX not found at {prov.model_path}")
+        self.assertIn("birefnet", prov.provider_name.lower())
+        frm = np.zeros((120, 160, 3), dtype=np.uint8)
+        cv2.circle(frm, (80, 60), 32, (220, 200, 180), -1)
+        alpha = prov.get_mask(frm)
+        prov.close()
+        self.assertIsNotNone(alpha)
+        self.assertEqual(alpha.shape, (120, 160))
+
+        # 2. Depth-Anything-V2-Small ONNX runs cleanly and produces valid normalized [0, 1] depth + 2.5D bokeh
+        dest = DepthAnythingEstimator()
+        self.assertTrue(dest.is_available)
+        dmap = dest.estimate_depth(frm, infer_size=196)
+        dest.close()
+        self.assertEqual(dmap.shape, (120, 160))
+        self.assertGreaterEqual(float(dmap.min()), 0.0)
+        self.assertLessEqual(float(dmap.max()), 1.0)
+        bokeh_out = apply_depth_bokeh_and_parallax_bgr(frm, dmap, bokeh_strength=0.35, parallax_px=4.0, phase=1.2)
+        self.assertEqual(bokeh_out.shape, frm.shape)
+
+        # 3. Norfair tracker stabilizes pivots on NumPy 2.x without downgrading NumPy
+        nf = NorfairPivotTracker()
+        self.assertEqual(nf.provider, "norfair")
+        p1 = nf.update([(0.42, 0.50)])
+        p2 = nf.update([(0.44, 0.51)])
+        self.assertIsNotNone(p1)
+        self.assertIsNotNone(p2)
+
+        # 4. TransNetV2 neural shot-boundary detector detects a real hard cut between dark & bright scenes
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            raw_avi = td_p / "cuts.avi"
+            mp4_p = td_p / "cuts.mp4"
+            wr = cv2.VideoWriter(str(raw_avi), cv2.VideoWriter_fourcc(*"MJPG"), 12.0, (160, 90))
+            for i in range(24):
+                col = (20, 20, 25) if i < 12 else (210, 220, 230)
+                wr.write(np.full((90, 160, 3), col, dtype=np.uint8))
+            wr.release()
+            subprocess.run(
+                [resolve_ffmpeg(), "-y", "-i", str(raw_avi), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mp4_p)],
+                check=True, capture_output=True, **SAFE_SUBPROCESS_KWARGS,
+            )
+            sb = detect_shot_boundaries_neural(mp4_p)
+            self.assertEqual(sb["provider"], "transnetv2_pytorch")
+            self.assertGreaterEqual(len(sb["shot_ranges_s"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

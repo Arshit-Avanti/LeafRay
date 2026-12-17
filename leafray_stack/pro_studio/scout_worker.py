@@ -20,6 +20,7 @@ from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg,
 from .beat_grid import analyze_audio_beats
 from .body_vfx import select_peak_action_window
 from .camera_rig import OneEuroFilter2D, extract_salient_pivot, summarize_optical_flow
+from .tracker_norfair import NorfairPivotTracker
 from .grader import measure_neutral_lab
 from .lip_sync import extract_viseme_cues
 from .moment_selection import measure_frame
@@ -334,6 +335,7 @@ def scout_sources(
             run_dense_pose = (p_tr is not None) and (human_hits > 0)
             run_dense_face = (f_tr is not None) and (face_xy is not None or human_hits > 0)
             pivot_filter = OneEuroFilter2D(min_cutoff=1.0, beta=0.02, d_cutoff=1.0)
+            norfair_pivot = NorfairPivotTracker()
             pivot_track: list[dict[str, Any]] = []
             pivot_counts: dict[str, int] = {}
             pose_vel_curve: list[dict[str, Any]] = []
@@ -414,6 +416,9 @@ def scout_sources(
                 if raw_px is None:
                     raw_px, raw_py = extract_salient_pivot(small)
                     p_src = "salient"
+                nf_xy = norfair_pivot.update([(raw_px, raw_py)])
+                if nf_xy is not None:
+                    raw_px, raw_py = nf_xy
                 sx, sy = pivot_filter.filter(raw_px, raw_py, float(ts))
                 pivot_track.append({
                     "t": round(float(ts), 3),
@@ -507,12 +512,22 @@ def scout_sources(
                 "sharp_med": round(float(np.median([s["sharp"] for s in samples])) if samples else 0.0, 2),
                 "clipped_mean": round(float(np.mean([s["clipped"] for s in samples])) if samples else 0.0, 4),
             }
-            # rea-video structured cinematography breakdown
+            # rea-video structured cinematography breakdown + optional TransNetV2 neural cut detection
+            neural_cuts = None
+            if dur >= 6.0:
+                try:
+                    from .shot_boundaries import detect_shot_boundaries_neural
+
+                    sb = detect_shot_boundaries_neural(src)
+                    neural_cuts = sb.get("boundaries_s")
+                except Exception:
+                    neural_cuts = None
             cinema_meta = {
                 "shot_size": "medium_close_up" if face_xy else ("full_shot" if human_hits > 0 else "close_up"),
                 "camera_move": "handheld" if mean_m > 8.0 else ("track" if mean_m > 3.5 else "static"),
                 "lighting_mood": "high_contrast_chiaroscuro" if mean_l < 0.34 else ("soft_key" if mean_l < 0.65 else "bright_high_key"),
                 "top_left_busy": (sum(zone_edges["top_left"]) / max(1, len(zone_edges["top_left"]))) > 22.0,
+                **({"neural_cut_boundaries_s": neural_cuts} if neural_cuts else {}),
             }
 
             item = SourceAnalysis(

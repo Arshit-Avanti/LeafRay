@@ -147,6 +147,7 @@ class OnnxMatteProvider:
     """
 
     DEFAULT_MODELS = (
+        Path(r"D:\LeafRayData\models\birefnet\birefnet_lite.onnx"),
         Path(r"D:\LeafRayData\models\birefnet_lite.onnx"),
         Path(r"D:\LeafRayData\models\rvm_mobilenetv3.onnx"),
     )
@@ -193,12 +194,16 @@ class OnnxMatteProvider:
         th = int(shape[2]) if len(shape) >= 4 and isinstance(shape[2], int) and shape[2] > 0 else 512
         tw = int(shape[3]) if len(shape) >= 4 and isinstance(shape[3], int) and shape[3] > 0 else 512
         rgb = cv2.cvtColor(cv2.resize(bgr_u8, (tw, th), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        blob = np.transpose(rgb, (2, 0, 1))[None, :, :, :]
+        if "birefnet" in self.model_path.name.lower():
+            mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+            std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+            rgb = (rgb - mean) / std
+        blob = np.transpose(rgb, (2, 0, 1))[None, :, :, :].astype(np.float32)
         outputs = self.session.run(None, {self._input_name: blob})
         alpha = np.squeeze(outputs[0]).astype(np.float32)
         if alpha.ndim == 3:
             alpha = alpha[0]
-        if alpha.max() > 1.5 or alpha.min() < -0.5:
+        if alpha.max() > 1.05 or alpha.min() < -0.05:
             alpha = 1.0 / (1.0 + np.exp(-np.clip(alpha, -10.0, 10.0)))
         alpha = np.clip(alpha, 0.0, 1.0)
         if alpha.shape[:2] != (h, w):
@@ -209,7 +214,10 @@ class OnnxMatteProvider:
         self._rec.clear()
 
     def close(self) -> None:
+        import gc
+
         self.session = None
+        gc.collect()
 
 
 def create_matte_segmenter(
