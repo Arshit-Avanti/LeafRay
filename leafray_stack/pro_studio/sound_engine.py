@@ -389,16 +389,29 @@ def synth_sfx(sfx_type: str, duration_s: float = 0.8, *, velocity: float = 1.0) 
         return np.column_stack([tone, tone])
 
 
+def _moving_avg_same(arr: np.ndarray, win: int) -> np.ndarray:
+    """Exact O(N) equivalent of np.convolve(arr, np.ones(win) / win, mode='same')."""
+    n = len(arr)
+    if win <= 1 or n == 0:
+        return arr.astype(np.float64, copy=True)
+    left = win // 2
+    right = win - 1 - left
+    padded = np.zeros(n + left + right + 1, dtype=np.float64)
+    padded[left + 1:left + 1 + n] = arr
+    cs = np.cumsum(padded, dtype=np.float64)
+    return (cs[win:win + n] - cs[:n]) / float(win)
+
+
 def apply_sidechain_ducking(music: np.ndarray, dialogue: np.ndarray, duck_db: float = -10.5) -> np.ndarray:
     if dialogue is None or len(dialogue) == 0:
         return music
     n = min(len(music), len(dialogue))
     mono_dlg = np.mean(np.abs(dialogue[:n]), axis=1)
-    win = int(0.18 * SR)
-    env = np.convolve(mono_dlg, np.ones(win, dtype=np.float64) / win, mode="same")
+    win = max(1, int(0.18 * SR))
+    env = _moving_avg_same(mono_dlg, win)
     speech_active = np.clip((env - 0.012) / 0.035, 0.0, 1.0)
-    rel_win = int(0.28 * SR)
-    speech_active = np.convolve(speech_active, np.ones(rel_win) / rel_win, mode="same")
+    rel_win = max(1, int(0.28 * SR))
+    speech_active = _moving_avg_same(speech_active, rel_win)
     duck_lin = db_to_lin(duck_db)
     gain_curve = 1.0 - speech_active * (1.0 - duck_lin)
     out = music.copy()

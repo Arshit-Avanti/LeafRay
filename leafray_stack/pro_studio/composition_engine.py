@@ -421,7 +421,8 @@ def _ffv1_encoder(path: Path, w: int, h: int, fps: float, *, pix_fmt: str = "bgr
     cmd = [
         resolve_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
         "-f", "rawvideo", "-pix_fmt", pix_fmt, "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
-        "-an", "-c:v", "ffv1", "-pix_fmt", out_fmt, str(path),
+        "-an", "-c:v", "ffv1", "-level", "3", "-coder", "0", "-slices", "4", "-slicecrc", "0",
+        "-threads", "0", "-pix_fmt", out_fmt, str(path),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, **pipe_kwargs)
     assert proc.stdin is not None
@@ -700,13 +701,30 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
 
     engines_executed: list[str] = ["ffmpeg_9.1", "pro_composition_engine"]
 
-    # 1. Pre-pass: MediaPipe Pose & OpticalFlow Object Tracking (skipped on base_stem cache hits!)
+    # 1. Pre-pass: MediaPipe Pose & OpticalFlow Object Tracking (strictly gated on actual consumers & base misses!)
     tracking_json_path = tmp_dir / "tracking.json"
     pose_cfg = vfx_cfg.get("pose_tracking", {})
     obj_cfg = vfx_cfg.get("object_tracking", {})
-    run_pose = vfx_enabled and bool(pose_cfg.get("enabled"))
-    run_obj = vfx_enabled and bool(obj_cfg.get("enabled"))
-    run_lk_vel = any(bool((s.get("camera") or {}).get("punch_in_on_flow")) for s in shots)
+    light_cfg = vfx_cfg.get("lighting_integration", {})
+    uncached_shots = [seg.shot for seg in segments if seg.start not in hits and seg.start not in base_hits]
+    needs_pose_data = (
+        any((s.get("body_fx") or {}).get("primary") == "joint_callout_leader" for s in uncached_shots)
+        or any(
+            l.get("type") == "subject_callout" and (l.get("content") or {}).get("track_mode", "pose") == "pose"
+            for l in mg_layers
+        )
+        or bool(light_cfg.get("energy_arcs"))
+    )
+    needs_obj_data = (
+        any(bool((s.get("camera") or {}).get("object_track")) for s in uncached_shots)
+        or any(
+            l.get("type") == "subject_callout" and (l.get("content") or {}).get("track_mode") == "object"
+            for l in mg_layers
+        )
+    )
+    run_pose = vfx_enabled and bool(pose_cfg.get("enabled")) and needs_pose_data
+    run_obj = vfx_enabled and bool(obj_cfg.get("enabled")) and needs_obj_data
+    run_lk_vel = any(bool((s.get("camera") or {}).get("punch_in_on_flow")) for s in uncached_shots)
     track_map: dict[str, dict[str, Any]] = {}
 
     if base_misses and (run_pose or run_obj or run_lk_vel):
@@ -780,9 +798,11 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         tracking_json_path.write_text(json.dumps(track_map), encoding="utf-8")
 
     # 2. Headless Edge/Chromium D3D11 WebGL2 + GSAP + Three.js Motion Graphics RGBA passes
+    # Batch all uncached z-layer passes into ONE persistent browser launch per render!
     z_passes: dict[str, AlphaMovReader] = {}
     needed_z = sorted(graphics_indices)
     browser_passes = []
+    browser_launches = 0
 
     if needed_z:
         node_exe = _resolve_node_exe()
@@ -805,6 +825,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             mapped = _layer_engine_map.get(lyr.get("type", ""))
             if mapped and mapped not in engines_executed:
                 engines_executed.append(mapped)
+        batch_jobs: list[dict[str, Any]] = []
         for z_layer in needed_z:
             # Letterbox is applied directly below. A non-foreground pass lets the
             # renderer reuse its transparent PNG for inactive foreground frames.
@@ -827,30 +848,53 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             pass_path = tmp_dir / f"mg_{z_layer}.json"
             pass_path.write_text(json.dumps(pass_comp), encoding="utf-8")
             pending_mov = tmp_dir / f"mg_{z_layer}.mov"
-            cmd = [node_exe, str(WEB_RENDERER), str(pass_path), pass_name, str(pending_mov)]
-            if track_map and tracking_json_path.is_file():
-                cmd.append(str(tracking_json_path))
+            batch_jobs.append({
+                "z_layer": z_layer,
+                "passName": pass_name,
+                "compPath": str(pass_path),
+                "zLayer": pass_name,
+                "outMovPath": str(pending_mov),
+                "pending_mov": pending_mov,
+                "mov_path": mov_path,
+                "stamp": stamp,
+                "last_needed": last_needed,
+                "trackingJsonPath": str(tracking_json_path) if (track_map and tracking_json_path.is_file()) else None,
+            })
+
+        if batch_jobs:
+            batch_manifest = tmp_dir / "web_batch.json"
+            batch_manifest.write_text(json.dumps({
+                "skipEditorialCheck": bool("tokens" in design and "copy_glossary" in comp),
+                "passes": [
+                    {k: v for k, v in job.items() if k in ("compPath", "zLayer", "outMovPath", "trackingJsonPath") and v is not None}
+                    for job in batch_jobs
+                ],
+            }), encoding="utf-8")
             proc = subprocess.run(
-                cmd, env=env, capture_output=True, text=True, timeout=600, **SAFE_SUBPROCESS_KWARGS
+                [node_exe, str(WEB_RENDERER), "--batch", str(batch_manifest)],
+                env=env, capture_output=True, text=True, timeout=600, **SAFE_SUBPROCESS_KWARGS
             )
             if proc.returncode != 0:
-                raise RuntimeError(f"web_renderer failed ({z_layer}): {proc.stderr[:400]}")
-            pending_mov.replace(mov_path)
-            stamp.write_text(str(last_needed + 1), encoding="ascii")
-            browser_passes.append(z_layer)
-            z_passes[z_layer] = AlphaMovReader(str(mov_path), w, h, graphics_frames[z_layer])
-            resources.callback(z_passes[z_layer].release)
+                raise RuntimeError(f"web_renderer failed ({[j['z_layer'] for j in batch_jobs]}): {proc.stderr[:400]}")
+            browser_launches = 1
+            for job in batch_jobs:
+                job["pending_mov"].replace(job["mov_path"])
+                job["stamp"].write_text(str(job["last_needed"] + 1), encoding="ascii")
+                z_layer = job["z_layer"]
+                browser_passes.append(z_layer)
+                z_passes[z_layer] = AlphaMovReader(str(job["mov_path"]), w, h, graphics_frames[z_layer])
+                resources.callback(z_passes[z_layer].release)
         if browser_passes:
             engines_executed.extend(["chromium_d3d11_webgl2", "gsap_3", "threejs_webgl"])
 
     # 3. Initialize VFX Segmenter (ONNX optional -> MediaPipe fallback), FaceTracker, and CinematicGrader
     segmenter = None
     matte_provider_name = "none"
-    light_cfg = vfx_cfg.get("lighting_integration", {})
     base_miss_set = set(base_misses)
     matte_frames = set()
+    is_vfx_cinematic = str(meta.get("production_type") or "") == "vfx_cinematic"
     if vfx_enabled and vfx_cfg.get("segmentation"):
-        if float(light_cfg.get("rim_light_boost", 0)) > 0.08 or float(light_cfg.get("atmospheric_particles", 0)) > 0.01:
+        if is_vfx_cinematic and (float(light_cfg.get("rim_light_boost", 0)) > 0.08 or float(light_cfg.get("atmospheric_particles", 0)) > 0.01):
             matte_frames.update(base_miss_set)
         for seg in segments:
             if seg.start not in hits and seg.start not in base_hits:
@@ -1419,6 +1463,8 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             "graphics_by_pass": {z: len(indices) for z, indices in graphics_frames.items()},
             "browser_passes_started": browser_passes,
         },
+        "browser_launches": browser_launches,
+        "matte_frames_skipped": max(0, len(misses) - len(matte_frames)),
         "python_peak_rss_mb": peak_rss_mb,
         "size_mb": round(out_mp4.stat().st_size / 1e6, 2),
         "engines_executed": sorted(set(engines_executed)),

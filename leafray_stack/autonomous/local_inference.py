@@ -118,6 +118,14 @@ def _slot(engine):
         win32api.CloseHandle(lock)
 
 
+def _qwen_thread_counts() -> tuple[int, int]:
+    """Select CPU decode/batch threads for hybrid Core Ultra CPUs without extra RAM commit."""
+    n_cpus = os.cpu_count() or 8
+    gen_threads = max(4, min(8, n_cpus // 2)) if n_cpus >= 8 else max(2, n_cpus - 1)
+    batch_threads = max(gen_threads, min(14, n_cpus - 2)) if n_cpus >= 8 else gen_threads
+    return gen_threads, batch_threads
+
+
 def _timings(log):
     """Keep numeric counters only. Never put paths or local prompt text in receipts."""
     result = {}
@@ -129,6 +137,10 @@ def _timings(log):
             rate = re.search(rb"(\d+\.\d+) tokens per second", line)
             if rate:
                 result[key + "_tps"] = float(rate[1])
+            if key in ("prompt", "generation"):
+                toks = re.search(rb"/\s*(\d+)\s*(?:tokens|runs)", line)
+                if toks:
+                    result[key + "_tokens"] = int(toks[1])
         offload = re.search(rb"offloaded (\d+)/(\d+) layers to GPU", line)
         if offload:
             result.update(offloaded=int(offload[1]), total_layers=int(offload[2]))
@@ -152,8 +164,9 @@ def _run(binary, args, folder, limit, timeout, *, benchmark=False, min_phys_mib=
         job.JOB_OBJECT_LIMIT_JOB_MEMORY))
     info["JobMemoryLimit"] = limit * 2**20
     job.SetInformationJobObject(group, kind, info)
+    _, batch_threads = _qwen_thread_counts()
     env = {"SystemRoot": os.environ["SystemRoot"], "TMP": str(folder), "TEMP": str(folder),
-           "PATH": str(binary.parent), "OMP_NUM_THREADS": "6"}
+           "PATH": str(binary.parent), "OMP_NUM_THREADS": str(batch_threads)}
     with ExitStack() as files:
         out = files.enter_context((folder / "result.txt").open("xb"))
         null = files.enter_context(open(os.devnull, "r+b"))
@@ -228,7 +241,8 @@ def transcribe(pcm, language="auto"):
         with wave.open(str(folder/"speech.wav"), "wb") as dst:
             dst.setparams((1,2,16000,0,"NONE",""))
             dst.writeframes(audio)
-        stats = _run(exe, ["-m", model, "-ng", "-t", "4", "-l", language, "-ml", "1", "-sow",
+        gen_threads, _ = _qwen_thread_counts()
+        stats = _run(exe, ["-m", model, "-ng", "-t", str(gen_threads), "-l", language, "-ml", "1", "-sow",
                            "-oj", "-of", "words", "-f", "speech.wav"], folder, limit, 180)
         path = folder / "words.json"
         if path.stat().st_size > 2**20:
@@ -331,12 +345,13 @@ def run_qwen_text_json(
             encoding="utf-8",
         )
         (folder / "schema.json").write_text(json.dumps(schema), encoding="utf-8")
+        gen_threads, batch_threads = _qwen_thread_counts()
         args = [
             "--offline",
             "-m", model,
             "-ngl", "0",
-            "-t", "6",
-            "-tb", "8",
+            "-t", str(gen_threads),
+            "-tb", str(batch_threads),
             "-c", str(bounded_ctx),
             "-b", "512",
             "-ub", "256",
@@ -392,6 +407,7 @@ def run_qwen_vision_json(
             encoding="utf-8",
         )
         (folder / "schema.json").write_text(json.dumps(schema), encoding="utf-8")
+        gen_threads, batch_threads = _qwen_thread_counts()
         args = [
             "--offline",
             "-m", model,
@@ -399,8 +415,8 @@ def run_qwen_vision_json(
             "--no-mmproj-offload",
             "--image-max-tokens", str(bounded_img_toks),
             "-ngl", "0",
-            "-t", "6",
-            "-tb", "8",
+            "-t", str(gen_threads),
+            "-tb", str(batch_threads),
             "-c", str(bounded_ctx),
             "-b", "512",
             "-ub", "256",

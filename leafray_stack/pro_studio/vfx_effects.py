@@ -657,10 +657,13 @@ def apply_volumetric_light_shafts_bgr(
     acc /= max(float(num_samples) * 0.45, 1.0)
     rays = cv2.resize(acc, (w, h), interpolation=cv2.INTER_LINEAR)
     ray_u8 = np.clip(rays * (255.0 * float(intensity)), 0, 255).astype(np.uint8)
-    light_u8 = np.zeros_like(bgr_u8)
-    light_u8[:, :, 0] = (ray_u8 * float(color_bgr[0])).astype(np.uint8)
-    light_u8[:, :, 1] = (ray_u8 * float(color_bgr[1])).astype(np.uint8)
-    light_u8[:, :, 2] = (ray_u8 * float(color_bgr[2])).astype(np.uint8)
+    ramp = np.arange(256, dtype=np.float32)
+    lut = np.column_stack([
+        np.clip(ramp * float(color_bgr[0]), 0, 255),
+        np.clip(ramp * float(color_bgr[1]), 0, 255),
+        np.clip(ramp * float(color_bgr[2]), 0, 255),
+    ]).astype(np.uint8)
+    light_u8 = lut[ray_u8]
     inv_light = cv2.subtract(255, light_u8)
     return cv2.add(cv2.multiply(bgr_u8, inv_light, scale=1.0 / 255.0), light_u8)
 
@@ -742,6 +745,10 @@ def apply_angled_mask_wipe_bgr(
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+_PARTICLE_PARAM_CACHE: dict[tuple[int, int, float], tuple[np.ndarray, ...]] = {}
+_PARTICLE_STAMP_CACHE: dict[int, np.ndarray] = {}
+
+
 def render_atmospheric_particles_bgra(
     t: float,
     width: int,
@@ -753,37 +760,57 @@ def render_atmospheric_particles_bgra(
     seed: int = 101,
 ) -> np.ndarray:
     """Deterministic depth-layered atmospheric dust motes / embers (BGRA uint8)."""
-    rng = np.random.default_rng(seed)
-    x0 = rng.uniform(0.0, 1.0, count)
-    y0 = rng.uniform(0.0, 1.0, count)
-    depth = rng.uniform(0.25, 1.0, count)
-    phase = rng.uniform(0.0, 2.0 * math.pi, count)
-    vy = rng.uniform(0.4, 1.3, count) * speed
+    pkey = (int(count), int(seed), round(float(speed), 4), round(float(max_radius_px), 3))
+    params = _PARTICLE_PARAM_CACHE.get(pkey)
+    if params is None:
+        rng = np.random.default_rng(seed)
+        x0 = rng.uniform(0.0, 1.0, count).astype(np.float32)
+        y0 = rng.uniform(0.0, 1.0, count).astype(np.float32)
+        depth = rng.uniform(0.25, 1.0, count).astype(np.float32)
+        phase = rng.uniform(0.0, 2.0 * math.pi, count).astype(np.float32)
+        vy = (rng.uniform(0.4, 1.3, count) * speed).astype(np.float32)
+        rads = np.maximum(1, np.rint(max_radius_px * depth)).astype(np.int32)
+        params = (x0, y0, depth, phase, vy, rads)
+        _PARTICLE_PARAM_CACHE[pkey] = params
+    x0, y0, depth, phase, vy, rads = params
 
-    canvas = np.zeros((height, width, 4), dtype=np.float32)
-    col = np.array(color_bgr, dtype=np.float32)
+    tf = np.float32(t)
+    px = np.mod(x0 + 0.03 * np.sin(tf * (0.7 + depth) + phase), 1.0)
+    py = np.mod(y0 - tf * vy * depth, 1.0)
+    cxs = (px * width).astype(np.int32)
+    cys = (py * height).astype(np.int32)
+    twinkle = 0.45 + 0.55 * np.sin(tf * 2.5 + phase)
+    alphas = np.clip(0.16 + 0.50 * depth * twinkle, 0.0, 0.85).astype(np.float32)
 
+    alpha_map = np.zeros((height, width), dtype=np.float32)
     for i in range(count):
-        px = (x0[i] + 0.03 * math.sin(t * (0.7 + depth[i]) + phase[i])) % 1.0
-        py = (y0[i] - t * vy[i] * depth[i]) % 1.0
-        cx, cy = int(px * width), int(py * height)
-        rad = max(1, int(round(max_radius_px * depth[i])))
-        twinkle = 0.45 + 0.55 * math.sin(t * 2.5 + phase[i])
-        alpha = float(np.clip(0.16 + 0.50 * depth[i] * twinkle, 0.0, 0.85))
+        rad = int(rads[i])
+        stamp = _PARTICLE_STAMP_CACHE.get(rad)
+        if stamp is None:
+            r_ext = rad * 3
+            yy, xx = np.mgrid[-r_ext:r_ext + 1, -r_ext:r_ext + 1].astype(np.float32)
+            stamp = np.exp(-((xx * xx + yy * yy) / max(float(rad * rad), 1.0)) * 0.65).astype(np.float32)
+            _PARTICLE_STAMP_CACHE[rad] = stamp
         r_ext = rad * 3
+        cx, cy = int(cxs[i]), int(cys[i])
         x_lo, x_hi = max(0, cx - r_ext), min(width, cx + r_ext + 1)
         y_lo, y_hi = max(0, cy - r_ext), min(height, cy + r_ext + 1)
         if x_lo >= x_hi or y_lo >= y_hi:
             continue
-        yy, xx = np.mgrid[y_lo:y_hi, x_lo:x_hi].astype(np.float32)
-        d2 = ((xx - cx) ** 2 + (yy - cy) ** 2) / max(float(rad * rad), 1.0)
-        blob = np.exp(-d2 * 0.65) * alpha
-        canvas[y_lo:y_hi, x_lo:x_hi, :3] = np.clip(
-            canvas[y_lo:y_hi, x_lo:x_hi, :3] + col[None, None, :] * blob[:, :, None],
-            0.0, 255.0,
-        )
-        canvas[y_lo:y_hi, x_lo:x_hi, 3] = np.clip(canvas[y_lo:y_hi, x_lo:x_hi, 3] + blob * 255.0, 0.0, 255.0)
-    return canvas.astype(np.uint8)
+        sx0 = x_lo - (cx - r_ext)
+        sy0 = y_lo - (cy - r_ext)
+        sx1 = sx0 + (x_hi - x_lo)
+        sy1 = sy0 + (y_hi - y_lo)
+        alpha_map[y_lo:y_hi, x_lo:x_hi] += stamp[sy0:sy1, sx0:sx1] * alphas[i]
+
+    alpha_clipped = np.clip(alpha_map, 0.0, 1.0)
+    canvas = np.zeros((height, width, 4), dtype=np.uint8)
+    col = np.array(color_bgr, dtype=np.float32)
+    canvas[:, :, 0] = np.clip(alpha_map * col[0], 0.0, 255.0).astype(np.uint8)
+    canvas[:, :, 1] = np.clip(alpha_map * col[1], 0.0, 255.0).astype(np.uint8)
+    canvas[:, :, 2] = np.clip(alpha_map * col[2], 0.0, 255.0).astype(np.uint8)
+    canvas[:, :, 3] = np.clip(alpha_clipped * 255.0, 0.0, 255.0).astype(np.uint8)
+    return canvas
 
 
 def render_energy_arc_bgra(

@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import unicodedata
 import wave
 from typing import Any, Optional
 
@@ -22,6 +26,20 @@ from .moment_selection import measure_frame
 from .narrative_editor import detect_clean_dialogue_windows
 
 MODELS_DIR = Path(r"D:\LeafRayData\models")
+SCOUT_CACHE_DIR = Path(r"D:\LeafRayData\temp\pro_studio_cache\scout")
+SCOUT_SCHEMA_VERSION = "v3_fast_pose_speech"
+
+
+def _resolve_scout_cache_dir(cache_dir: Optional[Path] = None) -> Path:
+    if cache_dir is not None:
+        return Path(cache_dir)
+    env_dir = os.environ.get("LEAFRAY_SCOUT_CACHE_DIR", "").strip()
+    return Path(env_dir) if env_dir else SCOUT_CACHE_DIR
+
+
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
 @dataclass
@@ -121,35 +139,157 @@ def _audio_has_speech(pcm_wav: bytes) -> bool:
     samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
     if len(samples) < 8000:
         return False
-    return float(np.sqrt(np.mean(samples ** 2))) > 0.008
+    rms = float(np.sqrt(np.mean(samples ** 2)))
+    if rms <= 0.010:
+        return False
+    # Check speech-band energy (300-3400 Hz) to skip non-speech hum or sub-bass beds
+    chunk = samples[:min(len(samples), 16000 * 12)]
+    win = np.hanning(len(chunk)).astype(np.float32)
+    spec = np.abs(np.fft.rfft(chunk * win)) ** 2
+    freqs = np.fft.rfftfreq(len(chunk), d=1.0 / 16000.0)
+    total_e = float(np.sum(spec))
+    if total_e <= 1e-9:
+        return False
+    speech_e = float(np.sum(spec[(freqs >= 280.0) & (freqs <= 3600.0)]))
+    speech_ratio = speech_e / total_e
+    if speech_ratio < 0.24:
+        return False
+    # Check syllabic energy modulation across 50ms windows to filter steady room-tone/music drone
+    n_win = len(chunk) // 800
+    if n_win >= 8 and rms < 0.035:
+        frames = chunk[:n_win * 800].reshape(n_win, 800)
+        f_rms = np.sqrt(np.mean(frames * frames, axis=1))
+        mod = float(np.percentile(f_rms, 90)) / max(1e-5, float(np.percentile(f_rms, 15)))
+        if mod < 1.65 and speech_ratio < 0.45:
+            return False
+    return True
 
 
-def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[str, Any]], str]:
+def _filter_hallucinated_words(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Strip non-speech Whisper hallucinations (e.g., repeated single modifier symbols)."""
+    cleaned: list[dict[str, Any]] = []
+    for w in words:
+        txt = str(w.get("text") or "").strip()
+        if not txt:
+            continue
+        has_alnum = any(unicodedata.category(ch)[0] in ("L", "N") for ch in txt)
+        if not has_alnum:
+            continue
+        if len(txt) <= 2 and any(0x0250 <= ord(ch) <= 0x02AF or 0x1D00 <= ord(ch) <= 0x1DBF for ch in txt):
+            continue
+        if not txt.isascii() and len(txt) >= 10 and (len(set(txt)) / len(txt)) < 0.30:
+            continue
+        cleaned.append(w)
+    if not cleaned:
+        return []
+    tokens = [str(w.get("text") or "").strip().lower() for w in cleaned]
+    unique = set(tokens)
+    if len(tokens) >= 6 and len(unique) <= 2:
+        # Repeated single symbol/gibberish loop across whole clip (e.g. non-speech music)
+        if all(len(t) <= 2 or not t.isascii() for t in unique):
+            return []
+    top_freq = max(tokens.count(u) for u in unique)
+    if len(tokens) >= 8 and top_freq / len(tokens) >= 0.72 and any(not u.isascii() for u in unique):
+        return []
+    return cleaned
+
+
+def scout_sources(
+    source_paths: list[Path],
+    work_dir: Path,
+    *,
+    cache_dir: Optional[Path] = None,
+    stats_out: Optional[dict[str, Any]] = None,
+) -> tuple[list[dict[str, Any]], str]:
     import cv2
     import numpy as np
     from leafray_stack.autonomous.local_inference import transcribe, wait_for_inference_slot
     from .vfx_effects import FaceTracker, PoseTracker
+
+    cdir = _resolve_scout_cache_dir(cache_dir)
+    cdir.mkdir(parents=True, exist_ok=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
 
     analyses: list[SourceAnalysis] = []
     v_idx = 0
     a_idx = 0
     pose_model = MODELS_DIR / "pose_landmarker_lite.task"
     face_model = MODELS_DIR / "blaze_face_short_range.tflite"
-    pose_tr = PoseTracker(str(pose_model)) if pose_model.is_file() else None
-    face_tr = FaceTracker(str(face_model)) if face_model.is_file() else None
+    pose_tr = None
+    face_tr = None
+
+    stats: dict[str, int] = {
+        "cache_hits": 0,
+        "cache_misses": 0,
+        "whisper_ran": 0,
+        "whisper_skipped": 0,
+        "pose_frames_processed": 0,
+        "pose_frames_skipped": 0,
+    }
+
+    def _get_pose_tr():
+        nonlocal pose_tr
+        if pose_tr is None and pose_model.is_file():
+            pose_tr = PoseTracker(str(pose_model))
+        return pose_tr
+
+    def _get_face_tr():
+        nonlocal face_tr
+        if face_tr is None and face_model.is_file():
+            face_tr = FaceTracker(str(face_model))
+        return face_tr
 
     try:
         for src in source_paths:
+            src_sha = _file_sha256(src)
+            cache_json = cdir / f"{src_sha}_{SCOUT_SCHEMA_VERSION}.json"
+            cache_jpg = cdir / f"{src_sha}_{SCOUT_SCHEMA_VERSION}.jpg"
+
+            if cache_json.is_file():
+                try:
+                    cached = json.loads(cache_json.read_text(encoding="utf-8"))
+                    kind = cached.get("kind", "video")
+                    if kind == "audio":
+                        alias = f"a{a_idx}"
+                        a_idx += 1
+                        cached["alias"] = alias
+                        cached["path"] = str(src)
+                        if cached.get("face_center") is not None:
+                            cached["face_center"] = tuple(cached["face_center"])
+                        analyses.append(SourceAnalysis(**cached))
+                        stats["cache_hits"] += 1
+                        continue
+                    elif cache_jpg.is_file():
+                        alias = f"c{v_idx}"
+                        v_idx += 1
+                        sheet_out = work_dir / f"scout_{alias}.jpg"
+                        shutil.copy2(cache_jpg, sheet_out)
+                        cached["alias"] = alias
+                        cached["path"] = str(src)
+                        cached["contact_sheet_path"] = str(sheet_out)
+                        if cached.get("face_center") is not None:
+                            cached["face_center"] = tuple(cached["face_center"])
+                        analyses.append(SourceAnalysis(**cached))
+                        stats["cache_hits"] += 1
+                        continue
+                except Exception:
+                    pass
+
+            stats["cache_misses"] += 1
             meta = _probe_media(src)
             if meta["kind"] == "audio":
                 alias = f"a{a_idx}"
                 a_idx += 1
                 bg = analyze_audio_beats(src)
-                analyses.append(SourceAnalysis(
+                item = SourceAnalysis(
                     alias=alias, path=str(src), kind="audio",
                     duration_s=meta["duration_s"], width=0, height=0, fps=0.0, has_audio=True,
                     beat_grid=bg,
-                ))
+                )
+                analyses.append(item)
+                tmp_c = cache_json.with_suffix(".tmp")
+                tmp_c.write_text(json.dumps(asdict(item)), encoding="utf-8")
+                tmp_c.replace(cache_json)
                 continue
 
             alias = f"c{v_idx}"
@@ -168,8 +308,10 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
             pose_peak_s = dur * 0.5
             face_xy = None
 
-            if pose_tr is not None:
-                pose_tr.reset_temporal()
+            p_tr = _get_pose_tr()
+            f_tr = _get_face_tr()
+            if p_tr is not None:
+                p_tr.reset_temporal()
             for ts in sample_ts:
                 cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
                 ok, frame = cap.read()
@@ -193,16 +335,17 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 zone_edges["bottom_left"].append(float(mag[int(hh * 0.65):hh, 0:int(ww * 0.45)].mean()))
                 zone_edges["bottom_right"].append(float(mag[int(hh * 0.65):hh, int(ww * 0.55):ww].mean()))
 
-                if pose_tr is not None:
-                    p_res = pose_tr.track(frame, fps=6.0 / max(dur, 0.01))
+                if p_tr is not None:
+                    p_res = p_tr.track(small, fps=6.0 / max(dur, 0.01))
+                    stats["pose_frames_processed"] += 1
                     if p_res.get("detected"):
                         human_hits += 1
                         vel = float(p_res.get("peak_velocity_px_s", 0.0))
                         if vel > best_vel:
                             best_vel = vel
                             pose_peak_s = ts
-                if face_tr is not None:
-                    f_res = face_tr.get_face_center_norm(frame)
+                if f_tr is not None:
+                    f_res = f_tr.get_face_center_norm(small)
                     if f_res != (0.5, 0.38):
                         face_xy = f_res
 
@@ -210,24 +353,43 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 cv2.rectangle(tile, (0, 0), (132, 24), (10, 12, 16), -1)
                 cv2.putText(tile, f"{alias} {ts:.1f}s", (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (240, 220, 165), 1, cv2.LINE_AA)
                 tiles.append(tile)
-            # A separate compact pass keeps local flow measurements near one another.
+            # Linear sequential decode for local flow & adaptive pose measurements
             samples = []
             prior = None
-            frame_step = max(0.25, dur / 144)
+            frame_step = max(0.25, dur / 96)
+            pose_stride = 2 if dur <= 18.0 else 3
+            run_dense_pose = (p_tr is not None) and (human_hits > 0)
+            run_dense_face = (f_tr is not None) and (face_xy is not None or human_hits > 0)
             pivot_filter = OneEuroFilter2D(min_cutoff=1.0, beta=0.02, d_cutoff=1.0)
             pivot_track: list[dict[str, Any]] = []
             pivot_counts: dict[str, int] = {}
             pose_vel_curve: list[dict[str, Any]] = []
             lab_samples: list[dict[str, float]] = []
-            if pose_tr is not None:
-                pose_tr.reset_temporal()
+            if p_tr is not None:
+                p_tr.reset_temporal()
                 best_vel = 0.0
+
+            src_fps = max(5.0, float(meta["fps"] or 24.0))
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            cur_fidx = -1
+            max_grab_gap = max(12, int(round(src_fps * 1.5)))
+            sh_small = max(32, min(568, round(320 * meta["height"] / max(1, meta["width"]))))
+
             for ts in np.arange(0.0, dur, frame_step):
-                cap.set(cv2.CAP_PROP_POS_MSEC, float(ts * 1000))
-                ok, frame = cap.read()
-                if not ok:
+                target_fidx = max(0, int(round(float(ts) * src_fps)))
+                if cur_fidx >= 0 and 0 < (target_fidx - cur_fidx) <= max_grab_gap:
+                    for _ in range(target_fidx - cur_fidx - 1):
+                        if not cap.grab():
+                            break
+                    ok, frame = cap.read()
+                elif target_fidx == cur_fidx:
                     continue
-                sh_small = max(32, min(568, round(320 * meta["height"] / max(1, meta["width"]))))
+                else:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, target_fidx)
+                    ok, frame = cap.read()
+                cur_fidx = target_fidx
+                if not ok or frame is None:
+                    continue
                 small = cv2.resize(frame, (320, sh_small), interpolation=cv2.INTER_AREA)
                 if len(samples) % 4 == 0:
                     lab_samples.append(measure_neutral_lab(small))
@@ -235,11 +397,12 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 dt = float(ts - samples[-1]["t"]) if samples else frame_step
                 sample = measure_frame(gray, prior, float(ts), dt)
                 raw_px, raw_py, p_src = None, None, "salient"
-                if pose_tr is not None and (len(samples) % 2 == 0 or sample["cut"]):
+                if (run_dense_pose or sample["cut"]) and p_tr is not None and (len(samples) % pose_stride == 0 or sample["cut"]):
                     if sample["cut"]:
-                        pose_tr.reset_temporal()
+                        p_tr.reset_temporal()
                         pivot_filter.reset()
-                    pose = pose_tr.track(small, fps=1 / (2 * frame_step))
+                    pose = p_tr.track(small, fps=1.0 / (pose_stride * frame_step))
+                    stats["pose_frames_processed"] += 1
                     sample["pose"] = float(pose.get("peak_velocity_px_s", 0.0))
                     if sample["pose"] > best_vel:
                         pose_peak_s, best_vel = float(ts), sample["pose"]
@@ -266,8 +429,11 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                             cx, cy = pose["center"]
                             raw_px, raw_py = float(cx) / 320.0, float(cy) / sh_small
                             p_src = "torso"
-                if raw_px is None and face_tr is not None:
-                    f_res = face_tr.get_face_center_norm(small)
+                else:
+                    stats["pose_frames_skipped"] += 1
+
+                if raw_px is None and run_dense_face and f_tr is not None and len(samples) % 3 == 0:
+                    f_res = f_tr.get_face_center_norm(small)
                     if f_res != (0.5, 0.38):
                         raw_px, raw_py, p_src = f_res[0], f_res[1], "face"
                 if raw_px is None and face_xy is not None:
@@ -293,6 +459,9 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
             sheet_out = work_dir / f"scout_{alias}.jpg"
             sheet_out.parent.mkdir(parents=True, exist_ok=True)
             cv2.imwrite(str(sheet_out), grid, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+            tmp_jpg = cache_jpg.with_suffix(".tmp.jpg")
+            shutil.copy2(sheet_out, tmp_jpg)
+            tmp_jpg.replace(cache_jpg)
             cleanest = min(zone_edges, key=lambda k: sum(zone_edges[k]) / max(1, len(zone_edges[k])))
 
             words: list[dict[str, Any]] = []
@@ -310,10 +479,11 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                             arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768
                             levels.append(round(float(np.sqrt(np.mean(arr ** 2))), 5))
                 if _audio_has_speech(pcm):
+                    stats["whisper_ran"] += 1
                     try:
                         with wait_for_inference_slot(30):
                             wres = transcribe(pcm, language="auto")
-                        words = list(wres.get("words") or [])
+                        words = _filter_hallucinated_words(list(wres.get("words") or []))
                         tx_text = " ".join(str(w.get("text") or "").strip() for w in words).strip()
                         if words:
                             visemes = extract_viseme_cues(transcript_words=words, duration_s=dur).get("mouthCues", [])[:120]
@@ -335,6 +505,10 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                             clean_wins = merged
                     except Exception:
                         words = []
+                else:
+                    stats["whisper_skipped"] += 1
+            else:
+                stats["whisper_skipped"] += 1
 
             mean_l = round(float(np.mean(lumas)) if lumas else 0.45, 3)
             mean_m = round(float(np.mean(motions)) if motions else 0.0, 2)
@@ -368,7 +542,7 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 "top_left_busy": (sum(zone_edges["top_left"]) / max(1, len(zone_edges["top_left"]))) > 22.0,
             }
 
-            analyses.append(SourceAnalysis(
+            item = SourceAnalysis(
                 alias=alias,
                 path=str(src),
                 kind="video",
@@ -400,12 +574,19 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 pose_velocity_curve=pose_vel_curve,
                 pose_peak_window=pose_peak_win,
                 lab_stats=clip_lab,
-            ))
+            )
+            analyses.append(item)
+            tmp_c = cache_json.with_suffix(".tmp")
+            tmp_c.write_text(json.dumps(asdict(item)), encoding="utf-8")
+            tmp_c.replace(cache_json)
     finally:
         if pose_tr:
             pose_tr.close()
         if face_tr:
             face_tr.close()
+
+    if stats_out is not None:
+        stats_out.update(stats)
 
     # Build ONE compact composite master contact sheet (<= 960px wide)
     video_clips = [a for a in analyses if a.kind == "video"]
@@ -432,5 +613,14 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
 
 if __name__ == "__main__":
     cfg = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    rows, master = scout_sources([Path(p) for p in cfg["source_paths"]], Path(cfg["work_dir"]))
-    Path(cfg["out_json"]).write_text(json.dumps({"analyses": rows, "master_sheet_path": master}), encoding="utf-8")
+    scout_stats: dict[str, Any] = {}
+    rows, master = scout_sources(
+        [Path(p) for p in cfg["source_paths"]],
+        Path(cfg["work_dir"]),
+        cache_dir=Path(cfg["cache_dir"]) if cfg.get("cache_dir") else None,
+        stats_out=scout_stats,
+    )
+    Path(cfg["out_json"]).write_text(
+        json.dumps({"analyses": rows, "master_sheet_path": master, "scout_stats": scout_stats}),
+        encoding="utf-8",
+    )

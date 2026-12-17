@@ -123,8 +123,10 @@ def load_integration_manifest() -> dict[str, Any]:
     return {"repositories": []}
 
 
-def summarize_capabilities_for_director() -> str:
-    """Compact prompt summary so Qwen Creative Director knows every available capability without bloating context."""
+def summarize_capabilities_for_director(*, compact: bool = False) -> str:
+    """Prompt summary so Qwen Creative Director knows available capabilities without bloating context."""
+    if compact:
+        return ", ".join(CAPABILITY_CATALOG.keys())
     lines = []
     for cid, meta in CAPABILITY_CATALOG.items():
         lines.append(f"- {cid} ({meta['repo']}): {meta['when']}")

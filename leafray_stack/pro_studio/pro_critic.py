@@ -403,6 +403,7 @@ class CriticReport:
     vision_summary: str = ""
     revision_instructions: list[str] = field(default_factory=list)
     critic_provider: str = "objective_only"
+    critic_stats: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -422,7 +423,23 @@ class CriticReport:
             "vision_summary": self.vision_summary,
             "revision_instructions": self.revision_instructions,
             "critic_provider": self.critic_provider,
+            "critic_stats": self.critic_stats,
         }
+
+
+def should_early_exit_v1(critic: CriticReport, user_feedback: str = "") -> bool:
+    """Return True when v1 passes all objective/WCAG/copy checks and has zero high/medium blocking flaws."""
+    if str(user_feedback or "").strip():
+        return False
+    if not critic.technical_passed:
+        return False
+    if any(str(x.get("severity") or "") == "fail" for x in (critic.objective_issues or [])):
+        return False
+    blocking = [
+        vf for vf in (critic.vision_findings or [])
+        if str(vf.get("severity") or "medium").lower() in ("high", "medium")
+    ]
+    return len(blocking) == 0 and len(critic.objective_issues or []) == 0
 
 
 def _probe_and_measure_audio(mp4_path: str) -> dict[str, Any]:
@@ -667,28 +684,30 @@ def evaluate_pro_production(
     vision_summary = ""
     rev_instructions: list[str] = [x["detail"] for x in issues]
     critic_provider = "objective_only"
+    critic_stats: dict[str, Any] = {}
 
     if use_qwen_vision and q_sheet_p.is_file():
         schema = {
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "summary": {"type": "string", "maxLength": 180},
+                "summary": {"type": "string", "maxLength": 140},
                 "creative_ready": {"type": "boolean"},
                 "findings": {
                     "type": "array",
-                    "minItems": 1,
-                    "maxItems": 4,
+                    "minItems": 0,
+                    "maxItems": 3,
                     "items": {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
                             "time_s": {"type": "number", "minimum": 0, "maximum": 180},
+                            "severity": {"type": "string", "enum": ["high", "medium", "low"]},
                             "area": {"type": "string", "enum": ["typography_contrast", "safe_zone_overlap", "color_consistency", "vfx_compositing", "pacing_story", "audio_mix"]},
-                            "flaw": {"type": "string", "maxLength": 140},
-                            "fix": {"type": "string", "maxLength": 140},
+                            "flaw": {"type": "string", "maxLength": 110},
+                            "fix": {"type": "string", "maxLength": 110},
                         },
-                        "required": ["time_s", "area", "flaw", "fix"],
+                        "required": ["time_s", "severity", "area", "flaw", "fix"],
                     },
                 },
             },
@@ -699,16 +718,12 @@ def evaluate_pro_production(
             for l in comp.get("motion_graphics", {}).get("layers", [])[:12]
         ]
         prompt = (
-            "You are a ruthless senior film editor, VFX supervisor, and motion designer reviewing a 3x3 chronological contact sheet of a 1080p render.\n"
-            "Look carefully at the 9 frames (timestamps top-left of each tile). Flag REAL creative flaws only:\n"
-            "- Title/card contrast over bright highlights or busy backgrounds\n"
-            "- Graphics overlapping faces, key product details, or source lower-thirds\n"
-            "- Matte/segmentation bleed or awkward behind-subject text positioning\n"
-            "- Shot-to-shot color/exposure mismatch\n"
-            "- Pacing gaps, weak hierarchy, or missing payoff emphasis.\n"
-            f"Production: {comp.get('meta', {}).get('title', '')} ({comp.get('meta', {}).get('production_type', '')}, {meta['duration_s']}s, {meta['integrated_lufs']} LUFS)\n"
+            "Senior editor/VFX critic reviewing a 3x3 1080p contact sheet (timestamps top-left).\n"
+            "Flag ONLY genuine high/medium blocking flaws (text contrast/overlap, matte bleed, color mismatch, pacing defect). "
+            "If legibility, framing, color, and pacing look solid, set creative_ready=true and findings=[].\n"
+            f"Title: {comp.get('meta', {}).get('title', '')} ({comp.get('meta', {}).get('production_type', '')}, {meta['duration_s']}s, {meta['integrated_lufs']} LUFS)\n"
             f"Layers: {json.dumps(compact_layers, separators=(',', ':'))}\n"
-            f"Objective checks: {json.dumps(issues, separators=(',', ':'))}"
+            f"Objective: {json.dumps(issues, separators=(',', ':'))}"
         )
         try:
             from leafray_stack.autonomous.local_inference import run_qwen_vision_json
@@ -716,17 +731,20 @@ def evaluate_pro_production(
                 q_sheet_p.read_bytes(),
                 prompt,
                 schema,
-                max_tokens=420,
-                context=2560,
+                max_tokens=280,
+                context=2048,
                 image_max_tokens=256,
                 timeout=180,
             )
+            critic_stats = dict(stats)
             critic_provider = f"local_qwen_4b ({stats.get('model', 'Qwen3.5-4B')})"
             vision_summary = str(parsed.get("summary") or "")
             vision_findings = list(parsed.get("findings") or [])
             for vf in vision_findings:
-                rev_instructions.append(f"[{vf.get('time_s')}s {vf.get('area')}] {vf.get('flaw')} -> FIX: {vf.get('fix')}")
-            creative_ready = bool(parsed.get("creative_ready", False)) and tech_ok and len(issues) == 0
+                sev = str(vf.get("severity") or "medium").upper()
+                rev_instructions.append(f"[{vf.get('time_s')}s {sev} {vf.get('area')}] {vf.get('flaw')} -> FIX: {vf.get('fix')}")
+            blocking = [vf for vf in vision_findings if str(vf.get("severity") or "medium").lower() in ("high", "medium")]
+            creative_ready = (bool(parsed.get("creative_ready", False)) or not blocking) and tech_ok and len(issues) == 0
         except Exception as exc:
             critic_provider = f"vision_error:{type(exc).__name__}"
             creative_ready = tech_ok and len(issues) == 0
@@ -750,18 +768,8 @@ def evaluate_pro_production(
         vision_summary=vision_summary,
         revision_instructions=rev_instructions,
         critic_provider=critic_provider,
+        critic_stats=critic_stats,
     )
-
-
-if __name__ == "__main__":
-    import sys as _sys
-    cfg = json.loads(Path(_sys.argv[1]).read_text(encoding="utf-8"))
-    comp_d = json.loads(Path(cfg["comp_path"]).read_text(encoding="utf-8"))
-    res = inspect_media_metrics_only(
-        cfg["mp4_path"], comp_d, cfg["sheet_path"],
-        expected_min_dialogue_s=float(cfg.get("expected_min_dialogue_s", 0.0)),
-    )
-    Path(cfg["out_json"]).write_text(json.dumps(res, indent=2), encoding="utf-8")
 
 
 def local_overlay_contrast(frame_bgr, box, ink, accent, *, large=False, surface_dark="#111318"):
@@ -824,3 +832,14 @@ def editorial_overlay_issues(comp):
             issues.append({"check": "local_frame_contrast", "severity": "fail", "time_s": layer["start_s"],
                            "detail": f"{layer['id']} is below the local WCAG AA threshold"})
     return issues
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    cfg = json.loads(Path(_sys.argv[1]).read_text(encoding="utf-8"))
+    comp_d = json.loads(Path(cfg["comp_path"]).read_text(encoding="utf-8"))
+    res = inspect_media_metrics_only(
+        cfg["mp4_path"], comp_d, cfg["sheet_path"],
+        expected_min_dialogue_s=float(cfg.get("expected_min_dialogue_s", 0.0)),
+    )
+    Path(cfg["out_json"]).write_text(json.dumps(res, indent=2), encoding="utf-8")

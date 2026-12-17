@@ -293,6 +293,275 @@ class ProStudioUnitTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
             self.assertTrue(mpath.is_file() and mpath.stat().st_size > 1024)
 
+    def test_no_module_defines_symbols_below_main_guard(self):
+        import ast
+        from leafray_stack.pro_studio import __file__ as pro_studio_init
+
+        pkg_dir = Path(pro_studio_init).parent
+        violations = []
+        for py_path in sorted(pkg_dir.glob("*.py")):
+            tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            main_line = None
+            for node in tree.body:
+                if isinstance(node, ast.If):
+                    src_seg = ast.get_source_segment(py_path.read_text(encoding="utf-8"), node.test) or ""
+                    if "__main__" in src_seg and main_line is None:
+                        main_line = node.lineno
+                elif main_line is not None and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    violations.append((py_path.name, node.name, node.lineno, main_line))
+        self.assertEqual(violations, [], f"Top-level symbols defined below __main__ guard: {violations}")
+
+    def test_pro_critic_subprocess_entrypoint(self):
+        import subprocess
+        import cv2
+        from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg, studio_python_command
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            raw_avi = td_p / "tiny.avi"
+            mp4_path = td_p / "tiny.mp4"
+            sheet_path = td_p / "sheet.jpg"
+            comp_path = td_p / "comp.json"
+
+            writer = cv2.VideoWriter(str(raw_avi), cv2.VideoWriter_fourcc(*"MJPG"), 12.0, (320, 180))
+            for idx in range(6):
+                frame = np.full((180, 320, 3), 60 + idx * 12, dtype=np.uint8)
+                writer.write(frame)
+            writer.release()
+            subprocess.run(
+                [resolve_ffmpeg(), "-y", "-i", str(raw_avi), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mp4_path)],
+                check=True, capture_output=True, **SAFE_SUBPROCESS_KWARGS,
+            )
+            cv2.imwrite(str(sheet_path), np.full((180, 320, 3), 120, dtype=np.uint8))
+            comp_path.write_text(json.dumps({
+                "meta": {"id": "subproc_test", "title": "Test", "production_type": "commercial", "duration_s": 0.5},
+                "design_system": {"palette": {"surface": "#0c0a09", "ink": "#f7f2ea"}},
+                "timeline": {"shots": [{"id": "s0", "source_path": str(mp4_path), "source_in_s": 0.0, "source_out_s": 0.5, "timeline_start_s": 0.0, "timeline_end_s": 0.5}]},
+                "motion_graphics": {"layers": []},
+            }), encoding="utf-8")
+            cfg_path = td_p / "critic_cfg.json"
+            out_json = td_p / "critic_out.json"
+            cfg_path.write_text(json.dumps({
+                "mp4_path": str(mp4_path),
+                "sheet_path": str(sheet_path),
+                "comp_path": str(comp_path),
+                "out_json": str(out_json),
+            }), encoding="utf-8")
+
+            proc = subprocess.run(
+                studio_python_command("leafray_stack.pro_studio.pro_critic", str(cfg_path)),
+                capture_output=True, text=True, timeout=45, **SAFE_SUBPROCESS_KWARGS,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
+            payload = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertIn("meta", payload)
+            self.assertIn("temp", payload)
+            self.assertIn("issues", payload)
+            self.assertEqual(payload["temp"]["frame_count"], 6)
+
+    def test_scout_sha256_cache_and_speech_gates(self):
+        import io
+        import wave
+        import cv2
+        from unittest.mock import patch
+        from leafray_stack.pro_studio.scout_worker import (
+            _audio_has_speech,
+            _filter_hallucinated_words,
+            scout_sources,
+        )
+
+        def _make_wav(samples: np.ndarray, sr: int = 16000) -> bytes:
+            pcm = (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16)
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(pcm.tobytes())
+            return buf.getvalue()
+
+        sr = 16000
+        t = np.linspace(0.0, 2.0, sr * 2, endpoint=False)
+        # Pure silence & low-frequency rumble should be skipped by speech gate
+        self.assertFalse(_audio_has_speech(_make_wav(np.zeros_like(t))))
+        self.assertFalse(_audio_has_speech(_make_wav(0.08 * np.sin(2.0 * np.pi * 80.0 * t))))
+        # Syllabic modulated 600Hz/1400Hz bursts in speech band should pass
+        env = 0.5 + 0.5 * np.sin(2.0 * np.pi * 4.0 * t)
+        speech_like = 0.15 * env * (np.sin(2.0 * np.pi * 650.0 * t) + 0.6 * np.sin(2.0 * np.pi * 1450.0 * t))
+        self.assertTrue(_audio_has_speech(_make_wav(speech_like)))
+
+        # Repeated Unicode Whisper hallucination tokens must be stripped while real copy remains
+        spam = [{"text": "\u1d80", "start": float(i), "end": float(i) + 0.5} for i in range(10)]
+        self.assertEqual(_filter_hallucinated_words(spam), [])
+        real = [
+            {"text": "Fresh", "start": 0.1, "end": 0.4},
+            {"text": "espresso", "start": 0.45, "end": 0.9},
+            {"text": "\u1d80", "start": 1.0, "end": 1.2},
+        ]
+        self.assertEqual([w["text"] for w in _filter_hallucinated_words(real)], ["Fresh", "espresso"])
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            clip_path = td_p / "clip.avi"
+            cache_dir = td_p / "scout_cache"
+            work_1 = td_p / "w1"
+            work_2 = td_p / "w2"
+            work_1.mkdir()
+            work_2.mkdir()
+            writer = cv2.VideoWriter(str(clip_path), cv2.VideoWriter_fourcc(*"MJPG"), 12.0, (160, 90))
+            for i in range(12):
+                frame = np.full((90, 160, 3), 40 + i * 5, dtype=np.uint8)
+                writer.write(frame)
+            writer.release()
+
+            with patch("leafray_stack.pro_studio.scout_worker._extract_pcm16_16k", return_value=b""):
+                stats_cold: dict = {}
+                rec_cold, sum_cold = scout_sources([clip_path], work_1, cache_dir=cache_dir, stats_out=stats_cold)
+                self.assertEqual(stats_cold["cache_misses"], 1)
+                self.assertEqual(stats_cold["cache_hits"], 0)
+                self.assertEqual(stats_cold["whisper_skipped"], 1)
+
+                stats_warm: dict = {}
+                rec_warm, sum_warm = scout_sources([clip_path], work_2, cache_dir=cache_dir, stats_out=stats_warm)
+                self.assertEqual(stats_warm["cache_hits"], 1)
+                self.assertEqual(stats_warm["cache_misses"], 0)
+                cold_stripped = [{k: v for k, v in r.items() if k != "contact_sheet_path"} for r in rec_cold]
+                warm_stripped = [{k: v for k, v in r.items() if k != "contact_sheet_path"} for r in rec_warm]
+                self.assertEqual(cold_stripped, warm_stripped)
+                self.assertTrue(Path(rec_warm[0]["contact_sheet_path"]).is_file())
+                self.assertTrue(Path(sum_warm).is_file())
+
+    def test_composition_batch_browser_and_strict_matte_skip(self):
+        import subprocess
+        import cv2
+        from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg
+        from leafray_stack.pro_studio.composition_engine import render_composition
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            raw_avi = td_p / "src.avi"
+            src_mp4 = td_p / "src.mp4"
+            out_mp4 = td_p / "out.mp4"
+            work_dir = td_p / "work"
+            writer = cv2.VideoWriter(str(raw_avi), cv2.VideoWriter_fourcc(*"MJPG"), 24.0, (360, 360))
+            for i in range(48):
+                writer.write(np.full((360, 360, 3), 50 + (i % 24) * 5, dtype=np.uint8))
+            writer.release()
+            subprocess.run(
+                [resolve_ffmpeg(), "-y", "-i", str(raw_avi), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src_mp4)],
+                check=True, capture_output=True, **SAFE_SUBPROCESS_KWARGS,
+            )
+            comp = {
+                "meta": {
+                    "id": "batch_commercial_test", "title": "Roast", "production_type": "commercial",
+                    "version": "v1", "width": 360, "height": 360, "fps": 24, "duration_s": 2.0,
+                    "output_path": str(out_mp4),
+                },
+                "creative_concept": {"theme": "Coffee", "brand_or_subject": "LeafRay", "hook_strategy": "Steam", "narrative_arc": [], "mood": "Warm"},
+                "design_system": {
+                    "palette": {"primary": "#0c0a09", "secondary": "#1e3a5f", "accent": "#e0a964", "surface": "#0c0a09", "ink": "#f7f2ea"},
+                    "typography": {"display_font": "Syne", "body_font": "Inter"},
+                    "materials": {"motion_ease": "snapSettle", "art_style": "editorial_glass"},
+                },
+                "timeline": {"shots": [{"id": "s0", "source_path": str(src_mp4), "source_in_s": 0.0, "source_out_s": 2.0, "timeline_start_s": 0.0, "timeline_end_s": 2.0}]},
+                "vfx_compositing": {"enabled": True, "rim_light_boost": 0.35, "atmospheric_particles": {"type": "ember", "density": 0.4}},
+                "motion_graphics": {
+                    "engine": "chromium_gsap_three",
+                    "layers": [
+                        {"id": "gp0", "type": "kinetic_title", "start_s": 0.0, "end_s": 1.6, "z_layer": "ground_plane", "content": {"headline": "ROAST"}},
+                        {"id": "fg0", "type": "glass_card", "start_s": 0.2, "end_s": 1.9, "z_layer": "foreground_overlay", "content": {"title": "Origin"}},
+                    ],
+                },
+                "color_grading": {"preset": "neutral"},
+                "audio_design": {"master_lufs": -14.0, "music_bed": {"style": "none"}},
+            }
+            comp_path = td_p / "comp.json"
+            comp_path.write_text(json.dumps(comp), encoding="utf-8")
+            result = render_composition(comp_path, work_root=work_dir, prefer_qsv=False)
+            self.assertTrue(out_mp4.is_file() and out_mp4.stat().st_size > 1024)
+            self.assertEqual(result["active_frames"]["matte"], 0)
+            self.assertGreater(result["matte_frames_skipped"], 0)
+            self.assertEqual(result["browser_launches"], 1)
+            self.assertEqual(
+                set(result["active_frames"]["browser_passes_started"]),
+                {"foreground_overlay", "ground_plane"},
+            )
+
+    def test_director_revision_patch_and_early_exit_gate(self):
+        from leafray_stack.pro_studio.pro_critic import CriticReport, should_early_exit_v1
+        from leafray_stack.pro_studio.pro_director import _apply_revision_patch
+
+        bp_v1 = {
+            "production_type": "commercial",
+            "title": "V1 Title",
+            "hook_strategy": "Hook",
+            "grade": {"exposure_ev": 0.0, "contrast": 1.05, "temperature": 0.0, "halation_strength": 0.1},
+            "vfx": {"seg_threshold": 0.5, "rim_light_boost": 0.2},
+            "audio": {"music_gain_db": -12.0},
+            "shots": [
+                {"id": "s0", "source_alias": "clip_0", "source_in_s": 0.0, "source_out_s": 2.5, "timeline_start_s": 0.0, "timeline_end_s": 2.5, "zoom_end": 1.05},
+                {"id": "s1", "source_alias": "clip_0", "source_in_s": 3.0, "source_out_s": 5.5, "timeline_start_s": 2.5, "timeline_end_s": 5.0, "zoom_end": 1.08},
+            ],
+            "graphics": [
+                {"id": "g0", "type": "kinetic_title", "z_layer": "foreground_overlay", "start_s": 0.2, "end_s": 1.8, "headline": "BREW"},
+                {"id": "g1", "type": "glass_card", "z_layer": "foreground_overlay", "start_s": 2.7, "end_s": 4.8, "headline": "CRAFT"},
+            ],
+        }
+        patch_obj = {
+            "revision_rationale": "Tighten CTA on g1 and zoom s1.",
+            "shot_patches": [{"index": 1, "zoom_end": 1.18}],
+            "graphic_patches": [{"index": 1, "new_headline": "CRAFTED"}],
+        }
+        bp_v2, notes = _apply_revision_patch(bp_v1, patch_obj)
+        self.assertIn("Tighten CTA", notes)
+        self.assertEqual(bp_v2["shots"][0], bp_v1["shots"][0])
+        self.assertEqual(bp_v2["shots"][1]["zoom_end"], 1.18)
+        self.assertEqual(bp_v2["graphics"][0], bp_v1["graphics"][0])
+        self.assertEqual(bp_v2["graphics"][1]["headline"], "CRAFTED")
+
+        base_kwargs = dict(
+            mp4_path="x.mp4",
+            contact_sheet_path="s.jpg",
+            technical_passed=True,
+            creative_ready=True,
+            resolution="1920x1080",
+            fps=24.0,
+            duration_s=5.0,
+            integrated_lufs=-14.0,
+            true_peak_dbtp=-1.5,
+            temporal_flicker_p90=0.0,
+            black_frame_fraction=0.0,
+            objective_issues=[],
+            revision_instructions=[],
+            critic_provider="qwen_vision",
+        )
+        clean = CriticReport(
+            **base_kwargs,
+            vision_summary="Clean",
+            vision_findings=[{"severity": "low", "issue": "Optional micro-tweak"}],
+        )
+        self.assertTrue(should_early_exit_v1(clean, user_feedback=""))
+        self.assertFalse(should_early_exit_v1(clean, user_feedback="Make logo bigger"))
+
+        med_defect = CriticReport(
+            **base_kwargs,
+            vision_summary="Contrast",
+            vision_findings=[{"severity": "medium", "issue": "Low contrast on g1"}],
+        )
+        self.assertFalse(should_early_exit_v1(med_defect, user_feedback=""))
+
+    def test_studio_process_failure_surfaces_sanitized_exception_line(self):
+        from leafray_worker.autonomous_bridge import _studio_process_failure
+
+        err = _studio_process_failure([
+            r'File "D:\LeafRay\leafray_stack\pro_studio\pro_critic.py", line 614, in _check_layer_overlaps',
+            r"NameError: name 'editorial_overlay_issues' is not defined while reading D:\secret\clip.mp4",
+        ], returncode=1)
+        self.assertEqual(err.failure.name, "TASK_FAILED")
+        self.assertIn("NameError: name 'editorial_overlay_issues' is not defined", err.safe_message)
+        self.assertNotIn("secret", err.safe_message)
+        self.assertIn("<path>", err.safe_message)
+
 
 if __name__ == "__main__":
     unittest.main()

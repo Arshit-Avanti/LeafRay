@@ -9,6 +9,7 @@ import json
 from math import floor
 import os
 from pathlib import Path
+import re
 import sys
 import subprocess
 import time
@@ -906,8 +907,31 @@ async def _recover_existing_timeline(
     )
 
 
+_EXCEPTION_LINE_RE = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Exit)|SystemExit|KeyboardInterrupt)(?::\s*.*)?$"
+)
+_PATH_REDACT_RE = re.compile(
+    r"(?:[A-Za-z]:[\\/][^\s'\"]+|\\\\[^\s'\"]+|(?<![A-Za-z0-9_])/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]*)"
+)
+
+
+def _extract_safe_exception_summary(stderr_tail: list[str]) -> str:
+    """Return a path-redacted final exception line from Pro Studio stderr, if present."""
+    for raw in reversed(stderr_tail):
+        line = str(raw or "").strip()
+        if not line or line.startswith('File "') or line.startswith("Traceback "):
+            continue
+        if _EXCEPTION_LINE_RE.match(line):
+            cleaned = _PATH_REDACT_RE.sub("<path>", line)
+            cleaned = re.sub(r"\s+", " ", cleaned).strip()
+            if len(cleaned) > 160:
+                cleaned = cleaned[:157] + "..."
+            return cleaned
+    return ""
+
+
 def _studio_process_failure(stderr_tail: list[str], returncode: int | None = None) -> WorkerError:
-    # Relay only known package names. A traceback may contain footage paths or prompt text.
+    # Relay only known package names and safe sanitized exception summaries.
     diagnostics = "".join(stderr_tail)
     if any(line.strip() in ("RuntimeError: Inference busy", "InferenceBusy: Inference busy")
            for line in stderr_tail):
@@ -922,6 +946,12 @@ def _studio_process_failure(stderr_tail: list[str], returncode: int | None = Non
     if "MemoryError" in diagnostics:
         return WorkerError(WorkerFailure.RESOURCE_BLOCKED)
     status = f" (exit {returncode})" if returncode else ""
+    summary = _extract_safe_exception_summary(stderr_tail)
+    if summary:
+        return WorkerError(
+            WorkerFailure.TASK_FAILED,
+            safe_message=f"Pro Studio exited before completing production{status}: {summary}. See this job's worker log for details.",
+        )
     return WorkerError(
         WorkerFailure.TASK_FAILED,
         safe_message=f"Pro Studio exited before completing production{status}. See this job's worker log for the cause.",

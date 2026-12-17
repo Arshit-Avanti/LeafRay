@@ -35,22 +35,31 @@ def check_realesrgan_status() -> dict[str, Any]:
     }
 
 
+_CAS_KERNEL = np.ones((3, 3), dtype=np.uint8)
+_CAS_HEADROOM_LUT = np.clip(
+    np.minimum(np.arange(256, dtype=np.float32), 255.0 - np.arange(256, dtype=np.float32)) / 40.0,
+    0.25, 1.0,
+)
+_CAS_CONTRAST_LUT = np.clip(np.arange(256, dtype=np.float32) / 64.0, 0.0, 1.0)
+
+
 def apply_cas_sharpen(bgr_u8: np.ndarray, *, cas_strength: float = 0.24) -> np.ndarray:
     """Contrast Adaptive Sharpening (CAS) to preserve edge crispness on digital zoom/upscale without halo ringing."""
     strength = float(np.clip(cas_strength, 0.0, 0.85))
     if strength <= 0.01:
         return bgr_u8
+    blur_u8 = cv2.GaussianBlur(bgr_u8, (0, 0), sigmaX=1.05)
+    luma_u8 = cv2.cvtColor(bgr_u8, cv2.COLOR_BGR2GRAY)
+    local_min = cv2.erode(luma_u8, _CAS_KERNEL)
+    local_max = cv2.dilate(luma_u8, _CAS_KERNEL)
+    diff_u8 = cv2.subtract(local_max, local_min)
+    weight = strength * (0.45 + 0.55 * _CAS_CONTRAST_LUT[diff_u8]) * _CAS_HEADROOM_LUT[luma_u8]
     img_f = bgr_u8.astype(np.float32)
-    blur = cv2.GaussianBlur(img_f, (0, 0), sigmaX=1.05)
-    # Local contrast weight dampens sharpening in noisy flat areas and near clipped extremes.
-    luma = 0.0722 * img_f[:, :, 0] + 0.7152 * img_f[:, :, 1] + 0.2126 * img_f[:, :, 2]
-    local_min = cv2.erode(luma, np.ones((3, 3), dtype=np.uint8))
-    local_max = cv2.dilate(luma, np.ones((3, 3), dtype=np.uint8))
-    local_contrast = np.clip((local_max - local_min) / 64.0, 0.0, 1.0)
-    headroom = np.clip(np.minimum(luma, 255.0 - luma) / 40.0, 0.25, 1.0)
-    weight = (strength * (0.45 + 0.55 * local_contrast) * headroom)[:, :, None]
-    detail = img_f - blur
-    return np.clip(img_f + detail * weight, 0.0, 255.0).astype(np.uint8)
+    detail = img_f - blur_u8.astype(np.float32)
+    detail *= weight[:, :, None]
+    img_f += detail
+    np.clip(img_f, 0.0, 255.0, out=img_f)
+    return img_f.astype(np.uint8)
 
 
 def reframe_with_lanczos_cas(

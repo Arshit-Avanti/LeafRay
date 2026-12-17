@@ -1410,13 +1410,18 @@ window.__setFrame = function(frameIdx, t) {
 </html>`;
 }
 
-async function main() {
-  const [compPath, targetZLayer, outMovPath, trackingJsonPath] = process.argv.slice(2);
-  if (!compPath || !targetZLayer || !outMovPath) {
-    throw new Error('Usage: node web_renderer.mjs <comp.json> <z_layer> <out.mov> [tracking.json]');
-  }
+async function renderSinglePass({
+  browser,
+  baseUrl,
+  ffmpegExe,
+  compPath,
+  targetZLayer,
+  outMovPath,
+  trackingJsonPath,
+  runEditorialCheck = true,
+}) {
   const comp = JSON.parse(fs.readFileSync(compPath, 'utf8'));
-  if (comp.design_system?.tokens) {
+  if (runEditorialCheck && comp.design_system?.tokens) {
     execFileSync(process.env.LEAFRAY_EDITORIAL_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
       ['-B', '-m', 'leafray_stack.pro_studio.editorial_graphics', path.resolve(compPath)], { cwd: REPO_ROOT, stdio: 'inherit' });
   }
@@ -1433,34 +1438,10 @@ async function main() {
 
   const { width, height, fps, duration_s } = comp.meta;
   const totalFrames = Math.round(duration_s * fps);
-  const { server, baseUrl } = await startLocalAssetServer();
-  const exePath = resolveBrowserExecutable();
-  const ffmpegExe = resolveFfmpegExecutable();
+  const html = buildHtml(comp, targetZLayer, trackingData, baseUrl);
 
-  let browser;
+  const page = await browser.newPage();
   try {
-    const html = buildHtml(comp, targetZLayer, trackingData, baseUrl);
-    const launchArgs = [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--enable-webgl',
-      '--ignore-gpu-blocklist',
-      '--disable-dev-shm-usage',
-      '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
-    ];
-    if (process.platform === 'win32') {
-      launchArgs.push('--use-gl=angle', '--use-angle=d3d11');
-    } else {
-      launchArgs.push('--use-gl=angle', '--use-angle=swiftshader');
-    }
-
-    browser = await puppeteer.launch({
-      executablePath: exePath,
-      headless: 'new',
-      args: launchArgs,
-    });
-
-    const page = await browser.newPage();
     page.on('pageerror', err => console.error('PAGEERROR:', err));
     await page.setViewport({ width, height, deviceScaleFactor: 1 });
     await page.goto(`${baseUrl}/stage.html`, { waitUntil: 'load' });
@@ -1534,6 +1515,69 @@ async function main() {
       ff.on('close', code => code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}: ${ffErr}`)));
     });
     console.log(`Rendered ${totalFrames} RGBA frames (${targetZLayer}) -> ${outMovPath}`);
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  let passes = [];
+  let skipEditorial = false;
+  if (argv[0] === '--batch') {
+    const manifestPath = argv[1];
+    if (!manifestPath) {
+      throw new Error('Usage: node web_renderer.mjs --batch <manifest.json>');
+    }
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    passes = Array.isArray(manifest.passes) ? manifest.passes : [];
+    skipEditorial = Boolean(manifest.skipEditorialCheck);
+  } else {
+    const [compPath, targetZLayer, outMovPath, trackingJsonPath] = argv;
+    if (!compPath || !targetZLayer || !outMovPath) {
+      throw new Error('Usage: node web_renderer.mjs <comp.json> <z_layer> <out.mov> [tracking.json]');
+    }
+    passes = [{ compPath, zLayer: targetZLayer, outMovPath, trackingJsonPath }];
+  }
+
+  const { server, baseUrl } = await startLocalAssetServer();
+  const exePath = resolveBrowserExecutable();
+  const ffmpegExe = resolveFfmpegExecutable();
+
+  let browser;
+  try {
+    const launchArgs = [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--enable-webgl',
+      '--ignore-gpu-blocklist',
+      '--disable-dev-shm-usage',
+      '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+    ];
+    if (process.platform === 'win32') {
+      launchArgs.push('--use-gl=angle', '--use-angle=d3d11');
+    } else {
+      launchArgs.push('--use-gl=angle', '--use-angle=swiftshader');
+    }
+
+    browser = await puppeteer.launch({
+      executablePath: exePath,
+      headless: 'new',
+      args: launchArgs,
+    });
+
+    for (const p of passes) {
+      await renderSinglePass({
+        browser,
+        baseUrl,
+        ffmpegExe,
+        compPath: p.compPath,
+        targetZLayer: p.zLayer,
+        outMovPath: p.outMovPath,
+        trackingJsonPath: p.trackingJsonPath,
+        runEditorialCheck: !skipEditorial && (p.runEditorialCheck !== false),
+      });
+    }
   } finally {
     if (browser) await browser.close();
     server.close();
