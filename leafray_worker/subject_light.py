@@ -117,7 +117,7 @@ def _render_behind_text_rgba(width: int, height: int, headline: str, accent_hex:
     )
     cfg = json.dumps({"w": int(width), "h": int(height), "text": text,
                       "font": str(font_path) if font_path.is_file() else "", "hex": accent_hex})
-    proc = subprocess.run([str(PY_ENV_PYTHON), "-B", "-c", code, cfg],
+    proc = subprocess.run([str(PY_ENV_PYTHON), "-E", "-s", "-B", "-c", code, cfg],
                           capture_output=True, timeout=20, check=True, **SAFE_SUBPROCESS_KWARGS)
     if len(proc.stdout) != width * height * 4:
         raise MatteRejected("TEXT_RENDER")

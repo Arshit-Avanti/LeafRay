@@ -10,11 +10,11 @@
 
 ## Reproduce on this workstation
 
-The optional dependency target supplements the existing AG02 environment's NumPy, Pillow and OpenCV. Omit unused audio and duplicate OpenCV dependencies. Use [the pinned still](https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/astronaut.png) in `D:\LeafRayData\temp\v12-matte`. Run from repo root with the existing V12 scratch root available.
+The matte helper uses the pinned MediaPipe wheel installed in the AG02 environment. The OpenCV contrib wheel supplies `cv2` for both Studio and the matte helper. Use [the pinned still](https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/astronaut.png) in `D:\LeafRayData\temp\v12-matte`. Run from repo root with the existing V12 scratch root available.
 
 ```powershell
-python -m pip install --target .venv/matte --only-binary=:all: --no-deps mediapipe==0.10.35 absl-py==2.3.1 flatbuffers==25.12.19 matplotlib==3.10.8 contourpy==1.4.0 cycler==0.12.1 fonttools==4.69.1 kiwisolver==1.5.1 pyparsing==3.3.3 python-dateutil==4.0.0 six==1.17.0 packaging==26.4 certifi==2026.11.20
 $ag = 'D:\LeafRayData\ag02\py_env\Scripts\python.exe'
+& $ag -m pip install --only-binary=:all: -r requirements-pro-studio.txt
 & $ag -B tests/fixture_v12_matte.py
 & $ag -B -m unittest discover -s tests -p test_v12_matte.py -v
 $env:LEAFRAY_V12_MATTE='1'

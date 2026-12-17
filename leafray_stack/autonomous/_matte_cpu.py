@@ -1,5 +1,4 @@
 """Private pipe worker. Input is packed pixels from the approved decoder only."""
-from pathlib import Path
 import struct
 import sys
 import time
@@ -125,7 +124,6 @@ def main():
     source = sys.stdin.buffer
     w, h, count, bg, fg, glow, color, cuts = struct.unpack('<HHB???3sQ', source.read(19))
     weights = source.read(250177)
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '.venv' / 'matte'))
     import cv2
     import numpy as np
     import mediapipe as mp

@@ -15,6 +15,7 @@ class WorkerFailure(str, Enum):
     DEPENDENCY_FAILED = "A prerequisite job did not succeed."
     RESOURCE_BLOCKED = "Insufficient memory, disk space, or worker concurrency."
     TASK_FAILED = "Registered task execution failed."
+    STUDIO_DEPENDENCY = "The local Pro Studio Python runtime is missing a required dependency."
     TASK_TIMEOUT = "Registered task exceeded its execution deadline."
     CANCELLED = "Job was cancelled."
     INTERRUPTED = "Job was interrupted by a worker restart."
@@ -24,10 +25,11 @@ class WorkerFailure(str, Enum):
 
 
 class WorkerError(Exception):
-    """Domain error carrying a fixed WorkerFailure code."""
+    """Domain error carrying a fixed WorkerFailure code and an optional safe message."""
 
-    def __init__(self, failure: WorkerFailure):
-        super().__init__(failure.value)
+    def __init__(self, failure: WorkerFailure, *, safe_message: str | None = None):
+        self.safe_message = safe_message or failure.value
+        super().__init__(self.safe_message)
         self.failure = failure
 
 

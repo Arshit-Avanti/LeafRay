@@ -2,6 +2,7 @@
 
 import argparse
 import ctypes
+import os
 from pathlib import Path
 import sys
 import traceback
@@ -23,6 +24,8 @@ def _initialize_local_services(data_root: Path) -> None:
     """Ensure local data directories exist and run preflight before launching the desktop shell."""
     for sub in ("projects", "temp", "models", "exports", "logs"):
         (data_root / sub).mkdir(parents=True, exist_ok=True)
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
     try:
         log_f = (data_root / "logs" / "desktop_crash.log").open("a", encoding="utf-8", errors="replace")
         if sys.stderr is None:
@@ -31,7 +34,8 @@ def _initialize_local_services(data_root: Path) -> None:
         def _log_exc(exc_type, exc_val, exc_tb):
             traceback.print_exception(exc_type, exc_val, exc_tb, file=log_f)
             log_f.flush()
-            _orig_hook(exc_type, exc_val, exc_tb)
+            if sys.__stderr__ is not None:
+                _orig_hook(exc_type, exc_val, exc_tb)
         sys.excepthook = _log_exc
     except Exception:
         pass

@@ -348,6 +348,7 @@ class LeafRayWorker:
                 WorkerFailure.DENIED,
                 WorkerFailure.INVALID_INPUT,
                 WorkerFailure.UNAUTHORIZED,
+                WorkerFailure.STUDIO_DEPENDENCY,
             ) and spec.retryable_by_default
             self.scheduler.complete_failure(
                 job_id,
@@ -356,6 +357,7 @@ class LeafRayWorker:
                 job["retry_delay_seconds"],
                 exc.failure,
                 retryable=retryable,
+                safe_message=exc.safe_message,
             )
         except Exception:
             self._terminate_job_procs(job_id)

@@ -14,7 +14,9 @@ SAFE_SUBPROCESS_KWARGS: dict = {
 
 AG02_DATA_ROOT = Path(r"D:\LeafRayData\ag02")
 STACK_ROOT = Path(__file__).resolve().parents[2]
-PY_ENV_PYTHON = AG02_DATA_ROOT / "py_env" / "Scripts" / "python.exe"
+PY_ENV_ROOT = AG02_DATA_ROOT / "py_env"
+PY_ENV_PYTHON = PY_ENV_ROOT / "Scripts" / "python.exe"
+PY_ENV_SITE_PACKAGES = PY_ENV_ROOT / "Lib" / "site-packages"
 NODE_STACK_DIR = AG02_DATA_ROOT / "node_stack"
 HYPERFRAMES_CMD = NODE_STACK_DIR / "node_modules" / ".bin" / "hyperframes.cmd"
 FFMPEG_DEFAULT = Path(
@@ -22,6 +24,11 @@ FFMPEG_DEFAULT = Path(
     r"\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\ffmpeg.exe"
 )
 FFPROBE_DEFAULT = FFMPEG_DEFAULT.with_name("ffprobe.exe")
+
+
+def studio_python_command(module: str, *args: str) -> list[str]:
+    """Run repository modules from the canonical Studio venv without Python environment overrides."""
+    return [str(PY_ENV_PYTHON), "-E", "-s", "-u", "-B", "-m", module, *args]
 
 
 def resolve_ffmpeg() -> str:

@@ -7,7 +7,7 @@ import struct
 import subprocess
 import time
 
-from leafray_stack.engines.python import PY_ENV_PYTHON
+from leafray_stack.engines.python import PY_ENV_PYTHON, PY_ENV_SITE_PACKAGES
 
 MODEL_SHA = "490e9ea734313e0de10fa0cd9e3c6133e36ea4db2b7a49bde9ef019f72796b8e"
 DLL_SHA = "aa8e6c1b618c30cd3a6ad584dee1b2f2c99c3f3025d683bada36e1566d9092b7"
@@ -109,7 +109,7 @@ def _invoke(header, rgb, behind, front, scratch):
     import win32job
     from leafray_worker.local_files import DATA_ROOT, locked_reader, fingerprint
 
-    dll = Path(__file__).resolve().parents[2] / '.venv/matte/mediapipe/tasks/c/libmediapipe.dll'
+    dll = PY_ENV_SITE_PACKAGES / 'mediapipe/tasks/c/libmediapipe.dll'
     with locked_reader(DATA_ROOT / 'models/selfie_segmenter_landscape.tflite') as model:
         if os.fstat(model.fileno()).st_size != 250177 or fingerprint(model) != MODEL_SHA:
             raise MatteRejected("MODEL")

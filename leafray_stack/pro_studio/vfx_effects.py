@@ -1,7 +1,7 @@
 """LEAFRAY Pro Studio — Unified VFX, Tracking, Segmentation, Lighting & Optical Effects.
 
 Combines:
-- MediaPipe Tasks (ImageSegmenter, PoseLandmarker, FaceDetector) using .venv/matte
+- MediaPipe Tasks (ImageSegmenter, PoseLandmarker, FaceDetector)
 - V2 temporal EMA matte smoothing, perspective ground homography, ambient tinting,
   contact shadows, and directional motion blur
 - V1 volumetric light shafts, anamorphic horizontal flares, trauma camera shake,
@@ -14,20 +14,12 @@ from __future__ import annotations
 from collections import deque
 import math
 from dataclasses import dataclass
-from pathlib import Path
-import sys
 from typing import Optional, Tuple
 
 import cv2
 import numpy as np
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_MATTE_SITE = _REPO_ROOT / ".venv" / "matte"
-
-
 def _ensure_mediapipe():
-    if _MATTE_SITE.is_dir() and str(_MATTE_SITE) not in sys.path:
-        sys.path.insert(0, str(_MATTE_SITE))
     import mediapipe as mp
     from mediapipe.tasks import python as mp_python
     from mediapipe.tasks.python import vision as mp_vision

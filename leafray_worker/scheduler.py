@@ -575,6 +575,7 @@ class JobScheduler:
         retry_delay_seconds: float,
         failure: WorkerFailure,
         retryable: bool,
+        safe_message: str | None = None,
     ) -> None:
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
@@ -608,9 +609,10 @@ class JobScheduler:
                 audit_event("job_cancelled")
                 return
 
+            message = safe_message or failure.value
             conn.execute(
                 "UPDATE job_attempts SET status = 'failed', error_code = ?, error_message = ?, ended_at = ? WHERE job_id = ? AND attempt_number = ?",
-                (failure.name, failure.value, now, job_id, attempt_number),
+                (failure.name, message, now, job_id, attempt_number),
             )
             if retryable and attempt_number < max_attempts:
                 next_run = (now_dt + timedelta(seconds=retry_delay_seconds)).isoformat()
@@ -620,7 +622,7 @@ class JobScheduler:
                         worker_id = NULL, lease_expires_at = NULL, updated_at = ?
                     WHERE job_id = ?
                     """,
-                    (next_run, failure.name, failure.value, now, job_id),
+                    (next_run, failure.name, message, now, job_id),
                 )
                 conn.execute(
                     "INSERT INTO job_events (job_id, event_type, status, message, created_at) VALUES (?, 'retry_scheduled', 'queued', ?, ?)",
@@ -634,7 +636,7 @@ class JobScheduler:
                         worker_id = NULL, lease_expires_at = NULL, completed_at = ?, updated_at = ?
                     WHERE job_id = ?
                     """,
-                    (failure.name, failure.value, now, now, job_id),
+                    (failure.name, message, now, now, job_id),
                 )
                 conn.execute(
                     "INSERT INTO job_events (job_id, event_type, status, message, created_at) VALUES (?, 'failed', 'failed', ?, ?)",

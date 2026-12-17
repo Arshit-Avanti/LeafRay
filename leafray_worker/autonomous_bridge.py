@@ -906,6 +906,24 @@ async def _recover_existing_timeline(
     )
 
 
+def _studio_process_failure(stderr_tail: list[str]) -> WorkerError:
+    # Relay only known package names. A traceback may contain footage paths or prompt text.
+    diagnostics = "".join(stderr_tail)
+    for module in ("mediapipe", "cv2", "numpy", "psutil", "jsonschema", "scipy", "soundfile", "PIL",
+                   "win32api", "win32event", "win32job", "pywintypes", "pydantic"):
+        if f"ModuleNotFoundError: No module named '{module}'" in diagnostics:
+            return WorkerError(
+                WorkerFailure.STUDIO_DEPENDENCY,
+                safe_message=f"Pro Studio Python dependency missing: {module}. Repair the local AG02 runtime.",
+            )
+    if "MemoryError" in diagnostics:
+        return WorkerError(WorkerFailure.RESOURCE_BLOCKED)
+    return WorkerError(
+        WorkerFailure.TASK_FAILED,
+        safe_message="Pro Studio exited before completing production. See this job's worker log for the cause.",
+    )
+
+
 async def _run_pro_studio_in_worker(
     *,
     ctx,
@@ -917,7 +935,7 @@ async def _run_pro_studio_in_worker(
     mode: str,
 ) -> dict[str, Any]:
     """Execute the full 9-step autonomous Pro Studio workflow via PY_ENV_PYTHON and publish through worker."""
-    from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS
+    from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, studio_python_command
     from .production_telemetry import ProductionTelemetry
 
     ctx.production_telemetry = telemetry = ProductionTelemetry()
@@ -947,7 +965,7 @@ async def _run_pro_studio_in_worker(
         encoding="utf-8",
     )
     proc = await asyncio.create_subprocess_exec(
-        str(PY_ENV_PYTHON), "-u", "-B", "-m", "leafray_stack.pro_studio.worker_runner", str(cfg_path),
+        *studio_python_command("leafray_stack.pro_studio.worker_runner", str(cfg_path)),
         cwd=str(REPO_ROOT),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -1018,10 +1036,7 @@ async def _run_pro_studio_in_worker(
     await proc.wait()
     await stderr_task
     if proc.returncode != 0 or not rep_path.is_file():
-        err = "".join(stderr_tail)[-500:]
-        if "MemoryError" in err or "memory" in err.lower():
-            raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
-        raise WorkerError(WorkerFailure.TASK_FAILED)
+        raise _studio_process_failure(stderr_tail)
 
     report = json.loads(rep_path.read_text(encoding="utf-8"))
     # A vetoed revision can reuse the initial render and omit the Step 8b marker.

@@ -17,7 +17,6 @@ Implements the complete intelligent production workflow:
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -29,7 +28,7 @@ from leafray_stack.autonomous.local_inference import (
     run_qwen_text_json,
     run_qwen_vision_json,
 )
-from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS
+from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, studio_python_command
 
 from .creative_knowledge import (
     ART_MOTION_STYLES,
@@ -70,13 +69,9 @@ LOCAL_LUTS_DIR = Path(r"D:\LeafRayData\ag02\acquired_resources\luts")
 
 def _run_py_env_module(module: str, args: list[str], *, timeout: int = 900) -> None:
     """Execute a heavy CV/MediaPipe/Render module in an isolated PY_ENV_PYTHON subprocess."""
-    env = dict(os.environ)
-    existing_pp = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
     proc = subprocess.run(
-        [str(PY_ENV_PYTHON), "-B", "-m", module, *args],
+        studio_python_command(module, *args),
         cwd=str(REPO_ROOT),
-        env=env,
         capture_output=True,
         text=True,
         timeout=timeout,

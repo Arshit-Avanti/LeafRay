@@ -727,6 +727,8 @@ def main(argv: list[str] | None = None) -> int:
             worker.shutdown_sync()
         return 0
     if args.command == "desktop-serve":
+        if sys.stdin is None or sys.stdout is None:
+            return 1
         try:
             init_line = sys.stdin.readline()
             init_data = json.loads(init_line)
@@ -741,21 +743,31 @@ def main(argv: list[str] | None = None) -> int:
             session_auth_key=session_key,
             allowed_client_pid=parent_pid,
         )
-        worker.startup()
+        async def _serve_desktop() -> None:
+            loop = asyncio.get_running_loop()
 
-        def _watch_parent_stdin() -> None:
-            try:
-                while sys.stdin.read(1):
+            def watch_parent_stdin() -> None:
+                try:
+                    while sys.stdin.read(1):
+                        pass
+                except OSError:
                     pass
-            except OSError:
-                pass
-            worker.stop()
+                try:
+                    loop.call_soon_threadsafe(worker.stop)
+                except RuntimeError:
+                    pass  # The desktop already shut down the worker over IPC.
 
-        threading.Thread(target=_watch_parent_stdin, daemon=True).start()
-        try:
-            pipe_server.start()
+            threading.Thread(target=watch_parent_stdin, daemon=True).start()
             print(json.dumps({"ready": True, "pipe_name": pipe_server.pipe_name, "pid": os.getpid()}), flush=True)
-            asyncio.run(worker.run_loop())
+            await worker.run_loop()
+
+        try:
+            worker.startup()
+            pipe_server.start()
+            asyncio.run(_serve_desktop())
+        except WorkerError as exc:
+            print(json.dumps({"ready": False, "failure": exc.failure.name}), flush=True)
+            return 1
         except KeyboardInterrupt:
             worker.stop()
         finally:

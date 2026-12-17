@@ -22,6 +22,12 @@ The proposed single-laptop workflow is **₹0 in additional software and API fee
 
 **VERIFIED** Footage analysis uses the installed pinned FFmpeg/FFprobe 9.1, Python standard library, Pydantic (`2.14.4`), and pywin32 (`312`). The desktop application adds `PySide6-Essentials 6.12.1`, `PySide6-Addons 6.12.1`, and `shiboken6 6.12.1` inside the isolated Stage 00-C virtual environment. `pip check` exited `0` (`No broken requirements found.`). OpenCV, ONNX Runtime, OpenVINO, PyTorch and MediaPipe remain absent from that environment. Candidate models, licenses and the limits of the local evaluation are recorded in the [Assignment 03 report](ASSIGNMENT_03_REPORT.md), and desktop measurements are recorded in the [Assignment 04 report](ASSIGNMENT_04_REPORT.md).
 
+## Standalone V14 Studio
+
+**VERIFIED** The desktop and its authenticated worker use the Stage 00-C environment. Studio subprocesses use `D:\LeafRayData\ag02\py_env\Scripts\python.exe` from the active checkout, with Python environment overrides and user site packages disabled. Install the direct Studio dependencies from [requirements-pro-studio.txt](requirements-pro-studio.txt) into AG02. MediaPipe 0.10.35 and the pinned matte DLL are installed there. Use a single OpenCV distribution in this environment. On an existing environment, stage the wheels before replacing `opencv-python` with the pinned `opencv-contrib-python` wheel because both provide `cv2`.
+
+**VERIFIED** Studio imports OpenCV 5.1 and MediaPipe Tasks from AG02. **WARNING** AG02 `pip check` reports that PySceneDetect 0.7.4 declares the distribution name `opencv-python`. AG02 supplies `cv2` through the matching contrib wheel.
+
 ## CX-01 continuation runtime dependency manifest · 2026-12-09
 
 | Runtime or asset | Pin and isolation | Worker evidence |
