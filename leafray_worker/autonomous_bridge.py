@@ -1023,6 +1023,8 @@ async def _run_pro_studio_in_worker(
         raise WorkerError(WorkerFailure.TASK_FAILED)
 
     report = json.loads(rep_path.read_text(encoding="utf-8"))
+    # A vetoed revision can reuse the initial render and omit the Step 8b marker.
+    telemetry.advance(4)
     final_mp4 = Path(report["final_production"]["render_metrics"]["output_mp4"])
     initial_mp4 = Path(report["initial_production"]["render_metrics"]["output_mp4"])
     if not final_mp4.is_file():
