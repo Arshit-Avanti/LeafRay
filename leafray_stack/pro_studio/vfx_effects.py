@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections import deque
 import math
 from dataclasses import dataclass
+import os
+from pathlib import Path
 from typing import Optional, Tuple
 
 import cv2
@@ -136,6 +138,98 @@ def erode_text_occlusion_mask(fg_mask: np.ndarray, erode_px: int = 2) -> np.ndar
         return text_vis
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     return cv2.erode(text_vis, kernel, iterations=px)
+
+
+class OnnxMatteProvider:
+    """Optional local ONNX matte provider (e.g. RVM / BiRefNet-lite) gated by 16 GiB RAM guard.
+
+    Never auto-downloads weights; falls back seamlessly to MediaPipe SubjectSegmenter when absent.
+    """
+
+    DEFAULT_MODELS = (
+        Path(r"D:\LeafRayData\models\birefnet_lite.onnx"),
+        Path(r"D:\LeafRayData\models\rvm_mobilenetv3.onnx"),
+    )
+
+    def __init__(self, model_path: Optional[str | Path] = None, min_avail_mb: int = 1536):
+        self.model_path: Optional[Path] = Path(model_path) if model_path else next((p for p in self.DEFAULT_MODELS if p.is_file()), None)
+        self.session = None
+        self.provider_name = "mediapipe_guided_filter"
+        self._input_name = ""
+        self._rec: list[np.ndarray] = []
+        if self.model_path is None or not self.model_path.is_file():
+            return
+        if os.environ.get("LEAFRAY_ONNX_MATTE_AUTHORIZED", "1") != "1":
+            return
+        try:
+            from leafray_worker.resources import available_memory_bytes
+
+            if available_memory_bytes() < int(min_avail_mb) * (1024 * 1024):
+                return
+        except Exception:
+            pass
+        try:
+            import onnxruntime as ort  # type: ignore
+
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = 4
+            self.session = ort.InferenceSession(str(self.model_path), sess_options=opts, providers=["CPUExecutionProvider"])
+            self._input_name = self.session.get_inputs()[0].name
+            self.provider_name = f"onnx:{self.model_path.name}"
+        except Exception:
+            self.session = None
+            self.provider_name = "mediapipe_guided_filter"
+
+    @property
+    def is_available(self) -> bool:
+        return self.session is not None
+
+    def get_mask(self, bgr_u8: np.ndarray) -> Optional[np.ndarray]:
+        if self.session is None:
+            return None
+        h, w = bgr_u8.shape[:2]
+        inp = self.session.get_inputs()[0]
+        shape = inp.shape
+        th = int(shape[2]) if len(shape) >= 4 and isinstance(shape[2], int) and shape[2] > 0 else 512
+        tw = int(shape[3]) if len(shape) >= 4 and isinstance(shape[3], int) and shape[3] > 0 else 512
+        rgb = cv2.cvtColor(cv2.resize(bgr_u8, (tw, th), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        blob = np.transpose(rgb, (2, 0, 1))[None, :, :, :]
+        outputs = self.session.run(None, {self._input_name: blob})
+        alpha = np.squeeze(outputs[0]).astype(np.float32)
+        if alpha.ndim == 3:
+            alpha = alpha[0]
+        if alpha.max() > 1.5 or alpha.min() < -0.5:
+            alpha = 1.0 / (1.0 + np.exp(-np.clip(alpha, -10.0, 10.0)))
+        alpha = np.clip(alpha, 0.0, 1.0)
+        if alpha.shape[:2] != (h, w):
+            alpha = cv2.resize(alpha, (w, h), interpolation=cv2.INTER_LINEAR)
+        return refine_matte_guided_filter(alpha, bgr_u8, radius=5, eps=1e-3)
+
+    def reset_temporal(self) -> None:
+        self._rec.clear()
+
+    def close(self) -> None:
+        self.session = None
+
+
+def create_matte_segmenter(
+    mp_model_path: str,
+    *,
+    onnx_model_path: Optional[str | Path] = None,
+    threshold: float = 0.48,
+    temporal_alpha: float = 0.68,
+    edge_feather_px: int = 5,
+):
+    """Return OnnxMatteProvider if operator-approved local .onnx + RAM guard allow, else MediaPipe SubjectSegmenter."""
+    onnx_prov = OnnxMatteProvider(onnx_model_path)
+    if onnx_prov.is_available:
+        return onnx_prov, onnx_prov.provider_name
+    return SubjectSegmenter(
+        model_path=mp_model_path,
+        threshold=threshold,
+        temporal_alpha=temporal_alpha,
+        edge_feather_px=edge_feather_px,
+    ), "mediapipe_guided_filter"
 
 
 class SubjectSegmenter:
@@ -261,6 +355,9 @@ class PoseTracker:
         )
         self.detector = mp_vision.PoseLandmarker.create_from_options(options)
         self._prev_pts: dict[str, tuple[float, float]] = {}
+        self._prev_norm_pts: dict[str, tuple[float, float]] = {}
+        self._ema_norm_vel: float = 0.0
+        self._prev_ema_vel: float = 0.0
 
     def track(self, bgr_u8: np.ndarray, fps: float = 30.0) -> dict:
         h, w = bgr_u8.shape[:2]
@@ -269,30 +366,80 @@ class PoseTracker:
         res = self.detector.detect(mp_img)
         if not res.pose_landmarks:
             self.reset_temporal()
-            return {"detected": False, "joints": {}, "peak_velocity_px_s": 0.0, "center": (w * 0.5, h * 0.5)}
+            return {
+                "detected": False,
+                "joints": {},
+                "joints_norm": {},
+                "peak_velocity_px_s": 0.0,
+                "norm_velocity": 0.0,
+                "norm_accel": 0.0,
+                "active_joint": "right_wrist",
+                "center": (w * 0.5, h * 0.5),
+            }
 
         best_pose = max(res.pose_landmarks, key=lambda lm: max(p.y for p in lm) - min(p.y for p in lm))
         joints = {}
+        joints_norm = {}
         peak_vel = 0.0
+        best_norm_vel = 0.0
+        active_joint = "right_wrist"
+        tracked_vel_joints = ("left_wrist", "right_wrist", "left_elbow", "right_elbow", "left_ankle", "right_ankle")
         for name, idx in self.JOINT_MAP.items():
             lm = best_pose[idx]
-            px, py = lm.x * w, lm.y * h
+            nx, ny = float(lm.x), float(lm.y)
+            px, py = nx * w, ny * h
             if name in self._prev_pts:
                 ox, oy = self._prev_pts[name]
+                onx, ony = self._prev_norm_pts[name]
                 px = 0.65 * px + 0.35 * ox
                 py = 0.65 * py + 0.35 * oy
+                nx = 0.65 * nx + 0.35 * onx
+                ny = 0.65 * ny + 0.35 * ony
                 vel = float(np.hypot(px - ox, py - oy) * fps)
+                nvel = float(np.hypot(nx - onx, ny - ony) * fps)
                 if "wrist" in name or "elbow" in name:
                     peak_vel = max(peak_vel, vel)
+                if name in tracked_vel_joints and float(lm.visibility) > 0.30 and nvel > best_norm_vel:
+                    best_norm_vel = nvel
+                    active_joint = name
             self._prev_pts[name] = (px, py)
+            self._prev_norm_pts[name] = (nx, ny)
             joints[name] = (round(px, 2), round(py, 2), round(float(lm.visibility), 3))
+            joints_norm[name] = (round(nx, 4), round(ny, 4), round(float(lm.visibility), 3))
+
+        # Torso midpoint (shoulders + hips) contribution to normalized velocity
+        t_nx = 0.25 * (joints_norm["left_shoulder"][0] + joints_norm["right_shoulder"][0] + joints_norm["left_hip"][0] + joints_norm["right_hip"][0])
+        t_ny = 0.25 * (joints_norm["left_shoulder"][1] + joints_norm["right_shoulder"][1] + joints_norm["left_hip"][1] + joints_norm["right_hip"][1])
+        if "_torso" in self._prev_norm_pts:
+            tnx0, tny0 = self._prev_norm_pts["_torso"]
+            t_nvel = float(np.hypot(t_nx - tnx0, t_ny - tny0) * fps)
+            best_norm_vel = max(best_norm_vel, t_nvel)
+        self._prev_norm_pts["_torso"] = (t_nx, t_ny)
+        joints_norm["torso"] = (round(t_nx, 4), round(t_ny, 4), 1.0)
+
+        # 3-frame EMA smoothing (alpha = 2 / (3 + 1) = 0.5)
+        self._prev_ema_vel = self._ema_norm_vel
+        self._ema_norm_vel = 0.5 * best_norm_vel + 0.5 * self._ema_norm_vel if self._ema_norm_vel > 0.0 else best_norm_vel
+        norm_accel = (self._ema_norm_vel - self._prev_ema_vel) * fps
 
         cx = 0.5 * (joints["left_shoulder"][0] + joints["right_shoulder"][0])
         cy = 0.5 * (joints["left_shoulder"][1] + joints["right_shoulder"][1])
-        return {"detected": True, "joints": joints, "peak_velocity_px_s": round(peak_vel, 1), "center": (round(cx, 2), round(cy, 2))}
+        return {
+            "detected": True,
+            "joints": joints,
+            "joints_norm": joints_norm,
+            "peak_velocity_px_s": round(peak_vel, 1),
+            "norm_velocity": round(self._ema_norm_vel, 4),
+            "norm_accel": round(norm_accel, 4),
+            "active_joint": active_joint,
+            "center": (round(cx, 2), round(cy, 2)),
+        }
 
     def reset_temporal(self) -> None:
         self._prev_pts.clear()
+        self._prev_norm_pts.clear()
+        self._ema_norm_vel = 0.0
+        self._prev_ema_vel = 0.0
 
     def close(self) -> None:
         self.detector.close()
@@ -676,3 +823,19 @@ def render_energy_arc_bgra(
     out[:, :, :3] = rgb.astype(np.uint8)
     out[:, :, 3] = alpha.astype(np.uint8)
     return out
+
+
+def apply_chromatic_aberration_bgr(bgr_u8: np.ndarray, shift_px: float = 0.0) -> np.ndarray:
+    """Bounded horizontal RGB channel split driven by impact decay envelope."""
+    px = int(round(max(0.0, min(10.0, shift_px))))
+    if px < 1:
+        return bgr_u8
+    b, g, r = cv2.split(bgr_u8)
+    h, w = b.shape
+    r_shifted = np.empty_like(r)
+    r_shifted[:, px:] = r[:, :-px]
+    r_shifted[:, :px] = r[:, :1]
+    b_shifted = np.empty_like(b)
+    b_shifted[:, :-px] = b[:, px:]
+    b_shifted[:, -px:] = b[:, -1:]
+    return cv2.merge([b_shifted, g, r_shifted])

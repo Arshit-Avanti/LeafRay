@@ -20,6 +20,7 @@ def build_parametric_svg_spec(
     points: list[tuple[float, float]] | None = None,
     width: int = 440,
     height: int = 210,
+    tokens: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Produce a Manim/Motion-Canvas vector diagram payload for `vector_math_diagram` layers."""
     pad_x, pad_y = 32, 24
@@ -64,6 +65,7 @@ def build_parametric_svg_spec(
     axis_y = f"M {pad_x},{height - pad_y} L {pad_x},{pad_y}"
     peak = min(coords, key=lambda pt: pt[1])
 
+    tok = dict(tokens or {})
     return {
         "kicker": kicker,
         "title": title,
@@ -77,4 +79,5 @@ def build_parametric_svg_spec(
             {"x": round(peak[0], 1), "y": round(peak[1], 1), "label": "PEAK"},
             {"x": round(coords[-1][0], 1), "y": round(coords[-1][1], 1), "label": "END"},
         ],
+        **({"tokens": {k: tok[k] for k in ("primary", "accent", "surface_dark", "surface_light", "radius_px", "stroke_px", "mono_font", "display_font", "body_font") if k in tok}} if tok else {}),
     }

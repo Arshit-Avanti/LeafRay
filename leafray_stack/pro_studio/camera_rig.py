@@ -306,22 +306,32 @@ def clamp_affine_inside_bounds(
     tx_px: float,
     ty_px: float,
     rot_deg: float,
+    *,
+    out_w: Optional[int] = None,
+    out_h: Optional[int] = None,
 ) -> tuple[np.ndarray, float, float, float]:
-    """Build affine warp matrix strictly clamped inside source bounds (zero black-edge flashes)."""
-    scale = max(1.0, float(scale))
+    """Build affine warp matrix strictly clamped inside source bounds (supports native 4K->1080p ROI)."""
+    ow = int(out_w or w)
+    oh = int(out_h or h)
+    base_scale = max(ow / max(1, w), oh / max(1, h))
+    zoom_scale = max(1.0, float(scale))
+    total_scale = base_scale * zoom_scale
     rad = math.radians(float(rot_deg))
     cos_a = abs(math.cos(rad))
     sin_a = abs(math.sin(rad))
     if abs(rot_deg) > 1e-3:
-        min_sx = (w * cos_a + h * sin_a) / max(1.0, w - 1.0)
-        min_sy = (w * sin_a + h * cos_a) / max(1.0, h - 1.0)
-        scale = max(scale, min_sx, min_sy)
+        min_sx = (ow * cos_a + oh * sin_a) / max(1.0, w - 1.0)
+        min_sy = (ow * sin_a + oh * cos_a) / max(1.0, h - 1.0)
+        total_scale = max(total_scale, min_sx, min_sy)
+        zoom_scale = max(zoom_scale, total_scale / max(1e-6, base_scale))
 
-    half_x = (0.5 * w * cos_a + 0.5 * h * sin_a) / scale
-    half_y = (0.5 * w * sin_a + 0.5 * h * cos_a) / scale
+    half_x = (0.5 * ow * cos_a + 0.5 * oh * sin_a) / max(1e-6, total_scale)
+    half_y = (0.5 * ow * sin_a + 0.5 * oh * cos_a) / max(1e-6, total_scale)
 
-    cx_src = w * 0.5 - float(tx_px) / scale
-    cy_src = h * 0.5 - float(ty_px) / scale
+    tx_src = (float(tx_px) / max(1, ow)) * w / zoom_scale
+    ty_src = (float(ty_px) / max(1, oh)) * h / zoom_scale
+    cx_src = w * 0.5 - tx_src
+    cy_src = h * 0.5 - ty_src
 
     min_cx = min(w * 0.5, half_x)
     max_cx = max(w * 0.5, w - half_x)
@@ -330,10 +340,10 @@ def clamp_affine_inside_bounds(
     cx_src = max(min_cx, min(max_cx, cx_src))
     cy_src = max(min_cy, min(max_cy, cy_src))
 
-    mat = cv2.getRotationMatrix2D((cx_src, cy_src), float(rot_deg), scale)
-    mat[0, 2] += (w * 0.5) - cx_src
-    mat[1, 2] += (h * 0.5) - cy_src
-    return mat, scale, cx_src, cy_src
+    mat = cv2.getRotationMatrix2D((cx_src, cy_src), float(rot_deg), total_scale)
+    mat[0, 2] += (ow * 0.5) - cx_src
+    mat[1, 2] += (oh * 0.5) - cy_src
+    return mat, zoom_scale, cx_src, cy_src
 
 
 def compute_camera_state(

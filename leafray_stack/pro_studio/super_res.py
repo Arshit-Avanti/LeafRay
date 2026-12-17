@@ -63,9 +63,10 @@ def reframe_with_lanczos_cas(
     effective_upscale: float | None = None,
     cas_strength: float = 0.24,
 ) -> np.ndarray:
-    """Warp frame with Lanczos4 + Contrast Adaptive Sharpening whenever zoom > 1.10x."""
+    """Warp frame with Lanczos4 + Contrast Adaptive Sharpening whenever zoom > 1.10x or 4K ROI downscale."""
     eff = float(zoom_scale if effective_upscale is None else effective_upscale)
-    use_lanczos = float(zoom_scale) > 1.10 or eff > 1.10
+    native_downscale = bgr_u8.shape[1] > out_w and float(zoom_scale) > 1.10
+    use_lanczos = float(zoom_scale) > 1.10 or eff > 1.10 or native_downscale
     interp = cv2.INTER_LANCZOS4 if use_lanczos else cv2.INTER_LINEAR
     warped = cv2.warpAffine(
         bgr_u8,
@@ -75,8 +76,8 @@ def reframe_with_lanczos_cas(
         borderMode=cv2.BORDER_REPLICATE,
     )
     if eff > 1.10 or float(zoom_scale) > 1.10:
-        # Apply stronger CAS when upscaling past native resolution, mild crispness on >1.10x zoom.
-        applied_strength = cas_strength if eff > 1.10 else cas_strength * 0.65
+        # Apply stronger CAS when upscaling past native resolution, mild crispness on >1.10x zoom or 4K ROI.
+        applied_strength = cas_strength if eff > 1.10 else cas_strength * 0.55
         return apply_cas_sharpen(warped, cas_strength=applied_strength)
     return warped
 

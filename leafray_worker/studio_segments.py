@@ -38,6 +38,7 @@ class Segment:
     stop: int
     shot: dict
     key: str
+    base_key: str = ""
 
 
 def plan_segments(
@@ -71,7 +72,13 @@ def plan_segments(
         while stop < frames and indices[stop] == index:
             stop += 1
         shot = visual_shots[index]
-        grade = {**settings.get("grade", {}), **(shot.get("grade_override") or {})}
+        grade_global = dict(settings.get("grade") or {})
+        grade_shot = dict(shot.get("grade_override") or {})
+        grade = {**grade_global, **grade_shot}
+        finishing_keys = ("film_grain", "halation_strength", "vignette_strength")
+        base_grade_global = {k: v for k, v in grade_global.items() if k not in finishing_keys}
+        base_grade_shot = {k: v for k, v in grade_shot.items() if k not in finishing_keys}
+        finishing_grade = {k: grade.get(k, 0.0) for k in finishing_keys}
         grain = float(grade.get("film_grain", 0.0))
         if grain > 0.001:
             # Grain tiles are seeded in order of first use by the existing grader.
@@ -114,12 +121,26 @@ def plan_segments(
             "outgoing_carryover": outgoing_carryover or None,
             "previous_camera": previous_camera if uses_previous else None,
         })
+        base_shot = {**shot, "grade_override": base_grade_shot} if base_grade_shot else {k: v for k, v in shot.items() if k != "grade_override"}
+        base_settings = {
+            **{k: v for k, v in settings.items() if k not in ("grade", "bar_height")},
+            "grade": base_grade_global,
+        }
+        base_key = digest({
+            "camera": camera,
+            "shot": base_shot,
+            "settings": base_settings,
+            "wb_anchor": shot.get("grade_override", {}).get("wb_anchor_shot_id"),
+        })
         key = digest({
-            "camera": camera, "shot": shot, "settings": settings, "overlays": overlay_dependencies,
+            "base_key": base_key,
+            "overlays": overlay_dependencies,
             "design": design if overlay_dependencies else None,
+            "finishing_grade": finishing_grade,
+            "bar_height": settings.get("bar_height", 0),
             "grain_history": list(grain_choices.values()) if grain > 0.001 else [],
         })
-        segments.append(Segment(start, stop, shots[index], key))
+        segments.append(Segment(start, stop, shots[index], key, base_key))
         previous_camera = camera
         start = stop
     return segments

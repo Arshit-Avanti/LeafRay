@@ -41,6 +41,19 @@ from leafray_worker.studio_segments import (
     active, concat_segments, digest, file_digest, plan_segments, qsv_runtime_error, stream_signature,
 )
 
+from .body_vfx import (
+    FreezeCutoutPopState,
+    GhostMotionTrailBuffer,
+    apply_contour_outline_bgr,
+    apply_joint_callout_leader_bgr,
+    apply_key_light_rim_wrap_bgr,
+    apply_subject_spotlight_bgr,
+    enforce_body_fx_cap,
+    evaluate_matte_stability,
+    impact_decay_envelope,
+    sample_ambient_colors,
+    score_matte_frame,
+)
 from .camera_rig import (
     OneEuroFilter2D,
     apply_beat_flash_zoom_bgr,
@@ -66,10 +79,12 @@ from .vfx_effects import (
     SubjectSegmenter,
     apply_anamorphic_streak_bgr,
     apply_angled_mask_wipe_bgr,
+    apply_chromatic_aberration_bgr,
     apply_directional_motion_blur,
     apply_shockwave_displacement_bgr,
     apply_volumetric_light_shafts_bgr,
     composite_rgba_over_bgr,
+    create_matte_segmenter,
     render_atmospheric_particles_bgra,
     render_energy_arc_bgra,
     warp_perspective_overlay,
@@ -138,6 +153,20 @@ def _build_action_effort_lut(n_steps: int = 256) -> np.ndarray:
 _ACTION_EFFORT_LUT = _build_action_effort_lut()
 
 
+def _build_climax_slowmo_lut(n_steps: int = 256) -> np.ndarray:
+    """Build normalized C1 climax slowmo LUT: 1.0x -> 0.45x -> 1.0x."""
+    u = np.linspace(0.0, 1.0, n_steps + 1, dtype=np.float64)
+    w_slow = 0.5 * (1.0 + np.tanh((u - 0.28) / 0.06)) * 0.5 * (1.0 - np.tanh((u - 0.72) / 0.06))
+    speed = 1.0 * (1.0 - w_slow) + 0.45 * w_slow
+    cum = np.zeros_like(u)
+    cum[1:] = np.cumsum(0.5 * (speed[:-1] + speed[1:]) * (1.0 / n_steps))
+    cum /= max(float(cum[-1]), 1e-8)
+    return cum
+
+
+_CLIMAX_SLOWMO_LUT = _build_climax_slowmo_lut()
+
+
 def map_speed_ramp(progress: float, mode: str) -> float:
     p = max(0.0, min(1.0, progress))
     if mode == "constant" or not mode:
@@ -150,6 +179,12 @@ def map_speed_ramp(progress: float, mode: str) -> float:
         i1 = min(len(_ACTION_EFFORT_LUT) - 1, i0 + 1)
         frac = idx_f - i0
         return float(_ACTION_EFFORT_LUT[i0] * (1.0 - frac) + _ACTION_EFFORT_LUT[i1] * frac)
+    if mode == "ramp_climax_slowmo":
+        idx_f = p * (len(_CLIMAX_SLOWMO_LUT) - 1)
+        i0 = int(math.floor(idx_f))
+        i1 = min(len(_CLIMAX_SLOWMO_LUT) - 1, i0 + 1)
+        frac = idx_f - i0
+        return float(_CLIMAX_SLOWMO_LUT[i0] * (1.0 - frac) + _CLIMAX_SLOWMO_LUT[i1] * frac)
     if mode == "ramp_punch_in":
         return 1.0 - ((1.0 - p) ** 1.45)
     if mode == "ease_decel":
@@ -205,8 +240,9 @@ class VideoSourceCache:
         self.caps: dict[str, cv2.VideoCapture] = {}
         self.meta: dict[str, tuple[float, int, int, Optional[np.ndarray]]] = {}
 
-    def get_frame(self, path: str, time_s: float, target_w: int, target_h: int) -> np.ndarray:
+    def get_frame(self, path: str, time_s: float, target_w: int, target_h: int, *, allow_oversample: bool = False) -> np.ndarray:
         apath = str(_resolve_path(path, self.base_dir))
+        mkey = (apath, bool(allow_oversample))
         if apath not in self.caps:
             cap = cv2.VideoCapture(apath)
             fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
@@ -227,10 +263,13 @@ class VideoSourceCache:
                 fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
             n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
             self.caps[apath] = cap
-            self.meta[apath] = (fps, n_frames, -1, None)
+            self.meta[mkey] = (fps, n_frames, -1, None)
+        elif mkey not in self.meta:
+            other = next(v for k, v in self.meta.items() if k[0] == apath)
+            self.meta[mkey] = (other[0], other[1], -1, None)
 
         cap = self.caps[apath]
-        fps, n_frames, last_idx, last_frame = self.meta[apath]
+        fps, n_frames, last_idx, last_frame = self.meta[mkey]
         idx = max(0, int(round(time_s * fps)))
         if n_frames > 0:
             idx = min(idx, n_frames - 1)
@@ -250,11 +289,11 @@ class VideoSourceCache:
             if not ok:
                 frame = last_frame if last_frame is not None else np.zeros((target_h, target_w, 3), dtype=np.uint8)
 
-        if frame.shape[1] != target_w or frame.shape[0] != target_h:
-            fh, fw = frame.shape[:2]
+        fh, fw = frame.shape[:2]
+        if fw != target_w or fh != target_h:
             if fw < target_w or fh < target_h:
                 frame = enhance_lowres_frame(frame, target_w, target_h)
-            else:
+            elif not allow_oversample:
                 scale = max(target_w / fw, target_h / fh)
                 nw, nh = int(round(fw * scale)), int(round(fh * scale))
                 resized = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
@@ -262,7 +301,7 @@ class VideoSourceCache:
                 y0 = (nh - target_h) // 2
                 frame = resized[y0:y0 + target_h, x0:x0 + target_w]
 
-        self.meta[apath] = (fps, n_frames, idx, frame)
+        self.meta[mkey] = (fps, n_frames, idx, frame)
         return frame.copy()
 
     def close(self):
@@ -278,17 +317,20 @@ def apply_camera_transform(
     local_t: float = 0.0,
     face_xy: Optional[tuple[float, float]] = None,
     object_xy_norm: Optional[tuple[float, float]] = None,
+    out_size: Optional[tuple[int, int]] = None,
 ) -> np.ndarray:
-    if not cam:
+    sh, sw = frame.shape[:2]
+    ow, oh = out_size if out_size is not None else (sw, sh)
+    if not cam and sw == ow and sh == oh:
         return frame
-    h, w = frame.shape[:2]
+    cam = cam or {}
     state = compute_camera_state(
         cam,
         progress,
         time_s,
         local_t,
-        frame_w=w,
-        frame_h=h,
+        frame_w=ow,
+        frame_h=oh,
         face_xy=face_xy,
         object_xy_norm=object_xy_norm,
     )
@@ -298,17 +340,17 @@ def apply_camera_transform(
     rot = float(state["rot"])
     radial_blur = float(state["radial_blur"])
 
-    if abs(scale - 1.0) < 1e-4 and abs(tx) < 0.2 and abs(ty) < 0.2 and abs(rot) < 1e-3 and radial_blur <= 0.01:
+    if sw == ow and sh == oh and abs(scale - 1.0) < 1e-4 and abs(tx) < 0.2 and abs(ty) < 0.2 and abs(rot) < 1e-3 and radial_blur <= 0.01:
         return frame
 
-    mat, clamped_scale, _, _ = clamp_affine_inside_bounds(w, h, scale, tx, ty, rot)
-    src_w = int(cam.get("source_width") or w)
-    eff_upscale = clamped_scale * (w / max(1, src_w))
+    mat, clamped_scale, _, _ = clamp_affine_inside_bounds(sw, sh, scale, tx, ty, rot, out_w=ow, out_h=oh)
+    src_w = int(cam.get("source_width") or sw)
+    eff_upscale = clamped_scale * (ow / max(1, src_w))
     out = reframe_with_lanczos_cas(
         frame,
         mat,
-        w,
-        h,
+        ow,
+        oh,
         zoom_scale=clamped_scale,
         effective_upscale=eff_upscale,
     )
@@ -372,6 +414,28 @@ def _video_encoder(path: Path, w: int, h: int, fps: float, encoder: str):
                 pass
 
 
+@contextmanager
+def _ffv1_encoder(path: Path, w: int, h: int, fps: float, *, pix_fmt: str = "bgr24"):
+    pipe_kwargs = {k: v for k, v in SAFE_SUBPROCESS_KWARGS.items() if k != "stdin"}
+    out_fmt = "gray" if pix_fmt == "gray" else "bgr0"
+    cmd = [
+        resolve_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", pix_fmt, "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+        "-an", "-c:v", "ffv1", "-pix_fmt", out_fmt, str(path),
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, **pipe_kwargs)
+    assert proc.stdin is not None
+    try:
+        yield proc.stdin
+        proc.stdin.close()
+        if proc.wait(timeout=90):
+            raise RuntimeError("FFmpeg lossless base-stem write failed")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
 def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, bar_height):
     """Sample reframed, graded footage before starting Chromium."""
     design = comp["design_system"]
@@ -419,17 +483,48 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
         result = {"layer": layer["id"], "sample_time_s": round(mid, 4)}
         if kind == "monumental_behind":
             masks = []
+            matte_scores = []
             if matte is not None:
+                prev_m = None
                 for fraction in (0.25, 0.5, 0.75):
                     frame = read_at(start + fraction * (end - start), graded=False)
                     if frame is not None:
                         matte.reset_temporal()
-                        masks.append(matte.get_mask(frame) > 0.5)
-            stable = (len(masks) == 3 and all(0.035 < mask.mean() < 0.78 for mask in masks)
-                      and all((a & b).sum() / max(1, (a | b).sum()) >= 0.60 for a, b in zip(masks, masks[1:])))
-            result["matte_stable"] = bool(stable)
+                        m_f32 = matte.get_mask(frame)
+                        matte_scores.append(score_matte_frame(m_f32, frame, prev_m))
+                        prev_m = m_f32
+                        masks.append(m_f32 > 0.5)
+            stab = evaluate_matte_stability(matte_scores, min_confidence=0.62, min_temporal_iou=0.78)
+            stable = bool(stab["stable"]) and len(masks) == 3
+            result["matte_stable"] = stable
+            result["matte_confidence"] = stab["matte_confidence"]
+            result["matte_temporal_iou"] = stab["matte_temporal_iou"]
             if not stable:
-                diagnostics.append({**result, "rejected": "unstable_or_unavailable_matte"})
+                # Graceful foreground safe-zone fallback instead of dropping behind-subject title
+                fallback_zone_boxes = []
+                middle = read_at(mid)
+                if middle is not None:
+                    fallback_zone_boxes = occupancy_boxes(cv2.cvtColor(middle, cv2.COLOR_BGR2GRAY))
+                reserved = [caption_box] if any(a < end and start < b for a, b in caption_spans) else []
+                zone, rect = choose_overlay_zone("top_left", fallback_zone_boxes + reserved, w, h,
+                                                 vertical_inset=bar_height / h + 0.012)
+                if rect is None or middle is None:
+                    diagnostics.append({**result, "rejected": stab["matte_fallback_reason"] or "unstable_or_unavailable_matte"})
+                    continue
+                contrast = local_overlay_contrast(middle, rect, palette["ink"], tokens["accent"], large=True,
+                                                  surface_dark=tokens["surface_dark"])
+                fb_content = {
+                    "align": "right" if "right" in zone else "left",
+                    "lines": [str(content.get("text") or "FOCUS").upper()],
+                    "subtitle": str(content.get("subtext") or ""),
+                    "accent_line": 0,
+                    "font_size": 76 if portrait else 92,
+                    "editorial_box": rect,
+                    "local_contrast": contrast,
+                    "matte_fallback_reason": stab["matte_fallback_reason"],
+                }
+                diagnostics.append({**result, "fallback_to_foreground": True, "matte_fallback_reason": stab["matte_fallback_reason"], "zone": zone, "box": rect, "contrast": contrast})
+                kept.append({**layer, "type": "kinetic_title", "z_layer": "foreground_overlay", "content": fb_content})
                 continue
         if kind in PLACED_TYPES:
             occupancy = []
@@ -574,6 +669,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             settings["lut_sha256"] = file_digest(lut_file)
     segments = plan_segments(shots, mg_layers, total_frames, fps, source_hash, settings, design)
     hits = {}
+    base_hits = {}
     for segment in segments:
         info_path = cache / f"{segment.key}.json"
         video_path = cache / f"{segment.key}.mp4"
@@ -581,8 +677,19 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         if info_path.is_file() and video_path.is_file() and tail_path.is_file():
             info = json.loads(info_path.read_text(encoding="utf-8"))
             hits[segment.start] = info
+            continue
+        if segment.base_key:
+            b_info = cache / f"base-{segment.base_key}.json"
+            b_video = cache / f"base-{segment.base_key}.mkv"
+            b_tail = cache / f"base-{segment.base_key}.npy"
+            if b_info.is_file() and b_video.is_file() and b_tail.is_file():
+                base_hits[segment.start] = json.loads(b_info.read_text(encoding="utf-8"))
     misses = [
         fidx for segment in segments if segment.start not in hits
+        for fidx in range(segment.start, segment.stop)
+    ]
+    base_misses = [
+        fidx for segment in segments if segment.start not in hits and segment.start not in base_hits
         for fidx in range(segment.start, segment.stop)
     ]
     graphics_frames = {
@@ -593,7 +700,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
 
     engines_executed: list[str] = ["ffmpeg_9.1", "pro_composition_engine"]
 
-    # 1. Pre-pass: MediaPipe Pose & OpticalFlow Object Tracking
+    # 1. Pre-pass: MediaPipe Pose & OpticalFlow Object Tracking (skipped on base_stem cache hits!)
     tracking_json_path = tmp_dir / "tracking.json"
     pose_cfg = vfx_cfg.get("pose_tracking", {})
     obj_cfg = vfx_cfg.get("object_tracking", {})
@@ -602,7 +709,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     run_lk_vel = any(bool((s.get("camera") or {}).get("punch_in_on_flow")) for s in shots)
     track_map: dict[str, dict[str, Any]] = {}
 
-    if misses and (run_pose or run_obj or run_lk_vel):
+    if base_misses and (run_pose or run_obj or run_lk_vel):
         pose_tracker = None
         if run_pose:
             mpath = _resolve_path(pose_cfg.get("model_path") or "pose_landmarker_lite.task", base_dir)
@@ -621,7 +728,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         prev_flow_pts = None
         flow_vel_by_shot: dict[str, list[tuple[float, float]]] = {}
 
-        for fidx in range(misses[-1] + 1):
+        for fidx in range(base_misses[-1] + 1):
             t_sec = fidx / fps
             shot = next((s for s in shots if s["timeline_start_s"] <= t_sec < s["timeline_end_s"]), shots[-1])
             s_dur = max(0.01, shot["timeline_end_s"] - shot["timeline_start_s"])
@@ -736,29 +843,38 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         if browser_passes:
             engines_executed.extend(["chromium_d3d11_webgl2", "gsap_3", "threejs_webgl"])
 
-    # 3. Initialize VFX Segmenter, FaceTracker, and CinematicGrader
+    # 3. Initialize VFX Segmenter (ONNX optional -> MediaPipe fallback), FaceTracker, and CinematicGrader
     segmenter = None
+    matte_provider_name = "none"
     light_cfg = vfx_cfg.get("lighting_integration", {})
+    base_miss_set = set(base_misses)
     matte_frames = set()
     if vfx_enabled and vfx_cfg.get("segmentation"):
         if float(light_cfg.get("rim_light_boost", 0)) > 0.08 or float(light_cfg.get("atmospheric_particles", 0)) > 0.01:
-            matte_frames.update(misses)
-        matte_frames.update(graphics_indices.get("ground_plane", ()))
-        matte_frames.update(graphics_indices.get("behind_subject", ()))
+            matte_frames.update(base_miss_set)
+        for seg in segments:
+            if seg.start not in hits and seg.start not in base_hits:
+                bfx = seg.shot.get("body_fx") or {}
+                pri_fx = str(bfx.get("primary") or "none")
+                if pri_fx not in ("none", "joint_callout_leader"):
+                    matte_frames.update(range(seg.start, seg.stop))
+        matte_frames.update(f for f in graphics_indices.get("ground_plane", ()) if f in base_miss_set)
+        matte_frames.update(f for f in graphics_indices.get("behind_subject", ()) if f in base_miss_set)
     if matte_frames:
         sc = vfx_cfg["segmentation"]
         seg_model = _resolve_path(sc.get("model_path") or "selfie_segmenter.tflite", base_dir)
-        segmenter = SubjectSegmenter(
-            model_path=str(seg_model),
+        segmenter, matte_provider_name = create_matte_segmenter(
+            str(seg_model),
+            onnx_model_path=sc.get("onnx_model_path"),
             threshold=float(sc.get("threshold", 0.50)),
             temporal_alpha=float(sc.get("temporal_alpha", 0.70)),
             edge_feather_px=int(sc.get("edge_feather_px", 5)),
         )
         resources.callback(segmenter.close)
-        engines_executed.append("mediapipe_selfie_segmenter")
+        engines_executed.append(matte_provider_name)
 
     face_tracker = None
-    if misses and any((s.get("camera") or {}).get("face_track") for s in shots):
+    if base_misses and any((s.get("camera") or {}).get("face_track") for s in shots):
         face_model = _resolve_path("blaze_face_short_range.tflite", base_dir)
         if face_model.is_file():
             face_tracker = FaceTracker(str(face_model))
@@ -771,22 +887,98 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     if vfx_enabled and plane_cfg.get("enabled"):
         engines_executed.append("perspective_homography_plane")
 
+    def _apply_overlays_and_grain_last(
+        frame_bgr: np.ndarray,
+        fidx: int,
+        t_sec: float,
+        shot: dict[str, Any],
+        fg_mask: Optional[np.ndarray],
+        ambient_tint: float,
+        *,
+        allow_behind_subject: bool = True,
+    ) -> np.ndarray:
+        out_f = frame_bgr
+        # Composite ground_plane (perspective-warped behind subject)
+        if fidx in graphics_indices.get("ground_plane", ()):
+            ok_ov, ov = z_passes["ground_plane"].read()
+            if ok_ov and ov is not None:
+                if ov.shape[2] == 3:
+                    ov = cv2.cvtColor(ov, cv2.COLOR_BGR2BGRA)
+                if plane_cfg.get("enabled") and plane_cfg.get("dst_quad_norm"):
+                    ov = warp_perspective_overlay(ov, plane_cfg["dst_quad_norm"], w, h)
+                out_f = composite_rgba_over_bgr(
+                    out_f, ov,
+                    opacity=float(plane_cfg.get("opacity", 0.68)),
+                    ambient_tint_strength=ambient_tint,
+                    behind_mask=fg_mask,
+                )
+
+        # Composite behind_subject monumental typography (fallback to foreground if matte unstable)
+        if fidx in graphics_indices.get("behind_subject", ()):
+            ok_ov, ov = z_passes["behind_subject"].read()
+            if ok_ov and ov is not None:
+                if ov.shape[2] == 3:
+                    ov = cv2.cvtColor(ov, cv2.COLOR_BGR2BGRA)
+                out_f = composite_rgba_over_bgr(
+                    out_f, ov,
+                    opacity=0.94,
+                    ambient_tint_strength=ambient_tint * 0.85,
+                    behind_mask=fg_mask if allow_behind_subject else None,
+                    contact_shadow_strength=float(light_cfg.get("contact_shadow_strength", 0.55)) if allow_behind_subject else 0.0,
+                )
+
+        # Keep the footage visible beneath a translucent closing card.
+        active_end_card = next(
+            (layer for layer in mg_layers if layer.get("type") == "end_card" and active(layer, fidx, fps)),
+            None,
+        )
+        if active_end_card is not None:
+            ec_env = min(1.0, max(0.0, (t_sec - float(active_end_card["start_s"])) / 0.30))
+            blur_sigma = 4.2 * ec_env
+            if blur_sigma >= 0.35:
+                out_f = cv2.GaussianBlur(out_f, (0, 0), sigmaX=blur_sigma, sigmaY=blur_sigma)
+
+        # Composite foreground_overlay
+        if fidx in graphics_indices.get("foreground_overlay", ()):
+            ok_ov, ov = z_passes["foreground_overlay"].read()
+            if ok_ov and ov is not None:
+                if ov.shape[2] == 3:
+                    ov = cv2.cvtColor(ov, cv2.COLOR_BGR2BGRA)
+                out_f = composite_rgba_over_bgr(out_f, ov, opacity=1.0)
+
+        # Grain-last optical unification pass AFTER graphics & VFX compositing
+        out_f = grader.finish_frame(out_f, override=shot.get("grade_override"), frame_idx=fidx)
+        if bar_height:
+            out_f[:bar_height, :] = (6, 5, 5)
+            out_f[-bar_height:, :] = (6, 5, 5)
+        return out_f
+
     # 4. Encode independent shot runs. Keep the pre-grade boundary frame for
     # transitions and restore the face tracker's smoothing state on a cache hit.
     silent_mp4 = str(tmp_dir / "video_silent.mp4")
     engines_executed.append(encoder_used)
     prev_shot_frame = None
     entries = []
+    vfx_body_rows: list[dict[str, Any]] = []
+    grain_last_enabled = float(comp["color_grading"].get("film_grain", 0.0)) > 0.001
+
     for segment in segments:
         stem = cache / segment.key
         video_path = stem.with_suffix(".mp4")
         tail_path = stem.with_suffix(".npy")
         info_path = stem.with_suffix(".json")
+        shot = segment.shot
+        bfx = shot.get("body_fx") or {}
+        pri_fx, atm_fx = enforce_body_fx_cap(bfx.get("primary"), bfx.get("atmospheric"))
+        g_ov = shot.get("grade_override") or {}
+        cam_cfg = shot.get("camera") or {}
+        native_4k_roi_used = bool(int(cam_cfg.get("source_width") or w) > w and float(cam_cfg.get("effective_max_zoom", 1.0)) > 1.15)
+
         info = hits.get(segment.start)
         if info is not None:
             prev_shot_frame = np.load(tail_path, allow_pickle=False)
             if misses and segment.stop <= misses[-1]:
-                grade = {**comp["color_grading"], **(segment.shot.get("grade_override") or {})}
+                grade = {**comp["color_grading"], **g_ov}
                 grain = float(grade.get("film_grain", 0.0))
                 if grain > 0.001:
                     grader._get_grain_u8(h, w, grain, segment.start)
@@ -794,14 +986,119 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 face_xy = info["face_center"]
                 face_tracker._smooth_xy = tuple(face_xy) if face_xy is not None else None
             entries.append((video_path, info["stream"]))
+            vfx_body_rows.append({
+                "shot_id": str(shot.get("id") or ""),
+                "pose_peak_window_s": bfx.get("pose_peak_window_s"),
+                "body_fx_primary": pri_fx,
+                "body_fx_atmospheric": atm_fx,
+                "matte_provider": info.get("matte_provider", "cached"),
+                "matte_confidence": info.get("matte_confidence"),
+                "matte_temporal_iou": info.get("matte_temporal_iou"),
+                "matte_fallback_reason": info.get("matte_fallback_reason"),
+                "wb_anchor_shot_id": g_ov.get("wb_anchor_shot_id"),
+                "exposure_gain": g_ov.get("exposure_gain", 1.0),
+                "wb_delta_ab": g_ov.get("wb_delta_ab", [0.0, 0.0]),
+                "native_4k_roi_used": native_4k_roi_used,
+                "grain_last_applied": grain_last_enabled,
+                "base_stem_cache_hit": True,
+                "final_segment_cache_hit": True,
+            })
             continue
 
-        shot = segment.shot
+        # Fast-path when base_stem_key hits (only overlays/tokens/copy/grain changed -> skip MediaPipe & base grade!)
+        base_info = base_hits.get(segment.start)
+        if base_info is not None:
+            b_stem = cache / f"base-{segment.base_key}"
+            b_video = b_stem.with_suffix(".mkv")
+            b_tail = b_stem.with_suffix(".npy")
+            b_mask_path = cache / f"base-{segment.base_key}_mask.mkv"
+            cap_base = cv2.VideoCapture(str(b_video))
+            cap_mask = cv2.VideoCapture(str(b_mask_path)) if b_mask_path.is_file() else None
+            prev_shot_frame = np.load(b_tail, allow_pickle=False)
+            if face_tracker is not None:
+                face_xy = base_info.get("face_center")
+                face_tracker._smooth_xy = tuple(face_xy) if face_xy is not None else None
+            pending_video = stem.with_suffix(".pending.mp4")
+            try:
+                with _video_encoder(pending_video, w, h, fps, encoder_used) as video_pipe:
+                    for fidx in range(segment.start, segment.stop):
+                        ok_b, base_frame = cap_base.read()
+                        if not ok_b or base_frame is None:
+                            base_frame = np.zeros((h, w, 3), dtype=np.uint8)
+                        fg_mask = None
+                        if cap_mask is not None:
+                            ok_m, m_img = cap_mask.read()
+                            if ok_m and m_img is not None:
+                                fg_mask = (m_img[:, :, 0] if m_img.ndim == 3 else m_img).astype(np.float32) / 255.0
+                        frame = _apply_overlays_and_grain_last(
+                            base_frame, fidx, fidx / fps, shot, fg_mask,
+                            float(light_cfg.get("ambient_tint_strength", 0.35)),
+                            allow_behind_subject=bool(base_info.get("matte_stable", True)),
+                        )
+                        video_pipe.write(frame.tobytes())
+            finally:
+                cap_base.release()
+                if cap_mask is not None:
+                    cap_mask.release()
+
+            stream = stream_signature(pending_video, resolve_ffprobe(), SAFE_SUBPROCESS_KWARGS)
+            if int(stream["nb_frames"]) != segment.stop - segment.start:
+                raise RuntimeError("FFmpeg segment frame count mismatch")
+            pending_video.replace(video_path)
+            np.save(tail_path, prev_shot_frame, allow_pickle=False)
+            pending_info = stem.with_suffix(".pending.json")
+            seg_meta = {
+                "stream": stream,
+                "face_center": base_info.get("face_center"),
+                "matte_provider": base_info.get("matte_provider", "cached"),
+                "matte_confidence": base_info.get("matte_confidence"),
+                "matte_temporal_iou": base_info.get("matte_temporal_iou"),
+                "matte_fallback_reason": base_info.get("matte_fallback_reason"),
+            }
+            pending_info.write_text(json.dumps(seg_meta), encoding="utf-8")
+            pending_info.replace(info_path)
+            entries.append((video_path, stream))
+            vfx_body_rows.append({
+                "shot_id": str(shot.get("id") or ""),
+                "pose_peak_window_s": bfx.get("pose_peak_window_s"),
+                "body_fx_primary": pri_fx,
+                "body_fx_atmospheric": atm_fx,
+                "matte_provider": seg_meta["matte_provider"],
+                "matte_confidence": seg_meta["matte_confidence"],
+                "matte_temporal_iou": seg_meta["matte_temporal_iou"],
+                "matte_fallback_reason": seg_meta["matte_fallback_reason"],
+                "wb_anchor_shot_id": g_ov.get("wb_anchor_shot_id"),
+                "exposure_gain": g_ov.get("exposure_gain", 1.0),
+                "wb_delta_ab": g_ov.get("wb_delta_ab", [0.0, 0.0]),
+                "native_4k_roi_used": native_4k_roi_used,
+                "grain_last_applied": grain_last_enabled,
+                "base_stem_cache_hit": True,
+                "final_segment_cache_hit": False,
+            })
+            continue
+
+        # Full render pass (base_key miss)
         previous_matte = False
         segment_engines = []
         pivot_smoother = OneEuroFilter2D(min_cutoff=1.0, beta=0.02, d_cutoff=1.0)
+        joint_smoother = OneEuroFilter2D(min_cutoff=1.2, beta=0.03, d_cutoff=1.0)
+        ghost_buf = GhostMotionTrailBuffer(max_len=3)
+        pw_range = bfx.get("pose_peak_window_s")
+        freeze_pop = FreezeCutoutPopState(float(bfx.get("peak_t_local_s", 0.5)), duration_s=0.55) if pri_fx == "freeze_cutout_pop" else None
+        shot_matte_scores: list[dict[str, float]] = []
+        prev_raw_mask: Optional[np.ndarray] = None
+        seg_has_mask = any(fidx in matte_frames for fidx in range(segment.start, segment.stop))
+
+        b_stem = cache / f"base-{segment.base_key}" if segment.base_key else None
+        base_pending = b_stem.with_suffix(".pending.mkv") if b_stem else None
+        mask_pending = (cache / f"base-{segment.base_key}_mask.pending.mkv") if (b_stem and seg_has_mask) else None
         pending_video = stem.with_suffix(".pending.mp4")
-        with _video_encoder(pending_video, w, h, fps, encoder_used) as video_pipe:
+
+        with ExitStack() as seg_stack:
+            video_pipe = seg_stack.enter_context(_video_encoder(pending_video, w, h, fps, encoder_used))
+            base_pipe = seg_stack.enter_context(_ffv1_encoder(base_pending, w, h, fps, pix_fmt="bgr24")) if base_pending else None
+            mask_pipe = seg_stack.enter_context(_ffv1_encoder(mask_pending, w, h, fps, pix_fmt="gray")) if mask_pending else None
+
             for fidx in range(segment.start, segment.stop):
                 t_sec = fidx / fps
                 s_dur = max(0.01, shot["timeline_end_s"] - shot["timeline_start_s"])
@@ -810,13 +1107,14 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
 
                 if segmenter is not None and fidx in matte_frames and not previous_matte:
                     segmenter.reset_temporal()
+                    prev_raw_mask = None
 
                 sp = shot.get("speed_profile", {})
                 src_p = map_speed_ramp(prog, sp.get("mode", "constant"))
                 src_t = shot["source_in_s"] + src_p * (shot["source_out_s"] - shot["source_in_s"])
-                raw_frame = src_cache.get_frame(shot["source_path"], src_t, w, h)
+                use_native_4k = int(cam_cfg.get("source_width") or w) > w and float(cam_cfg.get("effective_max_zoom", 1.0)) > 1.05
+                raw_frame = src_cache.get_frame(shot["source_path"], src_t, w, h, allow_oversample=use_native_4k)
 
-                cam_cfg = shot.get("camera") or {}
                 face_xy = face_tracker.get_face_center_norm(raw_frame) if (face_tracker and cam_cfg.get("face_track")) else None
                 obj_xy_norm = None
                 tr_cur = track_map.get(str(fidx))
@@ -829,7 +1127,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
 
                 frame = apply_camera_transform(
                     raw_frame, cam_cfg, prog, t_sec, local_t=local_t,
-                    face_xy=face_xy, object_xy_norm=obj_xy_norm,
+                    face_xy=face_xy, object_xy_norm=obj_xy_norm, out_size=(w, h),
                 )
 
                 # Motivated transition in
@@ -875,7 +1173,6 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                     elif tr_type == "angled_mask_wipe" and prev_shot_frame is not None:
                         frame = apply_angled_mask_wipe_bgr(prev_shot_frame, frame, tp, angle_deg=float(tr.get("angle_deg", 18.0)))
                     elif tr_type == "liquid_glsl" and prev_shot_frame is not None:
-                        # Smooth liquid wave distortion bridge (CPU matching liquid_transition.glsl)
                         yy, xx = np.mgrid[0:h:4, 0:w:4].astype(np.float32)
                         wave = 0.08 * np.sin((yy / h) * 7.2 + tp * 4.5) + 0.04 * np.cos((yy / h) * 14.5 - tp * 6.0)
                         front = (xx / w) + wave
@@ -892,43 +1189,86 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
 
                 prev_shot_frame = frame.copy()
 
-                # Segmentation matte for behind-subject VFX
+                # Segmentation matte + confidence scoring
                 previous_matte = fidx in matte_frames
-                fg_mask = segmenter.get_mask(frame) if previous_matte else None
+                fg_mask = segmenter.get_mask(frame) if (segmenter is not None and previous_matte) else None
+                if fg_mask is not None:
+                    shot_matte_scores.append(score_matte_frame(fg_mask, frame, prev_raw_mask))
+                    prev_raw_mask = fg_mask
 
-                # Per-shot VFX (V1 optical/lighting effects)
+                # Bounded impact decay envelope for shockwaves & chromatic split
                 shot_vfx = shot.get("vfx_effects") or {}
                 shock_at = shot_vfx.get("shockwave_at_local_s")
                 if shock_at is not None:
-                    dt = local_t - float(shock_at)
-                    if 0.0 <= dt <= 0.65:
-                        frame = apply_shockwave_displacement_bgr(frame, dt / 0.65)
+                    env = impact_decay_envelope(local_t, float(shock_at), duration_s=0.35)
+                    if env > 0.0:
+                        dt_s = local_t - float(shock_at)
+                        frame = apply_shockwave_displacement_bgr(frame, dt_s / 0.35, amplitude_px=16.0 * env)
+                        ca_px = float(shot_vfx.get("chromatic_aberration_px", 3.5)) * env
+                        if ca_px >= 0.8:
+                            frame = apply_chromatic_aberration_bgr(frame, ca_px)
                         if "vfx_shockwave" not in segment_engines:
                             segment_engines.append("vfx_shockwave")
 
-                # Color grade BEFORE foreground clean graphics
-                frame = grader.grade_frame(frame, override=shot.get("grade_override"), frame_idx=fidx)
+                # Base color grade (WB/exposure + curve + sat + LUT + skin protection; grain/halation deferred!)
+                frame = grader.grade_frame(frame, override=shot.get("grade_override"), frame_idx=fidx, defer_finishing_pass=True)
 
-                vol_str = float(shot_vfx.get("volumetric_shafts", light_cfg.get("volumetric_shafts", 0.0)))
-                if vol_str > 0.01:
-                    lp = shot_vfx.get("light_pos_norm", [0.72, 0.16])
-                    frame = apply_volumetric_light_shafts_bgr(frame, (float(lp[0]), float(lp[1])), intensity=vol_str)
-                    if "vfx_volumetric_shafts" not in segment_engines:
-                        segment_engines.append("vfx_volumetric_shafts")
+                # Sample real highlight/shadow ambient colors from graded shot
+                ambient = sample_ambient_colors(frame)
 
-                ana_str = float(shot_vfx.get("anamorphic_streak", light_cfg.get("anamorphic_streak", 0.0)))
-                if ana_str > 0.01:
-                    frame = apply_anamorphic_streak_bgr(frame, intensity=ana_str)
-                    if "vfx_anamorphic_streak" not in segment_engines:
-                        segment_engines.append("vfx_anamorphic_streak")
+                # Restrained Atmospheric Layer (max 1)
+                if atm_fx == "volumetric_shafts" or float(shot_vfx.get("volumetric_shafts", 0.0)) > 0.01:
+                    vol_str = float(shot_vfx.get("volumetric_shafts", light_cfg.get("volumetric_shafts", 0.0)))
+                    if vol_str > 0.01:
+                        lp = shot_vfx.get("light_pos_norm", [0.72, 0.16])
+                        hi_c = tuple(c / 255.0 for c in ambient["highlight_bgr"])
+                        frame = apply_volumetric_light_shafts_bgr(frame, (float(lp[0]), float(lp[1])), color_bgr=hi_c, intensity=vol_str)
+                        if "vfx_volumetric_shafts" not in segment_engines:
+                            segment_engines.append("vfx_volumetric_shafts")
+                elif atm_fx == "anamorphic_streak" or float(shot_vfx.get("anamorphic_streak", 0.0)) > 0.01:
+                    ana_str = float(shot_vfx.get("anamorphic_streak", light_cfg.get("anamorphic_streak", 0.0)))
+                    if ana_str > 0.01:
+                        hi_c = tuple(c / 255.0 for c in ambient["highlight_bgr"])
+                        frame = apply_anamorphic_streak_bgr(frame, intensity=ana_str, streak_bgr=hi_c)
+                        if "vfx_anamorphic_streak" not in segment_engines:
+                            segment_engines.append("vfx_anamorphic_streak")
+                elif atm_fx == "atmospheric_particles":
+                    part_str = float(light_cfg.get("atmospheric_particles", 0.0)) if vfx_enabled else 0.0
+                    if part_str > 0.01:
+                        hi_u8 = tuple(int(max(60, min(255, c))) for c in ambient["highlight_bgr"])
+                        p_ov = render_atmospheric_particles_bgra(t_sec, w, h, count=48, color_bgr=hi_u8)
+                        frame = composite_rgba_over_bgr(frame, p_ov, opacity=part_str, behind_mask=fg_mask)
+                        if "vfx_atmospheric_particles" not in segment_engines:
+                            segment_engines.append("vfx_atmospheric_particles")
 
-                # Atmospheric dust motes occluded behind segmented subject when enabled
-                part_str = float(light_cfg.get("atmospheric_particles", 0.0)) if vfx_enabled else 0.0
-                if part_str > 0.01:
-                    p_ov = render_atmospheric_particles_bgra(t_sec, w, h, count=48)
-                    frame = composite_rgba_over_bgr(frame, p_ov, opacity=part_str, behind_mask=fg_mask)
-                    if "vfx_atmospheric_particles" not in segment_engines:
-                        segment_engines.append("vfx_atmospheric_particles")
+                # Restrained Primary Body FX (max 1 per shot)
+                in_peak_burst = (
+                    isinstance(pw_range, (list, tuple)) and len(pw_range) == 2
+                    and float(pw_range[0]) <= t_sec <= float(pw_range[1])
+                )
+                if pri_fx == "key_light_rim_wrap" and fg_mask is not None:
+                    frame = apply_key_light_rim_wrap_bgr(frame, fg_mask, strength=max(0.25, float(light_cfg.get("rim_light_boost", 0.35))), color_bgr=ambient["highlight_bgr"])
+                elif pri_fx == "ghost_motion_trail" and fg_mask is not None:
+                    frame = ghost_buf.apply(frame, fg_mask, in_burst=in_peak_burst)
+                elif pri_fx == "contour_outline" and fg_mask is not None:
+                    frame = apply_contour_outline_bgr(frame, fg_mask, thickness_px=2.0, color_bgr=ambient["highlight_bgr"])
+                elif pri_fx == "subject_spotlight" and fg_mask is not None:
+                    frame = apply_subject_spotlight_bgr(frame, fg_mask, dip_ev=-0.42, desat=0.16)
+                elif pri_fx == "joint_callout_leader":
+                    j_name = str(bfx.get("callout_joint") or "right_wrist")
+                    j_pt = ((tr_cur or {}).get("joints_norm") or {}).get(j_name) if tr_cur else None
+                    if j_pt:
+                        frame = apply_joint_callout_leader_bgr(
+                            frame, (float(j_pt[0]), float(j_pt[1])),
+                            str(bfx.get("label") or "PEAK"), str(bfx.get("stat_text") or "ACTIVE"),
+                            smoother=joint_smoother, t_s=local_t,
+                        )
+                elif pri_fx == "freeze_cutout_pop" and freeze_pop is not None and fg_mask is not None:
+                    frame = freeze_pop.apply(frame, fg_mask, local_t)
+                elif fg_mask is not None:
+                    rim_boost = float(light_cfg.get("rim_light_boost", 0.0)) if vfx_enabled else 0.0
+                    if rim_boost > 0.08:
+                        frame = apply_key_light_rim_wrap_bgr(frame, fg_mask, strength=rim_boost * 0.65, color_bgr=ambient["highlight_bgr"])
 
                 # Optional Pose-linked energy arcs
                 for arc in (light_cfg.get("energy_arcs") or []):
@@ -942,81 +1282,82 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                             if "vfx_energy_arcs" not in segment_engines:
                                 segment_engines.append("vfx_energy_arcs")
 
-                # Composite ground_plane (perspective-warped behind subject)
-                if fidx in graphics_indices.get("ground_plane", ()):
-                    ok, ov = z_passes["ground_plane"].read()
-                    if ok and ov is not None:
-                        if ov.shape[2] == 3:
-                            ov = cv2.cvtColor(ov, cv2.COLOR_BGR2BGRA)
-                        if plane_cfg.get("enabled") and plane_cfg.get("dst_quad_norm"):
-                            ov = warp_perspective_overlay(ov, plane_cfg["dst_quad_norm"], w, h)
-                        frame = composite_rgba_over_bgr(
-                            frame, ov,
-                            opacity=float(plane_cfg.get("opacity", 0.68)),
-                            ambient_tint_strength=float(light_cfg.get("ambient_tint_strength", 0.35)),
-                            behind_mask=fg_mask,
-                        )
+                # Persist lossless base-stem frame BEFORE WebGL2 overlays & grain-last finishing!
+                if base_pipe is not None:
+                    base_pipe.write(frame.tobytes())
+                if mask_pipe is not None:
+                    m_u8 = np.clip((fg_mask if fg_mask is not None else np.zeros((h, w), dtype=np.float32)) * 255.0, 0, 255).astype(np.uint8)
+                    mask_pipe.write(m_u8.tobytes())
 
-                # Composite behind_subject monumental typography
-                if fidx in graphics_indices.get("behind_subject", ()):
-                    ok, ov = z_passes["behind_subject"].read()
-                    if ok and ov is not None:
-                        if ov.shape[2] == 3:
-                            ov = cv2.cvtColor(ov, cv2.COLOR_BGR2BGRA)
-                        frame = composite_rgba_over_bgr(
-                            frame, ov,
-                            opacity=0.94,
-                            ambient_tint_strength=float(light_cfg.get("ambient_tint_strength", 0.30)),
-                            behind_mask=fg_mask,
-                            contact_shadow_strength=float(light_cfg.get("contact_shadow_strength", 0.55)),
-                        )
-
-                # Subtle directional key-light rim wrap (right/top-right key edge only, never a uniform sticker outline)
-                rim_boost = float(light_cfg.get("rim_light_boost", 0.0)) if vfx_enabled else 0.0
-                if fg_mask is not None and rim_boost > 0.08:
-                    grad_x = cv2.Sobel(fg_mask, cv2.CV_32F, 1, 0, ksize=3)
-                    grad_y = cv2.Sobel(fg_mask, cv2.CV_32F, 0, 1, ksize=3)
-                    dir_edge = np.clip(-grad_x * 0.8 + grad_y * 0.4, 0.0, 1.0)
-                    dir_edge = cv2.GaussianBlur(dir_edge, (7, 7), 0)[:, :, None]
-                    rim_col = np.array([135.0, 185.0, 225.0], dtype=np.float32) * (min(0.45, rim_boost) * 0.16)
-                    frame = np.clip(frame.astype(np.float32) + dir_edge * rim_col, 0, 255).astype(np.uint8)
-
-                # Keep the footage visible beneath a translucent closing card.
-                active_end_card = next(
-                    (layer for layer in mg_layers if layer.get("type") == "end_card" and active(layer, fidx, fps)),
-                    None,
+                # Evaluate provisional matte stability on the shot so far (or preflight)
+                frame = _apply_overlays_and_grain_last(
+                    frame, fidx, t_sec, shot, fg_mask,
+                    float(light_cfg.get("ambient_tint_strength", 0.35)),
+                    allow_behind_subject=True,
                 )
-                if active_end_card is not None:
-                    ec_env = min(1.0, max(0.0, (t_sec - float(active_end_card["start_s"])) / 0.30))
-                    blur_sigma = 4.2 * ec_env
-                    if blur_sigma >= 0.35:
-                        frame = cv2.GaussianBlur(frame, (0, 0), sigmaX=blur_sigma, sigmaY=blur_sigma)
-
-                # Composite foreground_overlay
-                if fidx in graphics_indices.get("foreground_overlay", ()):
-                    ok, ov = z_passes["foreground_overlay"].read()
-                    if ok and ov is not None:
-                        if ov.shape[2] == 3:
-                            ov = cv2.cvtColor(ov, cv2.COLOR_BGR2BGRA)
-                        frame = composite_rgba_over_bgr(frame, ov, opacity=1.0)
-
-                if bar_height:
-                    frame[:bar_height, :] = (6, 5, 5)
-                    frame[-bar_height:, :] = (6, 5, 5)
                 video_pipe.write(frame.tobytes())
+
         stream = stream_signature(pending_video, resolve_ffprobe(), SAFE_SUBPROCESS_KWARGS)
         if int(stream["nb_frames"]) != segment.stop - segment.start:
             raise RuntimeError("FFmpeg segment frame count mismatch")
         pending_video.replace(video_path)
         np.save(tail_path, prev_shot_frame, allow_pickle=False)
+
+        matte_eval = evaluate_matte_stability(shot_matte_scores) if shot_matte_scores else {
+            "stable": True, "matte_confidence": None, "matte_temporal_iou": None, "matte_fallback_reason": None,
+        }
+        if b_stem is not None and base_pending is not None and base_pending.is_file():
+            base_pending.replace(b_stem.with_suffix(".mkv"))
+            if mask_pending is not None and mask_pending.is_file():
+                mask_pending.replace(cache / f"base-{segment.base_key}_mask.mkv")
+            np.save(b_stem.with_suffix(".npy"), prev_shot_frame, allow_pickle=False)
+            b_info_tmp = b_stem.with_suffix(".pending.json")
+            b_info_tmp.write_text(json.dumps({
+                "face_center": face_tracker._smooth_xy if face_tracker else None,
+                "matte_provider": matte_provider_name,
+                "matte_confidence": matte_eval["matte_confidence"],
+                "matte_temporal_iou": matte_eval["matte_temporal_iou"],
+                "matte_fallback_reason": matte_eval["matte_fallback_reason"],
+                "matte_stable": matte_eval["stable"],
+            }), encoding="utf-8")
+            b_info_tmp.replace(b_stem.with_suffix(".json"))
+
         pending_info = stem.with_suffix(".pending.json")
         pending_info.write_text(json.dumps({
-            "stream": stream, "face_center": face_tracker._smooth_xy if face_tracker else None,
+            "stream": stream,
+            "face_center": face_tracker._smooth_xy if face_tracker else None,
+            "matte_provider": matte_provider_name,
+            "matte_confidence": matte_eval["matte_confidence"],
+            "matte_temporal_iou": matte_eval["matte_temporal_iou"],
+            "matte_fallback_reason": matte_eval["matte_fallback_reason"],
         }), encoding="utf-8")
         pending_info.replace(info_path)
         entries.append((video_path, stream))
         engines_executed.extend(segment_engines)
+        vfx_body_rows.append({
+            "shot_id": str(shot.get("id") or ""),
+            "pose_peak_window_s": bfx.get("pose_peak_window_s"),
+            "body_fx_primary": pri_fx,
+            "body_fx_atmospheric": atm_fx,
+            "matte_provider": matte_provider_name,
+            "matte_confidence": matte_eval["matte_confidence"],
+            "matte_temporal_iou": matte_eval["matte_temporal_iou"],
+            "matte_fallback_reason": matte_eval["matte_fallback_reason"],
+            "wb_anchor_shot_id": g_ov.get("wb_anchor_shot_id"),
+            "exposure_gain": g_ov.get("exposure_gain", 1.0),
+            "wb_delta_ab": g_ov.get("wb_delta_ab", [0.0, 0.0]),
+            "native_4k_roi_used": native_4k_roi_used,
+            "grain_last_applied": grain_last_enabled,
+            "base_stem_cache_hit": False,
+            "final_segment_cache_hit": False,
+        })
     resources.close()
+
+    vfx_report_path = tmp_dir / "vfx_body_report.json"
+    vfx_report_path.write_text(json.dumps({
+        "version": str(meta.get("version") or ""),
+        "shots": vfx_body_rows,
+    }, indent=2), encoding="utf-8")
 
     concat_segments(
         cache, entries, Path(silent_mp4), width=w, height=h, fps=fps,
@@ -1064,6 +1405,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         **({"design_tokens": str(tmp_dir / "design_tokens.json"),
             "editorial_overlay_report": str(diagnostics_path)} if "tokens" in design else {}),
         "camera_transition_report": str(cam_report_path),
+        "vfx_body_report": str(vfx_report_path),
         "composition": str(comp_abs),
         "output_mp4": str(out_mp4),
         "resolution": f"{w}x{h}",

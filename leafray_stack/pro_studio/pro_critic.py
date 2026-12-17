@@ -237,6 +237,77 @@ def check_causal_stage_order(
     return []
 
 
+WIDGET_OVERLAY_TYPES = frozenset({
+    "kinetic_title", "glass_card", "emphasis_card", "infographic_panel", "chapter_badge",
+    "lower_third", "vector_math_diagram", "anatomy_reveal", "teardown_cutaway",
+    "subject_callout", "custom_svg_diagram", "fascia_network", "lip_sync_overlay",
+    "lottie_animation", "threejs_3d_object",
+})
+
+
+def _estimate_layer_area_fraction(layer: dict[str, Any], w: int, h: int) -> float:
+    c = layer.get("content") or {}
+    box = c.get("editorial_box")
+    if isinstance(box, (list, tuple)) and len(box) == 4:
+        return max(0.0, (float(box[2]) - float(box[0])) * (float(box[3]) - float(box[1])))
+    ltype = str(layer.get("type") or "")
+    if ltype == "chapter_badge":
+        return 0.045
+    if ltype == "subject_callout":
+        return 0.055
+    if ltype == "lottie_animation":
+        sz = float(c.get("size_px", 150))
+        return (sz * sz) / max(1.0, float(w * h))
+    w_px = float(c.get("width_px", 460))
+    est_h = 260.0 if ltype in ("infographic_panel", "vector_math_diagram", "anatomy_reveal", "teardown_cutaway") else 170.0
+    return min(0.24, (w_px * est_h) / max(1.0, float(w * h)))
+
+
+def check_overlay_clutter_caps(comp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Enforce hard frame-budget (<= 25% area) and <= 1 widget on shots < 3.0s."""
+    issues: list[dict[str, Any]] = []
+    meta = comp.get("meta") or {}
+    w = int(meta.get("width") or 1920)
+    h = int(meta.get("height") or 1080)
+    shots = (comp.get("timeline") or {}).get("shots", [])
+    layers = (comp.get("motion_graphics") or {}).get("layers", [])
+    non_end = [
+        l for l in layers
+        if str(l.get("type") or "") in WIDGET_OVERLAY_TYPES and str(l.get("type") or "") != "end_card"
+    ]
+    sample_ts = sorted({float(l.get("start_s", 0.0)) + 0.05 for l in non_end} | {
+        0.5 * (float(l.get("start_s", 0.0)) + float(l.get("end_s", 0.0))) for l in non_end
+    })
+    for ts in sample_ts:
+        active_lyrs = [l for l in non_end if float(l.get("start_s", 0.0)) <= ts <= float(l.get("end_s", 0.0))]
+        area = sum(_estimate_layer_area_fraction(l, w, h) for l in active_lyrs)
+        if area > 0.25 + 1e-4:
+            issues.append({
+                "check": "overlay_area_budget_exceeded",
+                "time_s": round(ts, 2),
+                "severity": "fail",
+                "detail": f"Active non-end-card overlays occupy {area * 100:.1f}% (> 25.0% cap) at t={ts:.2f}s.",
+            })
+            break
+    for sh in shots:
+        sdur = float(sh.get("timeline_end_s", 0.0)) - float(sh.get("timeline_start_s", 0.0))
+        if 0.1 < sdur < 3.0:
+            s0 = float(sh["timeline_start_s"]) + 0.05
+            s1 = float(sh["timeline_end_s"]) - 0.05
+            active_w = [
+                l for l in non_end
+                if min(float(l.get("end_s", 0.0)), s1) - max(float(l.get("start_s", 0.0)), s0) > 0.10
+            ]
+            if len(active_w) > 1:
+                issues.append({
+                    "check": "short_shot_widget_cap",
+                    "time_s": round(float(sh["timeline_start_s"]), 2),
+                    "severity": "fail",
+                    "detail": f"Shot '{sh.get('id')}' ({sdur:.2f}s < 3.0s) has {len(active_w)} graphic widgets (max 1).",
+                })
+    return issues
+
+
 def validate_revision_candidate(
     initial_comp: dict[str, Any],
     revised_comp: dict[str, Any],
@@ -254,7 +325,10 @@ def validate_revision_candidate(
     causal_init = check_causal_stage_order(initial_comp, analyses=analyses, user_prompt=user_prompt)
 
     causal_regressed = bool(causal_rev) and (len(causal_rev) >= len(causal_init))
-    hard_issues = title_issues + bleed_issues + contrast_issues + editorial_overlay_issues(revised_comp) + (causal_rev if causal_regressed else [])
+    hard_issues = (
+        title_issues + bleed_issues + contrast_issues + editorial_overlay_issues(revised_comp)
+        + check_overlay_clutter_caps(revised_comp) + (causal_rev if causal_regressed else [])
+    )
     reasons = [it["detail"] for it in hard_issues]
     return {
         "accepted": len(hard_issues) == 0,
@@ -484,6 +558,7 @@ def _check_layer_overlaps(comp: dict[str, Any]) -> list[dict[str, Any]]:
     issues.extend(check_overlay_shot_bounds(comp))
     issues.extend(check_wcag_aa_contrast(comp))
     issues.extend(editorial_overlay_issues(comp))
+    issues.extend(check_overlay_clutter_caps(comp))
     return issues
 
 

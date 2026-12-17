@@ -133,7 +133,7 @@
               "speed_profile": {
                 "type": "object",
                 "properties": {
-                  "mode": { "type": "string", "enum": ["constant", "ramp_slow_center", "ramp_punch_in", "ease_decel", "ramp_action_effort"] },
+                  "mode": { "type": "string", "enum": ["constant", "ramp_slow_center", "ramp_punch_in", "ease_decel", "ramp_action_effort", "ramp_climax_slowmo"] },
                   "min_speed": { "type": "number" },
                   "max_speed": { "type": "number" }
                 }
@@ -233,6 +233,18 @@
                   "shockwave_at_local_s": { "type": "number" },
                   "chromatic_aberration_px": { "type": "number" },
                   "local_contrast": { "type": "number" }
+                }
+              },
+              "body_fx": {
+                "type": "object",
+                "properties": {
+                  "primary": { "type": "string", "enum": ["none", "key_light_rim_wrap", "ghost_motion_trail", "contour_outline", "subject_spotlight", "joint_callout_leader", "freeze_cutout_pop"] },
+                  "atmospheric": { "type": "string", "enum": ["none", "atmospheric_particles", "volumetric_shafts", "anamorphic_streak"] },
+                  "pose_peak_window_s": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                  "peak_t_local_s": { "type": "number" },
+                  "callout_joint": { "type": "string" },
+                  "stat_text": { "type": "string" },
+                  "label": { "type": "string" }
                 }
               },
               "grade_override": { "type": "object" },
@@ -372,6 +384,9 @@
       "properties": {
         "preset": { "type": "string" },
         "auto_exposure_wb": { "type": "number" },
+        "exposure_gain": { "type": "number" },
+        "wb_delta_ab": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+        "wb_anchor_shot_id": { "type": "string" },
         "lut_path": { "type": "string" },
         "lut_intensity": { "type": "number" },
         "exposure_ev": { "type": "number" },

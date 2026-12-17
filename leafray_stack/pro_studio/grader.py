@@ -10,10 +10,93 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional, Sequence
 
 import cv2
 import numpy as np
+
+
+def measure_neutral_lab(bgr_u8: np.ndarray) -> dict[str, float]:
+    """Measure median CIE LAB L* [0..100] and neutral a*/b* [-128..127], excluding skin & chroma outliers."""
+    h, w = bgr_u8.shape[:2]
+    tw, th = max(32, min(160, w // 6)), max(18, min(90, h // 6))
+    thumb = cv2.resize(bgr_u8, (tw, th), interpolation=cv2.INTER_AREA) if (w > tw or h > th) else bgr_u8
+    lab = cv2.cvtColor(thumb, cv2.COLOR_BGR2LAB).astype(np.float32)
+    l_100 = lab[:, :, 0] * (100.0 / 255.0)
+    a_s = lab[:, :, 1] - 128.0
+    b_s = lab[:, :, 2] - 128.0
+    chroma = np.sqrt(a_s * a_s + b_s * b_s)
+
+    ycrcb = cv2.cvtColor(thumb, cv2.COLOR_BGR2YCrCb)
+    skin = (ycrcb[:, :, 0] > 35) & (ycrcb[:, :, 0] < 245) & (ycrcb[:, :, 1] >= 133) & (ycrcb[:, :, 1] <= 176) & (ycrcb[:, :, 2] >= 77) & (ycrcb[:, :, 2] <= 127)
+    mid_mask = (l_100 >= 8.0) & (l_100 <= 92.0)
+    neutral_mask = mid_mask & (chroma <= 28.0) & (~skin)
+
+    n_px = max(1, thumb.shape[0] * thumb.shape[1])
+    use_mask = neutral_mask if int(np.sum(neutral_mask)) >= max(16, int(0.05 * n_px)) else mid_mask
+    if not np.any(use_mask):
+        use_mask = np.ones((thumb.shape[0], thumb.shape[1]), dtype=bool)
+    l_vals = l_100[mid_mask] if np.any(mid_mask) else l_100.ravel()
+    return {
+        "l_med": round(float(np.median(l_vals)), 3),
+        "a_med": round(float(np.median(a_s[use_mask])), 3),
+        "b_med": round(float(np.median(b_s[use_mask])), 3),
+        "neutral_frac": round(float(np.sum(neutral_mask)) / n_px, 4),
+    }
+
+
+def select_sequence_wb_anchor(shot_stats: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Select cleanest climax/reveal shot as WB/exposure anchor, falling back to sequence median."""
+    if not shot_stats:
+        return {"anchor_shot_id": "sequence_median", "l_med": 45.0, "a_med": 0.0, "b_med": 0.0}
+    clean = [
+        s for s in shot_stats
+        if float(s.get("clipped_mean", 0.0)) < 0.08 and 22.0 <= float(s.get("l_med", 45.0)) <= 76.0
+    ]
+    preferred = [
+        s for s in clean
+        if any(k in str(s.get("role") or "").lower() for k in ("climax", "reveal", "hero", "final"))
+    ]
+    pool = preferred or clean
+    if pool:
+        best = max(pool, key=lambda s: float(s.get("sharp_med", 0.0)))
+        return {
+            "anchor_shot_id": str(best.get("shot_id") or "anchor"),
+            "l_med": float(best.get("l_med", 45.0)),
+            "a_med": float(best.get("a_med", 0.0)),
+            "b_med": float(best.get("b_med", 0.0)),
+        }
+    return {
+        "anchor_shot_id": "sequence_median",
+        "l_med": round(float(np.median([float(s.get("l_med", 45.0)) for s in shot_stats])), 3),
+        "a_med": round(float(np.median([float(s.get("a_med", 0.0)) for s in shot_stats])), 3),
+        "b_med": round(float(np.median([float(s.get("b_med", 0.0)) for s in shot_stats])), 3),
+    }
+
+
+def compute_shot_lab_correction(
+    shot_lab: dict[str, float],
+    anchor: dict[str, Any],
+    *,
+    is_moody: bool = False,
+) -> dict[str, Any]:
+    """Compute bounded pre-LUT exposure_gain [0.85, 1.18] and wb_delta_ab [-8.0, +8.0]."""
+    shot_l = max(12.0, float(shot_lab.get("l_med", 45.0)))
+    anch_l = max(12.0, float(anchor.get("l_med", 45.0)))
+    raw_gain = anch_l / shot_l
+    gain = float(max(0.85, min(1.18, raw_gain)))
+    if (is_moody or shot_l < 28.0) and gain > 1.0:
+        # Preserve intentionally dark/moody shadow mood without washing out
+        gain = 1.0 + (gain - 1.0) * 0.45
+    gain = float(max(0.85, min(1.18, gain)))
+
+    da = float(max(-8.0, min(8.0, float(anchor.get("a_med", 0.0)) - float(shot_lab.get("a_med", 0.0)))))
+    db = float(max(-8.0, min(8.0, float(anchor.get("b_med", 0.0)) - float(shot_lab.get("b_med", 0.0)))))
+    return {
+        "wb_anchor_shot_id": str(anchor.get("anchor_shot_id") or "sequence_median"),
+        "exposure_gain": round(gain, 4),
+        "wb_delta_ab": [round(da, 3), round(db, 3)],
+    }
 
 
 def _load_cube_lut(path: Path) -> Optional[tuple[np.ndarray, int]]:
@@ -143,17 +226,35 @@ class CinematicGrader:
         mask_s = cv2.GaussianBlur(mask_s, (7, 7), 0)
         return cv2.resize(mask_s, (w, h), interpolation=cv2.INTER_LINEAR)
 
-    def grade_frame(self, bgr_u8: np.ndarray, override: Optional[dict] = None, frame_idx: int = 0) -> np.ndarray:
+    def grade_frame(
+        self,
+        bgr_u8: np.ndarray,
+        override: Optional[dict] = None,
+        frame_idx: int = 0,
+        *,
+        defer_finishing_pass: bool = False,
+    ) -> np.ndarray:
         cfg = self.cfg if not override else {**self.cfg, **override}
         h, w = bgr_u8.shape[:2]
 
-        # 0. Optional conservative auto-exposure & white-balance pre-correction (thumbnail stats)
+        # 0a. Pre-LUT shot-to-shot CIE LAB WB normalization (bounded [-8, +8] LAB units)
+        wb_delta = cfg.get("wb_delta_ab") or (0.0, 0.0)
+        da = float(max(-8.0, min(8.0, wb_delta[0]))) if len(wb_delta) >= 2 else 0.0
+        db = float(max(-8.0, min(8.0, wb_delta[1]))) if len(wb_delta) >= 2 else 0.0
+        work_bgr = bgr_u8
+        if abs(da) > 0.25 or abs(db) > 0.25:
+            lab = cv2.cvtColor(bgr_u8, cv2.COLOR_BGR2LAB).astype(np.int16)
+            lab[:, :, 1] = np.clip(lab[:, :, 1] + int(round(da)), 0, 255)
+            lab[:, :, 2] = np.clip(lab[:, :, 2] + int(round(db)), 0, 255)
+            work_bgr = cv2.cvtColor(lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+        # 0b. Optional conservative auto-exposure & white-balance pre-correction (thumbnail stats)
         auto_str = float(cfg.get("auto_exposure_wb", 0.0))
         gains_bgr = np.ones(3, dtype=np.float32)
         auto_gamma = 1.0
         if auto_str > 0.01:
             tw, th = max(32, min(160, w // 8)), max(18, min(90, h // 8))
-            thumb = cv2.resize(bgr_u8, (tw, th), interpolation=cv2.INTER_AREA).astype(np.float32) * (1.0 / 255.0)
+            thumb = cv2.resize(work_bgr, (tw, th), interpolation=cv2.INTER_AREA).astype(np.float32) * (1.0 / 255.0)
             luma0 = 0.0722 * thumb[:, :, 0] + 0.7152 * thumb[:, :, 1] + 0.2126 * thumb[:, :, 2]
             mid = (luma0 > 0.15) & (luma0 < 0.85)
             if np.any(mid):
@@ -164,7 +265,8 @@ class CinematicGrader:
             if 0.05 < med < 0.82:
                 auto_gamma = 1.0 + (float(np.clip(math.log(0.42) / math.log(max(med, 0.05)), 0.72, 1.38)) - 1.0) * auto_str
 
-        # 1-5: Bake Auto-WB + Auto-Gamma + EV + Temp/Tint + Rolloff + Lift/Gamma/Gain + S-Curve into 256x3 BGR LUT (2.8ms!)
+        # 1-5: Bake ExposureGain + Auto-WB + Auto-Gamma + EV + Temp/Tint + Rolloff + Lift/Gamma/Gain + S-Curve into 256x3 BGR LUT
+        exp_gain = float(max(0.85, min(1.18, cfg.get("exposure_gain", 1.0))))
         ev = float(cfg.get("exposure_ev", 0.0))
         temp = float(cfg.get("temperature", 0.0))
         tint = float(cfg.get("tint", 0.0))
@@ -174,7 +276,7 @@ class CinematicGrader:
         gain_c = np.array(cfg.get("gain_rgb", [1.0, 1.0, 1.0]), dtype=np.float32)[::-1]
         contrast = float(cfg.get("contrast", 1.0))
 
-        ev_mul = 2.0 ** ev
+        ev_mul = (2.0 ** ev) * exp_gain
         # Temp warms Red & cools Blue; in BGR index 0=B, 1=G, 2=R
         temp_bgr = np.array([
             ev_mul * gains_bgr[0] * (1.0 - 0.14 * temp + 0.05 * tint),
@@ -202,7 +304,7 @@ class CinematicGrader:
                 c_curve = c_curve * (1.0 - toe) + toe * 0.35
 
         lut_u8 = np.clip(c_curve * 255.0 + 0.5, 0, 255).astype(np.uint8).reshape((1, 256, 3))
-        out = cv2.LUT(bgr_u8, lut_u8)
+        out = cv2.LUT(work_bgr, lut_u8)
 
         # 6. Saturation via 3x3 luminance-preserving AVX2 matrix transform (9.7ms!)
         sat = float(cfg.get("saturation", 1.0))
@@ -224,10 +326,20 @@ class CinematicGrader:
         # 7. Skin-tone protection (only when skin exists; preserves natural chromaticity while keeping graded luma)
         skin_prot = float(cfg.get("skin_tone_protection", 0.0))
         if skin_prot > 0.01:
-            smask = self._skin_mask(bgr_u8)
+            smask = self._skin_mask(work_bgr)
             if smask is not None:
                 smask *= skin_prot
-                out = cv2.blendLinear(bgr_u8, out, smask, 1.0 - smask)
+                out = cv2.blendLinear(work_bgr, out, smask, 1.0 - smask)
+
+        if defer_finishing_pass:
+            return out
+        return self.finish_frame(out, override=override, frame_idx=frame_idx)
+
+    def finish_frame(self, bgr_u8: np.ndarray, override: Optional[dict] = None, frame_idx: int = 0) -> np.ndarray:
+        """Apply optical finishing pass (halation, vignette, 35mm film grain) post-composite."""
+        cfg = self.cfg if not override else {**self.cfg, **override}
+        h, w = bgr_u8.shape[:2]
+        out = bgr_u8
 
         # 8. Anamorphic Warm Halation on bright speculars (quarter-res blur + C++ saturate add)
         halation = float(cfg.get("halation_strength", 0.0))

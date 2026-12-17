@@ -30,6 +30,10 @@ from leafray_stack.autonomous.local_inference import (
 )
 from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, studio_python_command
 
+from .body_vfx import (
+    enforce_body_fx_cap,
+    select_peak_action_window,
+)
 from .camera_rig import (
     build_camera_transition_report,
     configure_camera_rig,
@@ -42,6 +46,7 @@ from .creative_knowledge import (
     summarize_capabilities_for_director,
 )
 from .editorial_graphics import copy_glossary, design_tokens, enforce_copy, schedule_kinetic_layers, validate_copy
+from .grader import compute_shot_lab_correction, select_sequence_wb_anchor
 from .math_motion import build_parametric_svg_spec
 from .narrative_editor import (
     build_timeline_captions,
@@ -705,6 +710,68 @@ def _enforce_graphics_discipline(
     return [l for l in filtered if str(l.get("id")) not in drop_fg]
 
 
+def _enforce_short_shot_widget_cap(
+    layers_out: list[dict[str, Any]],
+    shots_out: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Enforce max 1 graphic widget on shots < 3.0s."""
+    from .pro_critic import WIDGET_OVERLAY_TYPES
+
+    keep = list(layers_out)
+    for sh in shots_out:
+        sdur = float(sh["timeline_end_s"]) - float(sh["timeline_start_s"])
+        if sdur >= 3.0 or sdur <= 0.1:
+            continue
+        s0 = float(sh["timeline_start_s"]) + 0.05
+        s1 = float(sh["timeline_end_s"]) - 0.05
+        active_w = [
+            l for l in keep
+            if str(l.get("type") or "") in WIDGET_OVERLAY_TYPES
+            and str(l.get("type") or "") != "end_card"
+            and min(float(l.get("end_s", 0.0)), s1) - max(float(l.get("start_s", 0.0)), s0) > 0.10
+        ]
+        if len(active_w) > 1:
+            prio = {"monumental_behind": 4, "kinetic_title": 3, "subject_callout": 2, "glass_card": 1}
+            active_w.sort(key=lambda l: (-prio.get(str(l.get("type")), 0), float(l.get("start_s", 0.0))))
+            drop_ids = {str(l.get("id")) for l in active_w[1:]}
+            keep = [l for l in keep if str(l.get("id")) not in drop_ids]
+    return keep
+
+
+def _write_vfx_body_report(path: Path, comp: dict[str, Any], render_metrics: Optional[dict[str, Any]] = None) -> None:
+    src_report = (render_metrics or {}).get("vfx_body_report")
+    if src_report and Path(src_report).is_file():
+        data = json.loads(Path(src_report).read_text(encoding="utf-8"))
+    else:
+        shots = (comp.get("timeline") or {}).get("shots", [])
+        data = {
+            "version": str((comp.get("meta") or {}).get("version") or ""),
+            "shots": [
+                {
+                    "shot_id": str(sh.get("id") or ""),
+                    "pose_peak_window_s": (sh.get("body_fx") or {}).get("pose_peak_window_s"),
+                    "body_fx_primary": (sh.get("body_fx") or {}).get("primary", "none"),
+                    "body_fx_atmospheric": (sh.get("body_fx") or {}).get("atmospheric", "none"),
+                    "matte_provider": "pending_render",
+                    "matte_confidence": None,
+                    "matte_temporal_iou": None,
+                    "matte_fallback_reason": None,
+                    "wb_anchor_shot_id": (sh.get("grade_override") or {}).get("wb_anchor_shot_id"),
+                    "exposure_gain": (sh.get("grade_override") or {}).get("exposure_gain", 1.0),
+                    "wb_delta_ab": (sh.get("grade_override") or {}).get("wb_delta_ab", [0.0, 0.0]),
+                    "native_4k_roi_used": bool((sh.get("camera") or {}).get("source_width", 0) > (comp.get("meta") or {}).get("width", 1920) and (sh.get("camera") or {}).get("effective_max_zoom", 1.0) > 1.15),
+                    "grain_last_applied": float((comp.get("color_grading") or {}).get("film_grain", 0.0)) > 0.001,
+                    "base_stem_cache_hit": False,
+                    "final_segment_cache_hit": False,
+                }
+                for sh in shots
+            ],
+        }
+    staging = path.with_suffix(".tmp")
+    staging.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    staging.replace(path)
+
+
 def _shortlist_moments(analyses, brief, width, height, template_id=""):
     atmospheric = template_id in {"cinematic", "documentary", "atmospheric"} or bool(
         re.search(r"\b(ambient|atmospheric|meditative)\b", brief, re.I)
@@ -1173,6 +1240,124 @@ def _compile_blueprint_to_composition(
             shots_out[idx_s].setdefault("camera", {})["scale_through_enter"] = True
     total_dur = _recompute_shot_timeline(shots_out)
 
+    # Phase 3a: Shot-to-shot CIE LAB WB/exposure anchor + Peak Action Window + Restrained Body FX + Climax Slowmo
+    shot_lab_rows: list[dict[str, Any]] = []
+    for sh in shots_out:
+        s_src = by_path.get(sh["source_path"])
+        ls = dict(getattr(s_src, "lab_stats", None) or {})
+        l_med = float(ls.get("l_med", (getattr(s_src, "mean_luma", 0.45) if s_src else 0.45) * 100.0))
+        warmth = float(getattr(s_src, "warmth_rb", 0.0) if s_src else 0.0)
+        shot_lab_rows.append({
+            "shot_id": sh["id"],
+            "role": sh.get("role", ""),
+            "l_med": l_med,
+            "a_med": float(ls.get("a_med", warmth * 6.0)),
+            "b_med": float(ls.get("b_med", warmth * 12.0)),
+            "sharp_med": float(ls.get("sharp_med", 100.0)),
+            "clipped_mean": float(ls.get("clipped_mean", 0.0)),
+        })
+    wb_anchor = select_sequence_wb_anchor(shot_lab_rows)
+
+    vfx_cfg = bp["vfx"]
+    atmo_pref = (
+        "atmospheric_particles" if float(vfx_cfg.get("atmospheric_particles", 0.0)) > 0.01
+        else ("volumetric_shafts" if float(vfx_cfg.get("volumetric_shafts", 0.0)) > 0.01
+              else ("anamorphic_streak" if float(vfx_cfg.get("anamorphic_streak", 0.0)) > 0.01 else "none"))
+    )
+    peak_windows_by_shot: dict[str, dict[str, Any]] = {}
+    for idx_s, sh in enumerate(shots_out):
+        s_src = by_path.get(sh["source_path"])
+        s_in = float(sh["source_in_s"])
+        s_out = float(sh["source_out_s"])
+        tl_dur = max(0.5, float(sh["timeline_end_s"]) - float(sh["timeline_start_s"]))
+        # Apply bounded pre-LUT WB/exposure matching while preserving moody dark shots
+        is_moody = bool(s_src and s_src.mean_luma < 0.30)
+        lab_corr = compute_shot_lab_correction(shot_lab_rows[idx_s], wb_anchor, is_moody=is_moody)
+        g_ov = dict(sh.get("grade_override") or {})
+        g_ov.update(lab_corr)
+        sh["grade_override"] = g_ov
+
+        # Peak action window from pose velocity curve (avoiding late trailing frames)
+        vel_curve = list(getattr(s_src, "pose_velocity_curve", None) or [])
+        sub_curve = [
+            {**pt, "t": round(float(pt["t"]) - s_in, 3)}
+            for pt in vel_curve
+            if s_in <= float(pt.get("t", -1.0)) <= s_out
+        ]
+        peak_win = select_peak_action_window(sub_curve, s_out - s_in) if sub_curve else (
+            {
+                "start_s": round(max(0.0, float((s_src.pose_peak_window or {}).get("start_s", s_in + tl_dur * 0.2)) - s_in), 3),
+                "end_s": round(min(tl_dur, max(0.8, float((s_src.pose_peak_window or {}).get("end_s", s_in + tl_dur * 0.7)) - s_in)), 3),
+                "peak_t_s": round(max(0.1, min(tl_dur - 0.1, float((s_src.pose_peak_window or {}).get("peak_t_s", s_in + tl_dur * 0.45)) - s_in)), 3),
+                "peak_velocity": float((s_src.pose_peak_window or {}).get("peak_velocity", 0.0)),
+            }
+            if (s_src and getattr(s_src, "pose_peak_window", None))
+            else select_peak_action_window([], tl_dur)
+        )
+        peak_windows_by_shot[sh["id"]] = peak_win
+
+        # Lock shockwaves / impact beats onto the peak action timestamp
+        peak_t_local = float(peak_win.get("peak_t_s", tl_dur * 0.45))
+        if (sh.get("vfx_effects") or {}).get("shockwave_at_local_s") is not None:
+            sh["vfx_effects"]["shockwave_at_local_s"] = round(peak_t_local, 3)
+        if (sh.get("camera") or {}).get("impact_times_local_s"):
+            sh["camera"]["impact_times_local_s"] = [round(peak_t_local, 3)]
+        if (sh.get("camera") or {}).get("punch_in_on_flow"):
+            sh["camera"]["peak_punch_progress"] = round(max(0.15, min(0.85, peak_t_local / max(0.2, tl_dur))), 3)
+
+        # Climax 1.0x -> 0.45x -> 1.0x slowmo ramp gated on FPS >= 24 and low motion blur
+        role_l = str(sh.get("role") or "").lower()
+        src_fps = float(getattr(s_src, "fps", 24.0) or 24.0)
+        flow_handheld = bool((getattr(s_src, "optical_flow_summary", None) or {}).get("handheld_strong"))
+        sharp_ok = float(shot_lab_rows[idx_s]["sharp_med"]) >= 35.0
+        if (any(k in role_l for k in ("climax", "lockout", "peak")) and not is_dialogue
+                and src_fps >= 24.0 and sharp_ok and not flow_handheld):
+            sh["speed_profile"] = {"mode": "ramp_climax_slowmo", "min_speed": 0.45, "max_speed": 1.0}
+
+        # Restrained body FX (max 1 primary + 1 atmospheric per shot)
+        has_human = bool(s_src and s_src.human_fraction >= 0.25) or bool(vfx_cfg.get("enable_segmentation")) or bool(vfx_cfg.get("enable_pose_tracking"))
+        if has_human and (bp["production_type"] == "vfx_cinematic" or is_fitness_action):
+            if any(k in role_l for k in ("climax", "lockout", "peak")):
+                cand_primary = "ghost_motion_trail" if float(peak_win.get("peak_velocity", 0.0)) > 0.45 else "key_light_rim_wrap"
+            elif any(k in role_l for k in ("drive", "process", "squat")):
+                cand_primary = "subject_spotlight"
+            elif any(k in role_l for k in ("reveal", "hero", "finish")):
+                cand_primary = "contour_outline"
+            else:
+                cand_primary = "key_light_rim_wrap" if idx_s % 2 == 0 else "none"
+            pri_fx, atm_fx = enforce_body_fx_cap(cand_primary, atmo_pref)
+            act_joint = str((sub_curve[0].get("active_joint") if sub_curve else "right_wrist") or "right_wrist")
+            sh["body_fx"] = {
+                "primary": pri_fx,
+                "atmospheric": atm_fx,
+                "pose_peak_window_s": [
+                    round(float(sh["timeline_start_s"]) + float(peak_win["start_s"]), 3),
+                    round(float(sh["timeline_start_s"]) + float(peak_win["end_s"]), 3),
+                ],
+                "peak_t_local_s": round(peak_t_local, 3),
+                "callout_joint": act_joint,
+                "stat_text": f"{round(float(peak_win.get('peak_velocity', 0.0)) * 100, 1)} U/S",
+                "label": role_l.upper()[:16] or "PEAK VELOCITY",
+            }
+        else:
+            pri_fx, atm_fx = enforce_body_fx_cap("none", atmo_pref if float(vfx_cfg.get("volumetric_shafts", 0.0)) > 0.01 else "none")
+            sh["body_fx"] = {
+                "primary": pri_fx,
+                "atmospheric": atm_fx,
+                "pose_peak_window_s": [round(float(sh["timeline_start_s"]), 3), round(float(sh["timeline_end_s"]), 3)],
+                "peak_t_local_s": round(peak_t_local, 3),
+            }
+
+    pal = dict(bp["palette"])
+    primary_bg = pal.get("primary", "#0c0a09")
+    if _hex_luma(pal.get("ink", "")) < 0.70 or wcag_contrast_ratio(pal.get("ink", "#000000"), primary_bg) < 4.5:
+        pal["ink"] = "#f7f2ea"
+    if _hex_luma(pal.get("accent", "")) < 0.35 or wcag_contrast_ratio(pal.get("accent", "#000000"), primary_bg) < 3.0:
+        pal["accent"] = "#e0a964"
+    family = " ".join(str(bp.get(key, "")) for key in ("production_type", "niche", "art_style"))
+    tokens = design_tokens(pal, family, bp["display_font"], bp.get("motion_ease", "softLand"),
+                           template_id=template_id)
+
     # Build graphics layers
     layers_out: list[dict[str, Any]] = []
     vfx_cfg = bp["vfx"]
@@ -1232,17 +1417,27 @@ def _compile_blueprint_to_composition(
                 "bottom_pad_px": 250,
             }
         elif gtype == "subject_callout":
+            owner = _find_best_owning_shot(g_start, g_end, shots_out)
+            if owner is not None:
+                pw = peak_windows_by_shot.get(owner["id"])
+                if pw:
+                    sh_s = float(owner["timeline_start_s"])
+                    sh_e = float(owner["timeline_end_s"])
+                    g_start = max(sh_s + 0.15, min(sh_e - 0.85, sh_s + float(pw["start_s"])))
+                    g_end = min(sh_e - 0.15, max(g_start + 0.65, sh_s + float(pw["end_s"])))
             content = {
                 "track_mode": "object" if vfx_cfg["enable_object_tracking"] and not vfx_cfg["enable_pose_tracking"] else "pose",
-                "joint": "right_wrist",
+                "joint": (owner.get("body_fx") or {}).get("callout_joint", "right_wrist") if owner else "right_wrist",
                 "label": _clean_copy(g["kicker"] or g["headline"]),
                 "static_value": _clean_metric(g.get("metric", ""), "LOCKED"),
+                "tokens": tokens,
             }
         elif gtype == "chapter_badge":
             content = {
                 "align": "top_left" if "left" in zone else "top_right",
                 "code": _clean_metric(g.get("metric", ""), f"{idx + 1:02d}"),
                 "label": _clean_copy(g["headline"] or g["kicker"]),
+                "tokens": tokens,
             }
         elif gtype == "emphasis_card":
             content = {
@@ -1271,6 +1466,7 @@ def _compile_blueprint_to_composition(
                 "right_px": 84,
                 "top_px": 110,
                 "width_px": 465,
+                "tokens": tokens,
             }
         elif gtype == "threejs_shader":
             content = {"intensity": 0.42, "show_rings": False, "style": "kinetic_grid" if bp["production_type"] == "vfx_cinematic" else "warm_sweep"}
@@ -1279,7 +1475,7 @@ def _compile_blueprint_to_composition(
         elif gtype == "webgl_fluid":
             content = {"intensity": 0.28, "secondary_color": bp["palette"].get("secondary", "#1e3a5f")}
         elif gtype == "quarks_vfx":
-            content = {"emitter": "cone" if bp["production_type"] == "vfx_cinematic" else "sphere", "rate": 36, "x_norm": 0.5, "y_norm": 0.62, "color": bp["palette"].get("accent", "#e0a964")}
+            content = {"emitter": "cone" if bp["production_type"] == "vfx_cinematic" else "sphere", "rate": 36, "x_norm": 0.5, "y_norm": 0.62, "color": tokens["accent"], "tokens": tokens}
         elif gtype == "spark_splat":
             content = {"color": bp["palette"].get("accent", "#e0a964")}
         elif gtype in ("anatomy_reveal", "teardown_cutaway"):
@@ -1301,6 +1497,7 @@ def _compile_blueprint_to_composition(
                 kicker=_clean_copy(g["kicker"]) or "VECTOR ANALYSIS",
                 caption=_clean_copy(g["subtext"]),
                 points=pts,
+                tokens=tokens,
             )
             content["right_px" if "left" not in zone else "left_px"] = 84
             content["top_px" if "bottom" not in zone else "bottom_px"] = 115
@@ -1350,7 +1547,7 @@ def _compile_blueprint_to_composition(
             "start_s": 0.25,
             "end_s": max(0.8, total_dur - 0.3),
             "z_layer": "ground_plane",
-            "content": {"label": _clean_copy(vfx_cfg["ground_label"]) or "KINETIC TRACK"},
+            "content": {"label": _clean_copy(vfx_cfg["ground_label"]) or "KINETIC TRACK", "tokens": tokens},
         })
 
     # Map synchronized Whisper word-level captions across edited timeline!
@@ -1518,20 +1715,11 @@ def _compile_blueprint_to_composition(
         del vfx_out["segmentation"]
 
     timestamped_decisions.sort(key=lambda d: d["time_s"])
-    pal = dict(bp["palette"])
-    primary_bg = pal.get("primary", "#0c0a09")
-    if _hex_luma(pal.get("ink", "")) < 0.70 or wcag_contrast_ratio(pal.get("ink", "#000000"), primary_bg) < 4.5:
-        pal["ink"] = "#f7f2ea"
-    if _hex_luma(pal.get("accent", "")) < 0.35 or wcag_contrast_ratio(pal.get("accent", "#000000"), primary_bg) < 3.0:
-        pal["accent"] = "#e0a964"
-
-    family = " ".join(str(bp.get(key, "")) for key in ("production_type", "niche", "art_style"))
-    tokens = design_tokens(pal, family, bp["display_font"], bp.get("motion_ease", "softLand"),
-                           template_id=template_id)
     glossary = copy_glossary(user_prompt)
     copy_issues = validate_copy(layers_out, glossary)
     enforce_copy(layers_out, glossary)
     layers_out = _enforce_graphics_discipline(layers_out, shots_out, total_dur, analyses)
+    layers_out = _enforce_short_shot_widget_cap(layers_out, shots_out)
     layers_out, timing_rejects = schedule_kinetic_layers(layers_out, shots_out, float(bp["fps"]))
 
     return {
@@ -1807,6 +1995,8 @@ def run_pro_studio_workflow(
     _write_clip_selection_report(selection_path, comp_v1, comp_v1)
     cam_report_path = work_dir / "camera_transition_report.json"
     _write_camera_transition_report(cam_report_path, comp_v1)
+    vfx_report_path = work_dir / "vfx_body_report.json"
+    _write_vfx_body_report(vfx_report_path, comp_v1)
     comp_v1_path = out_dir / f"{benchmark_id}_composition_v1.json"
     comp_v1_path.write_text(json.dumps(comp_v1, indent=2), encoding="utf-8")
 
@@ -1897,6 +2087,7 @@ def run_pro_studio_workflow(
 
     _write_clip_selection_report(selection_path, comp_v1, comp_v2)
     _write_camera_transition_report(cam_report_path, comp_v2)
+    _write_vfx_body_report(vfx_report_path, comp_v2, render_v2_metrics)
     total_wall_s = round(time.monotonic() - t_start, 2)
     report = {
         "benchmark_id": benchmark_id,
@@ -1905,6 +2096,7 @@ def run_pro_studio_workflow(
         "total_wall_seconds": total_wall_s,
         "clip_selection_report": str(selection_path),
         "camera_transition_report": str(cam_report_path),
+        "vfx_body_report": str(vfx_report_path),
         "source_analyses": [
             {
                 "alias": a.alias, "path": a.path, "duration_s": a.duration_s,

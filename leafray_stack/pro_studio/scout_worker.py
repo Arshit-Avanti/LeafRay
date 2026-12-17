@@ -14,7 +14,9 @@ from typing import Any, Optional
 from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg, resolve_ffprobe
 
 from .beat_grid import analyze_audio_beats
+from .body_vfx import select_peak_action_window
 from .camera_rig import OneEuroFilter2D, extract_salient_pivot, summarize_optical_flow
+from .grader import measure_neutral_lab
 from .lip_sync import extract_viseme_cues
 from .moment_selection import measure_frame
 from .narrative_editor import detect_clean_dialogue_windows
@@ -56,6 +58,9 @@ class SourceAnalysis:
     pivot_source: str = "salient"
     optical_flow_summary: dict[str, Any] = field(default_factory=dict)
     highlight_energy: dict[str, Any] = field(default_factory=dict)
+    pose_velocity_curve: list[dict[str, Any]] = field(default_factory=list)
+    pose_peak_window: dict[str, Any] = field(default_factory=dict)
+    lab_stats: dict[str, float] = field(default_factory=dict)
 
 
 def _probe_media(path: Path) -> dict[str, Any]:
@@ -212,6 +217,8 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
             pivot_filter = OneEuroFilter2D(min_cutoff=1.0, beta=0.02, d_cutoff=1.0)
             pivot_track: list[dict[str, Any]] = []
             pivot_counts: dict[str, int] = {}
+            pose_vel_curve: list[dict[str, Any]] = []
+            lab_samples: list[dict[str, float]] = []
             if pose_tr is not None:
                 pose_tr.reset_temporal()
                 best_vel = 0.0
@@ -222,6 +229,8 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                     continue
                 sh_small = max(32, min(568, round(320 * meta["height"] / max(1, meta["width"]))))
                 small = cv2.resize(frame, (320, sh_small), interpolation=cv2.INTER_AREA)
+                if len(samples) % 4 == 0:
+                    lab_samples.append(measure_neutral_lab(small))
                 gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
                 dt = float(ts - samples[-1]["t"]) if samples else frame_step
                 sample = measure_frame(gray, prior, float(ts), dt)
@@ -236,6 +245,16 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                         pose_peak_s, best_vel = float(ts), sample["pose"]
                     if pose.get("detected"):
                         joints = pose.get("joints") or {}
+                        j_norm = pose.get("joints_norm") or {}
+                        act_j = str(pose.get("active_joint") or "right_wrist")
+                        act_xy = j_norm.get(act_j) or (0.5, 0.45, 0.0)
+                        pose_vel_curve.append({
+                            "t": round(float(ts), 3),
+                            "v": round(float(pose.get("norm_velocity", 0.0)), 4),
+                            "accel": round(float(pose.get("norm_accel", 0.0)), 4),
+                            "active_joint": act_j,
+                            "joint_xy": [round(float(act_xy[0]), 4), round(float(act_xy[1]), 4)],
+                        })
                         rw = joints.get("right_wrist")
                         lw = joints.get("left_wrist")
                         if sample["pose"] > 45.0 and (rw or lw):
@@ -331,6 +350,16 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 "face" if face_xy is not None and pivot_counts.get("face", 0) >= 1
                 else (max(pivot_counts, key=lambda k: pivot_counts[k]) if pivot_counts else "salient")
             )
+            pose_peak_win = select_peak_action_window(pose_vel_curve, dur) if pose_vel_curve else {}
+            if pose_peak_win and pose_peak_win.get("peak_t_s") is not None:
+                pose_peak_s = float(pose_peak_win["peak_t_s"])
+            clip_lab = {
+                "l_med": round(float(np.median([s["l_med"] for s in lab_samples])) if lab_samples else mean_l * 100.0, 3),
+                "a_med": round(float(np.median([s["a_med"] for s in lab_samples])) if lab_samples else 0.0, 3),
+                "b_med": round(float(np.median([s["b_med"] for s in lab_samples])) if lab_samples else 0.0, 3),
+                "sharp_med": round(float(np.median([s["sharp"] for s in samples])) if samples else 0.0, 2),
+                "clipped_mean": round(float(np.mean([s["clipped"] for s in samples])) if samples else 0.0, 4),
+            }
             # rea-video structured cinematography breakdown
             cinema_meta = {
                 "shot_size": "medium_close_up" if face_xy else ("full_shot" if human_hits > 0 else "close_up"),
@@ -368,6 +397,9 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 pivot_source=dominant_pivot_src,
                 optical_flow_summary=flow_summary,
                 highlight_energy=hi_energy,
+                pose_velocity_curve=pose_vel_curve,
+                pose_peak_window=pose_peak_win,
+                lab_stats=clip_lab,
             ))
     finally:
         if pose_tr:

@@ -428,6 +428,7 @@ const LAYERS = ${JSON.stringify(layers)};
 const TRACK = ${JSON.stringify(trackingData || {})};
 const W = COMP.meta.width, H = COMP.meta.height;
 const PAL = COMP.design_system.palette;
+const TOKEN = COMP.design_system.tokens || {};
 const MAT = COMP.design_system.materials || {};
 
 const ease = {
@@ -597,7 +598,8 @@ if (threeLayers.length > 0) {
       grad.addColorStop(1, 'rgba(255,255,255,0)');
       pCtx.fillStyle = grad; pCtx.fillRect(0, 0, 64, 64);
       const pTex = new THREE.CanvasTexture(pCanvas);
-      const col = new THREE.Color(c.color || PAL.accent);
+      const tok = Object.assign({}, TOKEN, c.tokens || {});
+      const col = new THREE.Color(c.color || tok.accent || PAL.accent);
       const ps = new ParticleSystem({
         duration: Math.max(1.0, l.end_s - l.start_s),
         looping: true,
@@ -622,7 +624,8 @@ if (threeLayers.length > 0) {
     } else if (l.type === 'spark_splat' && SparkModule) {
       const spark = new SparkModule.SparkRenderer({ renderer });
       scene.add(spark);
-      const col = new THREE.Color(c.color || PAL.accent);
+      const tok = Object.assign({}, TOKEN, c.tokens || {});
+      const col = new THREE.Color(c.color || tok.accent || PAL.accent);
       const splatMesh = new SparkModule.SplatMesh({
         constructSplats: (splats) => {
           const N = 420;
@@ -765,25 +768,30 @@ const domLayers = LAYERS.map(layer => {
       </div>
     \`;
   } else if (layer.type === 'ground_telemetry') {
+    const gtTok = Object.assign({}, TOKEN, c.tokens || {});
+    const gtAccent = gtTok.accent || PAL.accent;
+    const gtInk = gtTok.surface_light || PAL.ink;
+    const gtSurface = gtTok.surface_dark || '#111318';
+    const gtStroke = Number(gtTok.stroke_px ?? 1) * 3;
     el.innerHTML = \`
-      <svg class="ground-plane" viewBox="0 0 1920 1080" preserveAspectRatio="none">
+      <svg class="ground-plane" viewBox="0 0 1920 1080" preserveAspectRatio="none" style="border-color:\${gtAccent};">
         <defs>
           <linearGradient id="laneGrad_\${esc(layer.id)}" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stop-color="\${PAL.accent}" stop-opacity="0.0"/>
-            <stop offset="25%" stop-color="\${PAL.accent}" stop-opacity="0.72"/>
-            <stop offset="75%" stop-color="\${PAL.accent}" stop-opacity="0.72"/>
-            <stop offset="100%" stop-color="\${PAL.accent}" stop-opacity="0.0"/>
+            <stop offset="0%" stop-color="\${gtAccent}" stop-opacity="0.0"/>
+            <stop offset="25%" stop-color="\${gtAccent}" stop-opacity="0.72"/>
+            <stop offset="75%" stop-color="\${gtAccent}" stop-opacity="0.72"/>
+            <stop offset="100%" stop-color="\${gtAccent}" stop-opacity="0.0"/>
           </linearGradient>
         </defs>
-        <rect x="60" y="90" width="1800" height="900" fill="rgba(10,16,22,0.16)" stroke="url(#laneGrad_\${esc(layer.id)})" stroke-width="4" />
-        <line x1="60" y1="540" x2="1860" y2="540" stroke="url(#laneGrad_\${esc(layer.id)})" stroke-width="3" stroke-dasharray="28 18" />
+        <rect x="60" y="90" width="1800" height="900" rx="\${Number(gtTok.radius_px ?? 16)}" fill="\${gtSurface}29" stroke="url(#laneGrad_\${esc(layer.id)})" stroke-width="\${gtStroke + 1}" />
+        <line x1="60" y1="540" x2="1860" y2="540" stroke="url(#laneGrad_\${esc(layer.id)})" stroke-width="\${gtStroke}" stroke-dasharray="28 18" />
         \${Array.from({length: 9}, (_, i) => {
           const x = 180 + i * 195;
-          return \`<line x1="\${x}" y1="120" x2="\${x}" y2="210" stroke="\${PAL.accent}" stroke-width="4" opacity="0.65"/>
-                  <line x1="\${x}" y1="870" x2="\${x}" y2="960" stroke="\${PAL.accent}" stroke-width="4" opacity="0.65"/>
-                  <text x="\${x}" y="275" fill="\${PAL.ink}" font-family="${typo.body_font}, ${scriptFallback}, sans-serif" font-size="38" font-weight="700" text-anchor="middle" opacity="0.72">0\${i+1}M</text>\`;
+          return \`<line x1="\${x}" y1="120" x2="\${x}" y2="210" stroke="\${gtAccent}" stroke-width="\${gtStroke + 1}" opacity="0.65"/>
+                  <line x1="\${x}" y1="870" x2="\${x}" y2="960" stroke="\${gtAccent}" stroke-width="\${gtStroke + 1}" opacity="0.65"/>
+                  <text x="\${x}" y="275" fill="\${gtInk}" font-family="\${gtTok.mono_font || '${typo.mono_font || 'JetBrains Mono'}'}, ${scriptFallback}, monospace" font-size="38" font-weight="700" text-anchor="middle" opacity="0.72">0\${i+1}M</text>\`;
         }).join('')}
-        <text x="960" y="760" fill="\${PAL.accent}" font-family="${typo.display_font}, ${scriptFallback}, sans-serif" font-size="135" letter-spacing="28" text-anchor="middle" opacity="0.82">\${esc(c.label || 'KINETIC VECTOR // TRACKING')}</text>
+        <text x="960" y="760" fill="\${gtAccent}" font-family="\${gtTok.display_font || '${typo.display_font}'}, ${scriptFallback}, sans-serif" font-size="135" letter-spacing="28" text-anchor="middle" opacity="0.82">\${esc(c.label || 'KINETIC VECTOR // TRACKING')}</text>
       </svg>
     \`;
   } else if (layer.type === 'subject_callout') {
@@ -793,9 +801,9 @@ const domLayers = LAYERS.map(layer => {
           <circle class="c-ring" cx="0" cy="0" r="14" fill="none" stroke="\${PAL.accent}" stroke-width="2.5" />
           <circle class="c-dot" cx="0" cy="0" r="4" fill="\${PAL.accent}" />
           <polyline class="c-line" points="0,0 -70,-52 -285,-52" fill="none" stroke="\${PAL.accent}" stroke-width="2" />
-          <rect x="-310" y="-104" width="256" height="48" rx="6" fill="rgba(10,14,20,0.82)" stroke="rgba(255,205,112,0.48)" stroke-width="1.2" />
+          <rect x="-310" y="-104" width="256" height="48" rx="6" fill="var(--surface-dark)" fill-opacity="0.86" stroke="\${PAL.accent}" stroke-opacity="0.52" stroke-width="${Number(token.stroke_px ?? 1) * 1.2}" />
           <text class="c-title" x="-294" y="-82" fill="\${PAL.accent}" font-family="${typo.body_font}, ${scriptFallback}, sans-serif" font-size="13" font-weight="700" letter-spacing="2.0">\${esc(c.label || 'TRACKED TELEMETRY')}</text>
-          <text class="c-val" x="-294" y="-64" fill="#ffffff" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700">\${esc(c.static_value || 'LOCKED')}</text>
+          <text class="c-val" x="-294" y="-64" fill="var(--surface-light)" font-family="${typo.mono_font || 'JetBrains Mono'}, ${scriptFallback}, monospace" font-size="15" font-weight="700">\${esc(c.static_value || 'LOCKED')}</text>
         </g>
       </svg>
     \`;
@@ -805,10 +813,10 @@ const domLayers = LAYERS.map(layer => {
   } else if (layer.type === 'chapter_badge') {
     const pos = c.align === 'top_left' ? 'left:84px; top:68px;' : 'right:84px; top:68px;';
     el.innerHTML = \`
-      <div style="position:absolute; \${pos} display:flex; align-items:center; gap:14px; background:rgba(12,14,18,0.84); border:1px solid rgba(232,168,72,0.38); border-radius:10px; padding:12px 22px; box-shadow:0 12px 32px rgba(0,0,0,0.42);">
+      <div style="position:absolute; \${pos} display:flex; align-items:center; gap:calc(1.75 * var(--grid)); background:color-mix(in srgb, var(--surface-dark) 88%, transparent); border:var(--stroke) solid color-mix(in srgb, \${PAL.accent} 42%, transparent); border-radius:var(--radius); padding:12px 22px; box-shadow:var(--shadow);">
         <span style="width:9px; height:9px; border-radius:50%; background:\${PAL.accent}; display:inline-block;"></span>
-        <span style="font-family:'JetBrains Mono','${scriptFallback}',monospace; font-size:15px; letter-spacing:0.22em; color:\${PAL.accent}; font-weight:700;">\${esc(c.code || '01')}</span>
-        <span style="font-size:16px; letter-spacing:0.16em; text-transform:uppercase; color:#ffffff; font-weight:600;">\${esc(c.label || '')}</span>
+        <span style="font-family:'${typo.mono_font || 'JetBrains Mono'}','${scriptFallback}',monospace; font-size:15px; letter-spacing:0.22em; color:\${PAL.accent}; font-weight:700;">\${esc(c.code || '01')}</span>
+        <span style="font-family:'${typo.body_font}','${scriptFallback}',sans-serif; font-size:16px; letter-spacing:0.16em; text-transform:uppercase; color:var(--surface-light); font-weight:600;">\${esc(c.label || '')}</span>
       </div>
     \`;
   } else if (layer.type === 'lower_third') {
@@ -837,12 +845,12 @@ const domLayers = LAYERS.map(layer => {
     const vPos = c.bottom_px != null ? \`bottom:\${c.bottom_px}px;\` : \`top:\${c.top_px ?? 120}px;\`;
     const barsHtml = bars.map((b, idx) => \`
       <div style="margin-top:14px;">
-        <div style="display:flex; justify-content:space-between; font-size:15px; font-weight:600; color:#eef1f6;">
+        <div style="display:flex; justify-content:space-between; font-size:15px; font-weight:600; color:var(--surface-light);">
           <span>\${esc(b.label || '')}</span>
-          <span style="font-family:'JetBrains Mono','${scriptFallback}',monospace; color:\${PAL.accent};" class="info-value" data-value="\${escAttr(b.value_text || '')}">\${esc(b.value_text || '')}</span>
+          <span style="font-family:'${typo.mono_font || 'JetBrains Mono'}','${scriptFallback}',monospace; color:\${PAL.accent};" class="info-value" data-value="\${escAttr(b.value_text || '')}">\${esc(b.value_text || '')}</span>
         </div>
         <div class="bar-track" style="height:6px; margin-top:6px;">
-          <div class="info-bar-fill" data-pct="\${Number(b.value_pct ?? 75)}" style="height:100%; width:0%; background:linear-gradient(90deg,\${PAL.accent},#fff2d6);"></div>
+          <div class="info-bar-fill" data-pct="\${Number(b.value_pct ?? 75)}" style="height:100%; width:0%; background:linear-gradient(90deg,\${PAL.accent},var(--surface-light));"></div>
         </div>
       </div>
     \`).join('');
