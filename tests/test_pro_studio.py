@@ -670,6 +670,55 @@ class ProStudioUnitTests(unittest.TestCase):
         self.assertTrue(ov_info["runtime_installed"])
         self.assertIn("CPU", ov_info["devices"])
 
+    def test_wave2_pixi_postprocessing_mojs_render(self):
+        import os
+        import subprocess
+        from leafray_stack.engines.python import NODE_STACK_DIR, SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg
+        from leafray_stack.pro_studio.composition_engine import WEB_RENDERER, _resolve_node_exe
+
+        nm = NODE_STACK_DIR / "node_modules"
+        self.assertTrue((nm / "pixi.js" / "dist" / "pixi.min.js").is_file())
+        self.assertTrue((nm / "postprocessing" / "build" / "postprocessing.min.js").is_file())
+        self.assertTrue((nm / "@mojs" / "core" / "dist" / "mo.umd.js").is_file())
+
+        comp = {
+            "meta": {
+                "id": "wave2_gl", "title": "Wave2", "production_type": "commercial",
+                "version": "v1", "width": 640, "height": 360, "fps": 24, "duration_s": 0.4,
+                "output_path": "out.mp4",
+            },
+            "creative_concept": {"theme": "T", "brand_or_subject": "LR", "hook_strategy": "H", "narrative_arc": [], "mood": "M"},
+            "design_system": {
+                "palette": {"primary": "#0c0a09", "secondary": "#1e3a5f", "accent": "#e0a964", "surface": "#0c0a09", "ink": "#f7f2ea"},
+                "typography": {"display_font": "Instrument Serif", "body_font": "Inter"},
+                "materials": {"motion_ease": "softLand", "art_style": "editorial_glass"},
+            },
+            "timeline": {"shots": [{"id": "s0", "source_path": "x.mp4", "source_in_s": 0, "source_out_s": 0.4, "timeline_start_s": 0, "timeline_end_s": 0.4}]},
+            "motion_graphics": {
+                "engine": "chromium_gsap_three",
+                "layers": [
+                    {"id": "t3d", "type": "threejs_3d_object", "start_s": 0.0, "end_s": 0.4, "z_layer": "foreground_overlay", "content": {"geometry": "sculpt_pedestal"}},
+                    {"id": "cb0", "type": "chapter_badge", "start_s": 0.0, "end_s": 0.4, "z_layer": "foreground_overlay", "content": {"code": "01", "label": "ROAST", "editorial_box": [0.06, 0.07, 0.35, 0.18]}},
+                ],
+            },
+            "color_grading": {"preset": "neutral"},
+            "audio_design": {"master_lufs": -14.0, "music_bed": {"style": "none"}},
+        }
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            cpath = td_p / "comp.json"
+            mpath = td_p / "fg.mov"
+            cpath.write_text(json.dumps(comp), encoding="utf-8")
+            env = dict(os.environ)
+            env["LEAFRAY_NODE_MODULES"] = str(nm)
+            env["LEAFRAY_FFMPEG_EXE"] = resolve_ffmpeg()
+            proc = subprocess.run(
+                [_resolve_node_exe(), str(WEB_RENDERER), str(cpath), "foreground_overlay", str(mpath)],
+                env=env, capture_output=True, text=True, timeout=60, **SAFE_SUBPROCESS_KWARGS,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
+            self.assertTrue(mpath.is_file() and mpath.stat().st_size > 1024)
+
 
 if __name__ == "__main__":
     unittest.main()

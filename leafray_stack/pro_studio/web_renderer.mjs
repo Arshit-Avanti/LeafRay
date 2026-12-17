@@ -30,6 +30,9 @@ const FONT_DIR = path.join(
 const GSAP_PATH = path.join(NODE_STACK_MODULES, 'gsap', 'dist', 'gsap.min.js');
 const SPLIT_TEXT_PATH = path.join(NODE_STACK_MODULES, 'gsap', 'dist', 'SplitText.min.js');
 const THREE_BUILD_DIR = path.join(NODE_STACK_MODULES, 'three', 'build');
+const PIXI_BUNDLE_PATH = path.join(NODE_STACK_MODULES, 'pixi.js', 'dist', 'pixi.min.js');
+const POSTPROC_BUNDLE_PATH = path.join(NODE_STACK_MODULES, 'postprocessing', 'build', 'postprocessing.min.js');
+const MOJS_BUNDLE_PATH = path.join(NODE_STACK_MODULES, '@mojs', 'core', 'dist', 'mo.umd.js');
 const PRO_VENDOR_DIR = path.join(__dirname, 'vendor');
 
 const FORBIDDEN_CUSTOM_HTML = [
@@ -105,6 +108,15 @@ function startLocalAssetServer() {
         contentType = 'application/javascript';
       } else if (urlPath === '/vendor/SplitText.min.js' && fs.existsSync(SPLIT_TEXT_PATH)) {
         filePath = SPLIT_TEXT_PATH;
+        contentType = 'application/javascript';
+      } else if (urlPath === '/vendor/pixi.min.js' && fs.existsSync(PIXI_BUNDLE_PATH)) {
+        filePath = PIXI_BUNDLE_PATH;
+        contentType = 'application/javascript';
+      } else if (urlPath === '/vendor/postprocessing.min.js' && fs.existsSync(POSTPROC_BUNDLE_PATH)) {
+        filePath = POSTPROC_BUNDLE_PATH;
+        contentType = 'application/javascript';
+      } else if (urlPath === '/vendor/mo.umd.js' && fs.existsSync(MOJS_BUNDLE_PATH)) {
+        filePath = MOJS_BUNDLE_PATH;
         contentType = 'application/javascript';
       } else if (urlPath.startsWith('/vendor/three.quarks') || urlPath.startsWith('/vendor/spark.module') || urlPath.startsWith('/vendor/lottie')) {
         const fname = path.basename(urlPath);
@@ -412,12 +424,31 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
 <canvas id="webgl-bg" width="${meta.width}" height="${meta.height}"></canvas>
 <canvas id="fluid-stage" width="${meta.width}" height="${meta.height}" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"></canvas>
 <canvas id="three-stage" width="${meta.width}" height="${meta.height}"></canvas>
+<canvas id="pixi-stage" width="${meta.width}" height="${meta.height}" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"></canvas>
+<div id="mojs-stage" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"></div>
 <div id="stage"></div>
 <script src="${baseUrl}/vendor/gsap.min.js"></script>
 ${fs.existsSync(SPLIT_TEXT_PATH) ? `<script src="${baseUrl}/vendor/SplitText.min.js"></script>` : ''}
 <script src="${baseUrl}/vendor/lottie.min.js"></script>
+${fs.existsSync(PIXI_BUNDLE_PATH) ? `<script src="${baseUrl}/vendor/pixi.min.js"></script>` : ''}
+${fs.existsSync(MOJS_BUNDLE_PATH) ? `<script src="${baseUrl}/vendor/mo.umd.js"></script>` : ''}
 <script type="module">
 import * as THREE from '${baseUrl}/vendor/three.module.js';
+window.THREE = THREE;
+if (${fs.existsSync(POSTPROC_BUNDLE_PATH) ? 'true' : 'false'}) {
+  await new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = '${baseUrl}/vendor/postprocessing.min.js';
+    s.onload = resolve;
+    s.onerror = resolve;
+    document.head.appendChild(s);
+  });
+}
+window.__LEAFRAY_WEBGL_ENGINES = {
+  pixi: Boolean(window.PIXI),
+  postprocessing: Boolean(window.POSTPROCESSING),
+  mojs: Boolean(window.mojs),
+};
 import { BatchedRenderer, ParticleSystem, SphereEmitter, ConeEmitter, IntervalValue, ConstantValue, ConstantColor, ColorOverLife, SizeOverLife, PiecewiseBezier, Bezier, ColorRange, RenderMode } from '${baseUrl}/vendor/three.quarks.esm.js';
 let SparkModule = null;
 const needsSpark = ${JSON.stringify(layers)}.some(l => l.type === 'spark_splat');
@@ -652,7 +683,66 @@ if (threeLayers.length > 0) {
       sparkEntries.push({ layer: l, splatMesh });
     }
   }
-  threeCtx = { renderer, scene, cam, meshes, quarksBatch, quarkSystems, sparkEntries };
+  let composer = null;
+  if (window.POSTPROCESSING) {
+    try {
+      const PP = window.POSTPROCESSING;
+      composer = new PP.EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType });
+      composer.addPass(new PP.RenderPass(scene, cam));
+      const bloom = new PP.BloomEffect({ intensity: 0.36, luminanceThreshold: 0.65, mipmapBlur: true });
+      const tone = new PP.ToneMappingEffect({ mode: PP.ToneMappingMode.ACES_FILMIC });
+      composer.addPass(new PP.EffectPass(cam, bloom, tone));
+    } catch (e) {
+      composer = null;
+    }
+  }
+  threeCtx = { renderer, composer, scene, cam, meshes, quarksBatch, quarkSystems, sparkEntries };
+}
+
+// 2c. PixiJS WebGL2 Crisp 2D Accent Layer & Deterministic Mo.js Beat Bursts
+let pixiApp = null, pixiGraphic = null;
+const pixiLayers = LAYERS.filter(l => l.type === 'chapter_badge' || l.type === 'emphasis_card' || l.type === 'quarks_vfx');
+if (pixiLayers.length > 0 && window.PIXI && window.PIXI.Application) {
+  try {
+    const pc = document.getElementById('pixi-stage');
+    const app = new window.PIXI.Application();
+    await app.init({
+      canvas: pc,
+      width: W,
+      height: H,
+      backgroundAlpha: 0,
+      antialias: true,
+      preserveDrawingBuffer: true,
+      autoStart: false,
+    });
+    pixiGraphic = new window.PIXI.Graphics();
+    app.stage.addChild(pixiGraphic);
+    pixiApp = app;
+  } catch (e) {
+    pixiApp = null;
+  }
+}
+const moBursts = [];
+if (window.mojs) {
+  const moParent = document.getElementById('mojs-stage');
+  for (const l of LAYERS) {
+    if (l.type === 'chapter_badge' || l.type === 'emphasis_card' || l.type === 'spark_splat') {
+      const c = l.content || {};
+      const ex = (c.editorial_box ? (c.editorial_box[0] + c.editorial_box[2]) * 0.5 * W : (c.left_px != null ? c.left_px + 60 : W - 140));
+      const ey = (c.editorial_box ? c.editorial_box[1] * H + 28 : (c.top_px != null ? c.top_px + 24 : 96));
+      try {
+        const b = new window.mojs.Burst({
+          parent: moParent,
+          left: Math.round(ex),
+          top: Math.round(ey),
+          radius: { 6: 46 },
+          count: 6,
+          children: { shape: 'circle', radius: { 4: 0 }, fill: PAL.accent || '#e0a964', duration: 480, opacity: { 0.85: 0 } },
+        });
+        moBursts.push({ layer: l, burst: b });
+      } catch (e) {}
+    }
+  }
 }
 
 // 2b. Navier-Stokes WebGL Fluid Simulation Renderer (adapted from PavelDoGreat/WebGL-Fluid-Simulation, MIT)
@@ -1132,7 +1222,36 @@ window.__setFrame = function(frameIdx, t) {
         sp.splatMesh.rotation.y = (t - sp.layer.start_s) * 0.45;
       }
     }
-    threeCtx.renderer.render(threeCtx.scene, threeCtx.cam);
+    if (threeCtx.composer) {
+      threeCtx.composer.render();
+    } else {
+      threeCtx.renderer.render(threeCtx.scene, threeCtx.cam);
+    }
+  }
+  if (pixiApp && pixiGraphic) {
+    pixiGraphic.clear();
+    const accHex = parseInt(String(PAL.accent || '#e0a964').replace('#', ''), 16) || 0xe0a964;
+    for (const pl of pixiLayers) {
+      if (t >= pl.start_s && t <= pl.end_s) {
+        const local = t - pl.start_s;
+        const p = ease.clamp(local / 0.45);
+        const eb = (pl.content || {}).editorial_box;
+        if (eb) {
+          const x = eb[0] * W - 6;
+          const y = eb[1] * H - 6;
+          pixiGraphic.circle(x, y, 4 + 8 * (1 - p)).stroke({ color: accHex, width: 1.5, alpha: 0.72 * p });
+        }
+      }
+    }
+    pixiApp.render();
+  }
+  for (const mb of moBursts) {
+    const active = t >= mb.layer.start_s && t <= mb.layer.start_s + 0.50;
+    if (mb.burst.el) mb.burst.el.style.opacity = active ? '1' : '0';
+    if (active) {
+      const p = ease.clamp((t - mb.layer.start_s) / 0.48);
+      if (typeof mb.burst.setProgress === 'function') mb.burst.setProgress(p);
+    }
   }
 
   for (const { layer, el, lottieAnim } of domLayers) {
