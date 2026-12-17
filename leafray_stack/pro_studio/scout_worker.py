@@ -14,6 +14,7 @@ from typing import Any, Optional
 from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg, resolve_ffprobe
 
 from .beat_grid import analyze_audio_beats
+from .camera_rig import OneEuroFilter2D, extract_salient_pivot, summarize_optical_flow
 from .lip_sync import extract_viseme_cues
 from .moment_selection import measure_frame
 from .narrative_editor import detect_clean_dialogue_windows
@@ -51,6 +52,10 @@ class SourceAnalysis:
     lip_sync_cues: list[dict[str, Any]] = field(default_factory=list)
     moment_samples: list[dict[str, Any]] = field(default_factory=list)
     audio_levels: list[float] = field(default_factory=list)
+    pivot_track: list[dict[str, Any]] = field(default_factory=list)
+    pivot_source: str = "salient"
+    optical_flow_summary: dict[str, Any] = field(default_factory=dict)
+    highlight_energy: dict[str, Any] = field(default_factory=dict)
 
 
 def _probe_media(path: Path) -> dict[str, Any]:
@@ -117,7 +122,7 @@ def _audio_has_speech(pcm_wav: bytes) -> bool:
 def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[str, Any]], str]:
     import cv2
     import numpy as np
-    from leafray_stack.autonomous.local_inference import transcribe
+    from leafray_stack.autonomous.local_inference import transcribe, wait_for_inference_slot
     from .vfx_effects import FaceTracker, PoseTracker
 
     analyses: list[SourceAnalysis] = []
@@ -204,6 +209,9 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
             samples = []
             prior = None
             frame_step = max(0.25, dur / 144)
+            pivot_filter = OneEuroFilter2D(min_cutoff=1.0, beta=0.02, d_cutoff=1.0)
+            pivot_track: list[dict[str, Any]] = []
+            pivot_counts: dict[str, int] = {}
             if pose_tr is not None:
                 pose_tr.reset_temporal()
                 best_vel = 0.0
@@ -212,17 +220,50 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 ok, frame = cap.read()
                 if not ok:
                     continue
-                small = cv2.resize(frame, (320, max(32, min(568, round(320 * meta["height"] / meta["width"])))), interpolation=cv2.INTER_AREA)
+                sh_small = max(32, min(568, round(320 * meta["height"] / max(1, meta["width"]))))
+                small = cv2.resize(frame, (320, sh_small), interpolation=cv2.INTER_AREA)
                 gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
                 dt = float(ts - samples[-1]["t"]) if samples else frame_step
                 sample = measure_frame(gray, prior, float(ts), dt)
+                raw_px, raw_py, p_src = None, None, "salient"
                 if pose_tr is not None and (len(samples) % 2 == 0 or sample["cut"]):
                     if sample["cut"]:
                         pose_tr.reset_temporal()
+                        pivot_filter.reset()
                     pose = pose_tr.track(small, fps=1 / (2 * frame_step))
                     sample["pose"] = float(pose.get("peak_velocity_px_s", 0.0))
                     if sample["pose"] > best_vel:
                         pose_peak_s, best_vel = float(ts), sample["pose"]
+                    if pose.get("detected"):
+                        joints = pose.get("joints") or {}
+                        rw = joints.get("right_wrist")
+                        lw = joints.get("left_wrist")
+                        if sample["pose"] > 45.0 and (rw or lw):
+                            best_w = rw if (rw and (not lw or rw[2] >= lw[2])) else lw
+                            if best_w and best_w[2] > 0.40:
+                                raw_px, raw_py = best_w[0] / 320.0, best_w[1] / sh_small
+                                p_src = "wrist"
+                        if raw_px is None and pose.get("center"):
+                            cx, cy = pose["center"]
+                            raw_px, raw_py = float(cx) / 320.0, float(cy) / sh_small
+                            p_src = "torso"
+                if raw_px is None and face_tr is not None:
+                    f_res = face_tr.get_face_center_norm(small)
+                    if f_res != (0.5, 0.38):
+                        raw_px, raw_py, p_src = f_res[0], f_res[1], "face"
+                if raw_px is None and face_xy is not None:
+                    raw_px, raw_py, p_src = face_xy[0], face_xy[1], "face"
+                if raw_px is None:
+                    raw_px, raw_py = extract_salient_pivot(small)
+                    p_src = "salient"
+                sx, sy = pivot_filter.filter(raw_px, raw_py, float(ts))
+                pivot_track.append({
+                    "t": round(float(ts), 3),
+                    "x": round(max(0.05, min(0.95, sx)), 4),
+                    "y": round(max(0.05, min(0.95, sy)), 4),
+                    "source": p_src,
+                })
+                pivot_counts[p_src] = pivot_counts.get(p_src, 0) + 1
                 samples.append(sample)
                 prior = gray
             cap.release()
@@ -251,7 +292,8 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                             levels.append(round(float(np.sqrt(np.mean(arr ** 2))), 5))
                 if _audio_has_speech(pcm):
                     try:
-                        wres = transcribe(pcm, language="auto")
+                        with wait_for_inference_slot(30):
+                            wres = transcribe(pcm, language="auto")
                         words = list(wres.get("words") or [])
                         tx_text = " ".join(str(w.get("text") or "").strip() for w in words).strip()
                         if words:
@@ -277,6 +319,18 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
 
             mean_l = round(float(np.mean(lumas)) if lumas else 0.45, 3)
             mean_m = round(float(np.mean(motions)) if motions else 0.0, 2)
+            flow_summary = summarize_optical_flow(samples, dur, mean_motion=mean_m)
+            head_flares = [float(s.get("flare", 0.0)) for s in samples[:max(1, len(samples) // 5)]]
+            tail_flares = [float(s.get("flare", 0.0)) for s in samples[-max(1, len(samples) // 5):]]
+            hi_energy = {
+                "head_flare": round(max(head_flares, default=0.0), 4),
+                "tail_flare": round(max(tail_flares, default=0.0), 4),
+                "peak_flare": round(max((float(s.get("flare", 0.0)) for s in samples), default=0.0), 4),
+            }
+            dominant_pivot_src = (
+                "face" if face_xy is not None and pivot_counts.get("face", 0) >= 1
+                else (max(pivot_counts, key=lambda k: pivot_counts[k]) if pivot_counts else "salient")
+            )
             # rea-video structured cinematography breakdown
             cinema_meta = {
                 "shot_size": "medium_close_up" if face_xy else ("full_shot" if human_hits > 0 else "close_up"),
@@ -310,6 +364,10 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 lip_sync_cues=visemes,
                 moment_samples=samples,
                 audio_levels=levels if meta["has_audio"] else [0.0] * min(460, int(dur * 4 + 1)),
+                pivot_track=pivot_track,
+                pivot_source=dominant_pivot_src,
+                optical_flow_summary=flow_summary,
+                highlight_energy=hi_energy,
             ))
     finally:
         if pose_tr:

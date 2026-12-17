@@ -141,6 +141,37 @@
               "camera": {
                 "type": "object",
                 "properties": {
+                  "move_type": { "type": "string", "enum": ["locked_off", "snap_punch_in", "breathing_push", "context_pull_out", "impact_micro_dolly", "scale_through_cut"] },
+                  "pivot_source": { "type": "string", "enum": ["face", "torso", "wrist", "object", "salient", "center"] },
+                  "pivot_track": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "t": { "type": "number" },
+                        "x": { "type": "number" },
+                        "y": { "type": "number" },
+                        "source": { "type": "string" }
+                      }
+                    }
+                  },
+                  "subject_anchor_xy": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                  "source_width": { "type": "integer", "minimum": 1 },
+                  "source_height": { "type": "integer", "minimum": 1 },
+                  "target_width": { "type": "integer", "minimum": 1 },
+                  "target_height": { "type": "integer", "minimum": 1 },
+                  "max_zoom_cap": { "type": "number", "minimum": 1.0 },
+                  "effective_max_zoom": { "type": "number", "minimum": 1.0 },
+                  "cas_sharpen_applied": { "type": "boolean" },
+                  "suppression_reason": { "type": ["string", "null"] },
+                  "handheld_flow_suppressed": { "type": "boolean" },
+                  "dolly_guard_applied": { "type": "boolean" },
+                  "punch_frames": { "type": "integer", "minimum": 1, "maximum": 30 },
+                  "scale_through_exit": { "type": "boolean" },
+                  "scale_through_enter": { "type": "boolean" },
+                  "radial_blur_strength": { "type": "number" },
+                  "fps": { "type": "number" },
+                  "duration_s": { "type": "number" },
                   "start_scale": { "type": "number" },
                   "end_scale": { "type": "number" },
                   "start_x": { "type": "number" },
@@ -162,10 +193,26 @@
                 "properties": {
                   "type": {
                     "type": "string",
-                    "enum": ["cut", "cross_dissolve", "whip_blur", "light_sweep", "luma_wipe", "angled_mask_wipe", "liquid_glsl", "fade_from_black"]
+                    "enum": [
+                      "cut", "cross_dissolve", "whip_blur", "whip_pan_blur",
+                      "light_sweep", "luma_wipe", "directional_luma_wipe",
+                      "film_halation_glow", "angled_mask_wipe", "liquid_glsl",
+                      "beat_flash_zoom", "fade_from_black"
+                    ]
                   },
                   "duration_s": { "type": "number" },
-                  "angle_deg": { "type": "number" }
+                  "angle_deg": { "type": "number" },
+                  "direction_deg": { "type": "number" },
+                  "motivation": { "type": "string" },
+                  "cooldown_replaced_from": { "type": "string" }
+                }
+              },
+              "transition_out": {
+                "type": "object",
+                "properties": {
+                  "type": { "type": "string" },
+                  "duration_s": { "type": "number" },
+                  "scale_through_exit": { "type": "boolean" }
                 }
               },
               "audio_offset": {
@@ -379,7 +426,10 @@
             "properties": {
               "type": { "type": "string", "enum": ["sub_impact", "riser", "whoosh", "espresso_steam", "espresso_pour", "punch_snap", "soft_chime", "ui_tick", "room_tone", "thud", "motor", "airy", "bang", "puff", "rumble", "beep", "rattle", "hiss"] },
               "time_s": { "type": "number" },
+              "peak_time_s": { "type": "number" },
+              "align_peak": { "type": "boolean" },
               "duration_s": { "type": "number" },
+              "velocity": { "type": "number" },
               "gain_db": { "type": "number" },
               "pan": { "type": "number" }
             }

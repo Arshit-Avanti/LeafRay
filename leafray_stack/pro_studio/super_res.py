@@ -35,6 +35,52 @@ def check_realesrgan_status() -> dict[str, Any]:
     }
 
 
+def apply_cas_sharpen(bgr_u8: np.ndarray, *, cas_strength: float = 0.24) -> np.ndarray:
+    """Contrast Adaptive Sharpening (CAS) to preserve edge crispness on digital zoom/upscale without halo ringing."""
+    strength = float(np.clip(cas_strength, 0.0, 0.85))
+    if strength <= 0.01:
+        return bgr_u8
+    img_f = bgr_u8.astype(np.float32)
+    blur = cv2.GaussianBlur(img_f, (0, 0), sigmaX=1.05)
+    # Local contrast weight dampens sharpening in noisy flat areas and near clipped extremes.
+    luma = 0.0722 * img_f[:, :, 0] + 0.7152 * img_f[:, :, 1] + 0.2126 * img_f[:, :, 2]
+    local_min = cv2.erode(luma, np.ones((3, 3), dtype=np.uint8))
+    local_max = cv2.dilate(luma, np.ones((3, 3), dtype=np.uint8))
+    local_contrast = np.clip((local_max - local_min) / 64.0, 0.0, 1.0)
+    headroom = np.clip(np.minimum(luma, 255.0 - luma) / 40.0, 0.25, 1.0)
+    weight = (strength * (0.45 + 0.55 * local_contrast) * headroom)[:, :, None]
+    detail = img_f - blur
+    return np.clip(img_f + detail * weight, 0.0, 255.0).astype(np.uint8)
+
+
+def reframe_with_lanczos_cas(
+    bgr_u8: np.ndarray,
+    affine_m: np.ndarray,
+    out_w: int,
+    out_h: int,
+    *,
+    zoom_scale: float,
+    effective_upscale: float | None = None,
+    cas_strength: float = 0.24,
+) -> np.ndarray:
+    """Warp frame with Lanczos4 + Contrast Adaptive Sharpening whenever zoom > 1.10x."""
+    eff = float(zoom_scale if effective_upscale is None else effective_upscale)
+    use_lanczos = float(zoom_scale) > 1.10 or eff > 1.10
+    interp = cv2.INTER_LANCZOS4 if use_lanczos else cv2.INTER_LINEAR
+    warped = cv2.warpAffine(
+        bgr_u8,
+        affine_m,
+        (out_w, out_h),
+        flags=interp,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    if eff > 1.10 or float(zoom_scale) > 1.10:
+        # Apply stronger CAS when upscaling past native resolution, mild crispness on >1.10x zoom.
+        applied_strength = cas_strength if eff > 1.10 else cas_strength * 0.65
+        return apply_cas_sharpen(warped, cas_strength=applied_strength)
+    return warped
+
+
 def enhance_lowres_frame(bgr_u8: np.ndarray, target_w: int, target_h: int, *, cas_strength: float = 0.28) -> np.ndarray:
     """Restore edge crispness when upscaling sub-1080p raw footage without ringing or AI hallucination."""
     h, w = bgr_u8.shape[:2]
@@ -48,9 +94,7 @@ def enhance_lowres_frame(bgr_u8: np.ndarray, target_w: int, target_h: int, *, ca
     y0 = max(0, (nh - target_h) // 2)
     cropped = resized[y0:y0 + target_h, x0:x0 + target_w]
 
-    # Contrast Adaptive Sharpening (CAS-style unsharp mask) only when actually upscaling
-    if scale > 1.15 and cas_strength > 0.01:
-        blur = cv2.GaussianBlur(cropped, (0, 0), sigmaX=1.05)
-        detail = cv2.addWeighted(cropped, 1.0 + cas_strength, blur, -cas_strength, 0)
-        return detail
+    # Contrast Adaptive Sharpening (CAS) only when upscaling > 1.10x
+    if scale > 1.10 and cas_strength > 0.01:
+        return apply_cas_sharpen(cropped, cas_strength=cas_strength)
     return cropped

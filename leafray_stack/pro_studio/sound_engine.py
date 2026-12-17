@@ -267,9 +267,10 @@ def synth_music_bed(duration_s: float, style: str, bpm: float = 104.0, root_hz: 
     return simple_reverb(soft_saturate(mix, 1.25), decay=0.32, wet=0.25)
 
 
-def synth_sfx(sfx_type: str, duration_s: float = 0.8) -> np.ndarray:
+def synth_sfx(sfx_type: str, duration_s: float = 0.8, *, velocity: float = 1.0) -> np.ndarray:
     n = max(int(duration_s * SR), int(0.1 * SR))
     t = np.arange(n, dtype=np.float64) / SR
+    vel = float(np.clip(velocity, 0.5, 2.0))
     rng = np.random.default_rng(abs(hash(sfx_type)) % 100000)
 
     if sfx_type == "sub_impact":
@@ -281,19 +282,19 @@ def synth_sfx(sfx_type: str, duration_s: float = 0.8) -> np.ndarray:
 
     elif sfx_type == "riser":
         prog = t / max(duration_s, 0.1)
-        freq = 90.0 * (2.0 ** (prog * 2.6))
+        freq = (85.0 * vel) * (2.0 ** (prog * 2.6))
         tone = np.sin(2 * np.pi * np.cumsum(freq) / SR) * (prog ** 1.8) * 0.35
         noise = rng.normal(0, 1, n) * (prog ** 2.2) * 0.45
         n_lo = lowpass(noise, 700.0) * (1.0 - prog)
-        n_hi = bandpass(noise, 900.0, 5200.0) * prog
+        n_hi = bandpass(noise, 900.0, min(8500.0, 4800.0 * vel)) * prog
         sig = (tone + n_lo + n_hi) * np.minimum((duration_s - t) / 0.03, 1.0)
         return simple_reverb(np.column_stack([sig, sig * 0.96]), decay=0.35, wet=0.3)
 
     elif sfx_type == "whoosh":
-        env = np.sin(np.pi * (t / max(duration_s, 0.1))) ** 1.5
+        env = np.sin(np.pi * (t / max(duration_s, 0.1))) ** (1.35 + 0.35 * vel)
         noise = rng.normal(0, 1, n)
-        body = bandpass(noise, 220.0, 2600.0) * env * 0.65
-        air = bandpass(noise, 1800.0, 6200.0) * (env ** 2) * 0.25
+        body = bandpass(noise, 220.0, min(4200.0, 2200.0 * vel)) * env * 0.65
+        air = bandpass(noise, 1800.0, min(8500.0, 5400.0 * vel)) * (env ** 2) * 0.25
         pan = np.linspace(0.25, 0.75, n)
         sig = body + air
         return np.column_stack([sig * (1.0 - pan), sig * pan])
@@ -466,7 +467,9 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
 
     sfx_mix = np.zeros((n, 2), dtype=np.float64)
     for cue in audio_cfg.get("sfx_cues", []):
-        cue_sig = synth_sfx(cue["type"], float(cue.get("duration_s", 0.8)))
+        cue_dur = float(cue.get("duration_s", 0.8))
+        cue_vel = float(cue.get("velocity", 1.0))
+        cue_sig = synth_sfx(cue["type"], cue_dur, velocity=cue_vel)
         cue_sig *= db_to_lin(float(cue.get("gain_db", -8.0)))
         pan = float(cue.get("pan", 0.0))
         if abs(pan) > 1e-3:
@@ -474,7 +477,12 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
             r_g = np.clip(1.0 + min(pan, 0.0), 0.2, 1.0)
             cue_sig[:, 0] *= l_g
             cue_sig[:, 1] *= r_g
-        s0 = int(max(0.0, float(cue["time_s"])) * SR)
+        if cue.get("align_peak") and cue.get("peak_time_s") is not None:
+            peak_frac = 0.95 if cue["type"] == "riser" else 0.50
+            start_s = float(cue["peak_time_s"]) - cue_dur * peak_frac
+        else:
+            start_s = float(cue["time_s"])
+        s0 = int(max(0.0, start_s) * SR)
         s1 = min(n, s0 + len(cue_sig))
         if s1 > s0:
             sfx_mix[s0:s1] += cue_sig[:s1 - s0]

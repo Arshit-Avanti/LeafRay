@@ -35,9 +35,13 @@ def measure_frame(gray, previous, t, dt):
 
     sharp = float(cv2.Laplacian(gray, cv2.CV_32F).var())
     clipped = float(np.mean((gray < 8) | (gray > 247)))
+    flare = float(np.mean(np.clip((gray.astype(np.float32) - 205.0) / 50.0, 0.0, 1.0)))
     tiny = cv2.resize(gray, (9, 8), interpolation=cv2.INTER_AREA)
     bits = np.packbits(tiny[:, 1:] > tiny[:, :-1]).tobytes()
     motion = 0.0
+    vx = 0.0
+    vy = 0.0
+    radial_div = 0.0
     cut = False
     if previous is not None:
         delta = cv2.absdiff(gray, previous)
@@ -50,10 +54,24 @@ def measure_frame(gray, previous, t, dt):
         if points is not None:
             moved, status, _ = cv2.calcOpticalFlowPyrLK(previous, gray, points, None)
             if moved is not None and np.any(status):
-                vectors = (moved - points)[status.astype(bool)]
-                motion = float(np.percentile(np.linalg.norm(vectors, axis=1), 80)) / max(dt, 0.01)
-    return {"t": t, "sharp": sharp, "clipped": clipped, "flow": motion, "pose": 0.0,
-            "cut": cut, "hash": int.from_bytes(bits, "big"), "occupied": occupancy_boxes(gray)}
+                mask = status.astype(bool).ravel()
+                pts = points.reshape(-1, 2)[mask]
+                vectors = (moved.reshape(-1, 2)[mask] - pts)
+                inv_dt = 1.0 / max(dt, 0.01)
+                motion = float(np.percentile(np.linalg.norm(vectors, axis=1), 80)) * inv_dt
+                vx = float(np.median(vectors[:, 0])) * inv_dt
+                vy = float(np.median(vectors[:, 1])) * inv_dt
+                hh, ww = gray.shape[:2]
+                rel = pts - np.array([ww * 0.5, hh * 0.5], dtype=np.float32)
+                rel_norm = np.linalg.norm(rel, axis=1) + 1e-4
+                vec_norm = np.linalg.norm(vectors, axis=1)
+                valid = vec_norm > 0.15
+                if np.any(valid):
+                    dots = np.sum((vectors[valid] / vec_norm[valid, None]) * (rel[valid] / rel_norm[valid, None]), axis=1)
+                    radial_div = float(np.median(dots))
+    return {"t": t, "sharp": sharp, "clipped": clipped, "flare": round(flare, 4),
+            "flow": motion, "vx": round(vx, 3), "vy": round(vy, 3), "radial_div": round(radial_div, 4),
+            "pose": 0.0, "cut": cut, "hash": int.from_bytes(bits, "big"), "occupied": occupancy_boxes(gray)}
 
 
 def word_spans(words):

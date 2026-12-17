@@ -41,12 +41,24 @@ from leafray_worker.studio_segments import (
     active, concat_segments, digest, file_digest, plan_segments, qsv_runtime_error, stream_signature,
 )
 
+from .camera_rig import (
+    OneEuroFilter2D,
+    apply_beat_flash_zoom_bgr,
+    apply_directional_luma_wipe_bgr,
+    apply_film_halation_glow_bgr,
+    apply_radial_zoom_blur_bgr,
+    apply_whip_pan_blur_bgr,
+    build_camera_transition_report,
+    clamp_affine_inside_bounds,
+    compute_camera_state,
+    ease_curve,
+)
 from .editorial_graphics import PLACED_TYPES, choose_overlay_zone
 from .moment_selection import occupancy_boxes
 from .pro_critic import editorial_overlay_issues, local_overlay_contrast, wcag_contrast_ratio
 from .grader import CinematicGrader
 from .sound_engine import SR, render_master_audio
-from .super_res import enhance_lowres_frame
+from .super_res import enhance_lowres_frame, reframe_with_lanczos_cas
 from .vfx_effects import (
     FaceTracker,
     OpticalFlowTracker,
@@ -87,30 +99,12 @@ def _resolve_path(p: str, base_dir: Optional[Path] = None) -> Path:
     return (REPO_ROOT / path).resolve()
 
 
-def _validate_with_jsonschema_subprocess(comp_abs: Path) -> None:
-    """Validate composition JSON strictly (uses jsonschema if installed, else Stage00c venv, plus core checks)."""
-    try:
-        import jsonschema  # type: ignore
-        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-        comp = json.loads(comp_abs.read_text(encoding="utf-8"))
-        jsonschema.validate(instance=comp, schema=schema)
-        return
-    except ImportError:
-        pass
-    stage_py = Path(r"D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe")
-    if stage_py.is_file():
-        code = (
-            "import json, sys, jsonschema; "
-            "schema=json.loads(open(sys.argv[1], encoding='utf-8').read()); "
-            "comp=json.loads(open(sys.argv[2], encoding='utf-8').read()); "
-            "jsonschema.validate(instance=comp, schema=schema)"
-        )
-        proc = subprocess.run(
-            [str(stage_py), "-B", "-c", code, str(SCHEMA_PATH), str(comp_abs)],
-            capture_output=True, text=True, timeout=20, **SAFE_SUBPROCESS_KWARGS,
-        )
-        if proc.returncode != 0:
-            raise ValueError(f"Composition schema validation failed: {proc.stderr[:400]}")
+def _validate_with_jsonschema(comp_abs: Path) -> None:
+    import jsonschema
+
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    comp = json.loads(comp_abs.read_text(encoding="utf-8"))
+    jsonschema.validate(instance=comp, schema=schema)
 
 
 def validate_composition(comp: dict[str, Any]) -> None:
@@ -122,14 +116,7 @@ def validate_composition(comp: dict[str, Any]) -> None:
 
 
 def ease_val(p: float, mode: str = "in_out_cubic") -> float:
-    p = max(0.0, min(1.0, p))
-    if mode == "linear":
-        return p
-    if mode == "out_expo":
-        return 1.0 if p >= 1.0 else 1.0 - (2.0 ** (-10.0 * p))
-    if mode == "out_quart":
-        return 1.0 - ((1.0 - p) ** 4)
-    return 4 * p * p * p if p < 0.5 else 1 - ((-2 * p + 2) ** 3) / 2
+    return ease_curve(p, mode)
 
 
 def _build_action_effort_lut(n_steps: int = 256) -> np.ndarray:
@@ -295,71 +282,39 @@ def apply_camera_transform(
     if not cam:
         return frame
     h, w = frame.shape[:2]
-    ep = ease_val(progress, cam.get("easing", "in_out_cubic"))
-    scale = cam.get("start_scale", 1.0) + (cam.get("end_scale", 1.0) - cam.get("start_scale", 1.0)) * ep
-    tx = (cam.get("start_x", 0.0) + (cam.get("end_x", 0.0) - cam.get("start_x", 0.0)) * ep) * w
-    ty = (cam.get("start_y", 0.0) + (cam.get("end_y", 0.0) - cam.get("start_y", 0.0)) * ep) * h
-    rot = cam.get("rotation_deg_start", 0.0) + (cam.get("rotation_deg_end", 0.0) - cam.get("rotation_deg_start", 0.0)) * ep
+    state = compute_camera_state(
+        cam,
+        progress,
+        time_s,
+        local_t,
+        frame_w=w,
+        frame_h=h,
+        face_xy=face_xy,
+        object_xy_norm=object_xy_norm,
+    )
+    scale = float(state["scale"])
+    tx = float(state["tx"])
+    ty = float(state["ty"])
+    rot = float(state["rot"])
+    radial_blur = float(state["radial_blur"])
 
-    if cam.get("face_track") and face_xy is not None and scale > 1.02:
-        fx, fy = face_xy
-        tx += (0.50 - fx) * w * 0.45 * (scale - 1.0)
-        ty += (0.37 - fy) * h * 0.45 * (scale - 1.0)
-    elif cam.get("object_track") and object_xy_norm is not None and scale > 1.02:
-        ox, oy = object_xy_norm
-        tx += (0.50 - ox) * w * 0.42 * (scale - 1.0)
-        ty += (0.48 - oy) * h * 0.42 * (scale - 1.0)
-    elif cam.get("subject_anchor_xy") and scale > 1.01:
-        ax, ay = cam["subject_anchor_xy"]
-        tx += (0.50 - float(ax)) * w * 0.55 * (scale - 1.0)
-        ty += (0.46 - float(ay)) * h * 0.55 * (scale - 1.0)
-
-    # Selective peak punch-in (e.g. 12-18% on peak LK optical flow velocity in fitness/action)
-    peak_punch = float(cam.get("peak_punch_scale", 0.0))
-    if peak_punch > 1e-4:
-        peak_p = float(cam.get("peak_punch_progress", 0.5))
-        sigma_p = max(0.06, float(cam.get("peak_punch_sigma", 0.16)))
-        bell = math.exp(-((progress - peak_p) ** 2) / (2.0 * sigma_p * sigma_p))
-        scale += peak_punch * bell
-
-    # Subtle emphasis-beat punch-in (e.g. 4-8% on dialogue/interview emphasis beats)
-    emph_scale = float(cam.get("emphasis_punch_scale", 0.0))
-    emph_times = [float(t) for t in (cam.get("emphasis_times_local_s") or [])]
-    if emph_scale > 1e-4 and emph_times:
-        emph_env = 0.0
-        for et in emph_times:
-            dt = local_t - et
-            if -0.28 <= dt <= 0.65:
-                sigma_t = 0.20 if dt < 0 else 0.34
-                emph_env = max(emph_env, math.exp(-(dt * dt) / (2.0 * sigma_t * sigma_t)))
-        scale += emph_scale * emph_env
-
-    amp = float(cam.get("handheld_amp", 0.0))
-    if amp > 0.0:
-        tx += math.sin(time_s * 1.9) * amp * w + math.cos(time_s * 3.1) * amp * 0.4 * w
-        ty += math.cos(time_s * 1.5) * amp * h + math.sin(time_s * 2.7) * amp * 0.4 * h
-
-    shake_i = float(cam.get("shake_intensity", 0.0))
-    impacts = [float(x) for x in (cam.get("impact_times_local_s") or [])]
-    trauma = 0.0
-    for it in impacts:
-        dt = local_t - it
-        if 0.0 <= dt <= 0.45:
-            trauma += math.exp(-dt * 9.5) * max(0.35, shake_i or 0.5)
-    if shake_i > 0.001 or trauma > 0.001:
-        tx += shake_i * w * 0.008 * math.sin(time_s * 6.2) + trauma * w * 0.014 * math.sin(time_s * 46.0)
-        ty += shake_i * h * 0.008 * math.cos(time_s * 5.1) + trauma * h * 0.014 * math.cos(time_s * 51.0)
-        rot += shake_i * 0.4 * math.sin(time_s * 4.2) + trauma * 1.2 * math.sin(time_s * 39.0)
-        margin = max(abs(tx) / w, abs(ty) / h) * 2.1 + abs(math.radians(rot)) * 0.6
-        scale = max(scale, 1.0 + margin + 0.005)
-
-    if abs(scale - 1.0) < 1e-4 and abs(tx) < 0.2 and abs(ty) < 0.2 and abs(rot) < 1e-3:
+    if abs(scale - 1.0) < 1e-4 and abs(tx) < 0.2 and abs(ty) < 0.2 and abs(rot) < 1e-3 and radial_blur <= 0.01:
         return frame
 
-    M = cv2.getRotationMatrix2D((w * 0.5, h * 0.5), rot, scale)
-    M[0, 2] += tx
-    M[1, 2] += ty
-    return cv2.warpAffine(frame, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    mat, clamped_scale, _, _ = clamp_affine_inside_bounds(w, h, scale, tx, ty, rot)
+    src_w = int(cam.get("source_width") or w)
+    eff_upscale = clamped_scale * (w / max(1, src_w))
+    out = reframe_with_lanczos_cas(
+        frame,
+        mat,
+        w,
+        h,
+        zoom_scale=clamped_scale,
+        effective_upscale=eff_upscale,
+    )
+    if radial_blur > 0.01:
+        out = apply_radial_zoom_blur_bgr(out, strength=radial_blur)
+    return out
 
 
 def _extract_shot_audio(source_path: str, src_in: float, src_out: float, out_wav: str, base_dir: Optional[Path] = None) -> str:
@@ -552,7 +507,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                  resources: ExitStack) -> dict[str, Any]:
     comp_abs = Path(comp_path).resolve()
     base_dir = comp_abs.parent
-    _validate_with_jsonschema_subprocess(comp_abs)
+    _validate_with_jsonschema(comp_abs)
     comp = json.loads(comp_abs.read_text(encoding="utf-8"))
     validate_composition(comp)
 
@@ -578,6 +533,12 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         half_padding = math.floor((h - visible_height) / 2 + 0.5)
         if half_padding > 2:
             bar_height = half_padding
+
+    cam_report = comp.get("camera_transition_plan") or build_camera_transition_report(
+        shots, version=str(meta.get("version") or ""),
+    )
+    cam_report_path = tmp_dir / "camera_transition_report.json"
+    cam_report_path.write_text(json.dumps(cam_report, indent=2), encoding="utf-8")
 
     src_cache = VideoSourceCache(tmp_dir, base_dir=base_dir)
     resources.callback(src_cache.close)
@@ -838,6 +799,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         shot = segment.shot
         previous_matte = False
         segment_engines = []
+        pivot_smoother = OneEuroFilter2D(min_cutoff=1.0, beta=0.02, d_cutoff=1.0)
         pending_video = stem.with_suffix(".pending.mp4")
         with _video_encoder(pending_video, w, h, fps, encoder_used) as video_pipe:
             for fidx in range(segment.start, segment.stop):
@@ -860,6 +822,10 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 tr_cur = track_map.get(str(fidx))
                 if cam_cfg.get("object_track") and tr_cur and tr_cur.get("object_xy"):
                     obj_xy_norm = (tr_cur["object_xy"][0] / w, tr_cur["object_xy"][1] / h)
+                if face_xy is not None:
+                    face_xy = pivot_smoother.filter(face_xy[0], face_xy[1], local_t)
+                elif obj_xy_norm is not None:
+                    obj_xy_norm = pivot_smoother.filter(obj_xy_norm[0], obj_xy_norm[1], local_t)
 
                 frame = apply_camera_transform(
                     raw_frame, cam_cfg, prog, t_sec, local_t=local_t,
@@ -877,12 +843,27 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                     elif tr_type == "cross_dissolve" and prev_shot_frame is not None:
                         a = ease_val(tp, "in_out_cubic")
                         frame = cv2.addWeighted(prev_shot_frame, 1.0 - a, frame, a, 0)
+                    elif tr_type == "whip_pan_blur":
+                        angle_deg = float(tr.get("direction_deg", tr.get("angle_deg", 0.0)))
+                        frame = apply_whip_pan_blur_bgr(prev_shot_frame, frame, tp, angle_deg=angle_deg)
                     elif tr_type == "whip_blur":
                         blur_amt = (1.0 - tp) * 28.0
-                        frame = apply_directional_motion_blur(frame, blur_amt, angle_deg=0.0)
+                        frame = apply_directional_motion_blur(frame, blur_amt, angle_deg=float(tr.get("direction_deg", tr.get("angle_deg", 0.0))))
                         if prev_shot_frame is not None and tp < 0.45:
                             a = tp / 0.45
                             frame = cv2.addWeighted(apply_directional_motion_blur(prev_shot_frame, 22.0), 1.0 - a, frame, a, 0)
+                    elif tr_type == "directional_luma_wipe":
+                        decay_f = max(4, min(8, int(round(tr_dur * fps))))
+                        frame = apply_directional_luma_wipe_bgr(
+                            prev_shot_frame, frame, tp,
+                            angle_deg=float(tr.get("direction_deg", tr.get("angle_deg", 12.0))),
+                            decay_frames=decay_f,
+                        )
+                    elif tr_type == "film_halation_glow":
+                        decay_f = max(4, min(8, int(round(tr_dur * fps))))
+                        frame = apply_film_halation_glow_bgr(prev_shot_frame, frame, tp, decay_frames=decay_f)
+                    elif tr_type == "beat_flash_zoom":
+                        frame = apply_beat_flash_zoom_bgr(prev_shot_frame, frame, tp)
                     elif tr_type == "light_sweep":
                         flash = math.sin(tp * math.pi) ** 1.6
                         warm = np.zeros_like(frame, dtype=np.float32)
@@ -1082,6 +1063,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     return {
         **({"design_tokens": str(tmp_dir / "design_tokens.json"),
             "editorial_overlay_report": str(diagnostics_path)} if "tokens" in design else {}),
+        "camera_transition_report": str(cam_report_path),
         "composition": str(comp_abs),
         "output_mp4": str(out_mp4),
         "resolution": f"{w}x{h}",

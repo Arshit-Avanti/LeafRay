@@ -30,6 +30,11 @@ from leafray_stack.autonomous.local_inference import (
 )
 from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, studio_python_command
 
+from .camera_rig import (
+    build_camera_transition_report,
+    configure_camera_rig,
+    plan_motivated_transitions,
+)
 from .creative_knowledge import (
     ART_MOTION_STYLES,
     CAPABILITY_CATALOG,
@@ -73,7 +78,8 @@ def _run_py_env_module(module: str, args: list[str], *, timeout: int = 900) -> N
         studio_python_command(module, *args),
         cwd=str(REPO_ROOT),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         **SAFE_SUBPROCESS_KWARGS,
     )
@@ -389,7 +395,7 @@ def _blueprint_schema(video_aliases: list[str], available_luts: list[str], *, ma
                         "speed_mode": {"type": "string", "enum": ["constant", "ramp_slow_center", "ramp_punch_in", "ease_decel"]},
                         "zoom_end": {"type": "number", "minimum": 1.0, "maximum": 1.25},
                         "track_mode": {"type": "string", "enum": ["none", "face", "object", "shake", "impact"]},
-                        "transition_in": {"type": "string", "enum": ["cut", "fade_from_black", "cross_dissolve", "whip_blur", "light_sweep", "angled_mask_wipe", "liquid_glsl"]},
+                        "transition_in": {"type": "string", "enum": ["cut", "fade_from_black", "cross_dissolve", "whip_blur", "whip_pan_blur", "light_sweep", "directional_luma_wipe", "film_halation_glow", "angled_mask_wipe", "liquid_glsl", "beat_flash_zoom"]},
                         "audio_mode": {"type": "string", "enum": ["bed_only", "keep_dialogue", "j_cut", "l_cut"]},
                         "sfx_at_start": {"type": "string", "enum": sfx_enum},
                     },
@@ -485,15 +491,11 @@ def _recompute_shot_timeline(shots: list[dict[str, Any]]) -> float:
             tr["type"] = "fade_from_black" if tr.get("type") else "cut"
             tr["duration_s"] = 0.35 if tr["type"] == "fade_from_black" else 0.0
             sh["transition_in"] = tr
-        elif idx > 0 and tr.get("type") in ("cut", "fade_from_black"):
-            tr["type"] = "cross_dissolve"
-            tr["duration_s"] = 0.32
-            sh["transition_in"] = tr
         tr_t = str(tr.get("type", "cut"))
         tr_d = float(tr.get("duration_s", 0.0))
         ov = (
             tr_d * 0.5
-            if (idx > 0 and tr_t in ("cross_dissolve", "light_sweep", "angled_mask_wipe", "liquid_glsl") and span > tr_d + 0.8)
+            if (idx > 0 and tr_t in ("cross_dissolve", "light_sweep", "angled_mask_wipe", "liquid_glsl", "directional_luma_wipe", "film_halation_glow", "luma_wipe") and span > tr_d + 0.8)
             else 0.0
         )
         tl_start = max(0.0, cursor - ov)
@@ -782,6 +784,16 @@ def _write_clip_selection_report(path, initial, final):
     staging.replace(path)
 
 
+def _write_camera_transition_report(path: Path, comp: dict[str, Any]) -> None:
+    report = comp.get("camera_transition_plan") or build_camera_transition_report(
+        (comp.get("timeline") or {}).get("shots", []),
+        version=str((comp.get("meta") or {}).get("version") or ""),
+    )
+    staging = path.with_suffix(".tmp")
+    staging.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    staging.replace(path)
+
+
 def _compile_blueprint_to_composition(
     bp: dict[str, Any],
     analyses: list[SourceAnalysis],
@@ -826,8 +838,8 @@ def _compile_blueprint_to_composition(
         if idx > 0 and tr_type != "cut" and tr_dur < 0.15:
             tr_dur = 0.28
 
-        # Overlap on cross-transitions slightly (except fade_from_black / cut)
-        overlap = tr_dur * 0.5 if (idx > 0 and tr_type in ("cross_dissolve", "light_sweep", "angled_mask_wipe", "liquid_glsl") and tl_dur > tr_dur + 0.8) else 0.0
+        # Overlap on cross-transitions slightly (except fade_from_black / cut / beat_flash_zoom)
+        overlap = tr_dur * 0.5 if (idx > 0 and tr_type in ("cross_dissolve", "light_sweep", "angled_mask_wipe", "liquid_glsl", "directional_luma_wipe", "film_halation_glow", "luma_wipe") and tl_dur > tr_dur + 0.8) else 0.0
         tl_start = max(0.0, cursor_s - overlap)
         tl_end = tl_start + tl_dur
 
@@ -930,8 +942,8 @@ def _compile_blueprint_to_composition(
                 "timeline_start_s": 0.0,
                 "timeline_end_s": m_out - m_in,
                 "speed_profile": {"mode": "constant"},
-                "camera": {"start_scale": 1.02, "end_scale": 1.11, "start_x": -0.01, "end_x": 0.01, "easing": "in_out_cubic", "handheld_amp": 0.0012, "face_track": False, "object_track": True},
-                "transition_in": {"type": "cross_dissolve", "duration_s": 0.35},
+                "camera": {"start_scale": 1.0, "end_scale": 1.05, "start_x": -0.01, "end_x": 0.01, "easing": "glide", "handheld_amp": 0.0, "face_track": False, "object_track": True},
+                "transition_in": {"type": "cut", "duration_s": 0.0},
                 "audio_offset": {"keep_source_audio": False, "j_cut_lead_s": 0.0, "l_cut_trail_s": 0.0, "source_audio_gain_db": 0.0},
             })
         if missing_clips:
@@ -1132,6 +1144,34 @@ def _compile_blueprint_to_composition(
                 cam["end_x"] = 0.015 if idx % 2 == 0 else -0.015
                 cam["easing"] = "in_out_cubic"
                 cam.setdefault("subject_anchor_xy", [0.5, 0.45])
+
+    # Phase 2: Subject-anchored virtual camera rig + motivated transitions
+    merged_beat_grid = next((a.beat_grid for a in audio_assets if a.beat_grid), None) or next(
+        (v.beat_grid for v in video_clips if v.beat_grid), None
+    )
+    configure_camera_rig(
+        shots_out,
+        by_path,
+        target_w=width,
+        target_h=height,
+        fps=float(bp["fps"]),
+        template_id=template_id,
+        production_type=bp["production_type"],
+        beat_grid=merged_beat_grid,
+    )
+    transition_sfx = plan_motivated_transitions(
+        shots_out,
+        by_path,
+        fps=float(bp["fps"]),
+        template_id=template_id,
+        production_type=bp["production_type"],
+        beat_grid=merged_beat_grid,
+    )
+    for idx_s in range(1, len(shots_out)):
+        if (shots_out[idx_s].get("camera") or {}).get("move_type") == "scale_through_cut":
+            shots_out[idx_s - 1].setdefault("camera", {})["scale_through_exit"] = True
+            shots_out[idx_s].setdefault("camera", {})["scale_through_enter"] = True
+    total_dur = _recompute_shot_timeline(shots_out)
 
     # Build graphics layers
     layers_out: list[dict[str, Any]] = []
@@ -1412,6 +1452,9 @@ def _compile_blueprint_to_composition(
     else:
         for sh in shots_out:
             sh.pop("_sfx_at_start", None)
+    for tsfx in transition_sfx:
+        if not any(abs(float(c.get("time_s", -99.0)) - float(tsfx["time_s"])) < 0.12 for c in sfx_cues):
+            sfx_cues.append(tsfx)
 
     audio_cfg = {
         "master_lufs": -14.0,
@@ -1544,6 +1587,7 @@ def _compile_blueprint_to_composition(
             },
         },
         "timeline": {"shots": shots_out},
+        "camera_transition_plan": build_camera_transition_report(shots_out, version=version),
         "clip_selection": selection,
         "copy_glossary": glossary,
         "editorial_decisions": {"copy_issues": copy_issues, "timing_rejects": timing_rejects},
@@ -1600,7 +1644,7 @@ def _generate_ai_blueprint(
             else
             "PACING & CRAFT RULES (COMMERCIAL): NEVER dump raw full-length 8-12s clips back-to-back with all 'cut' edits! "
             "Trim tight 2.7-4.4s crisp hero windows (`source_in_s`..`source_out_s`) so total edit runs ~13-17s in natural craft story order: start with sharp tactile prep/craft (`[prep]` tamp or `[process]` barista at machine), peak on the golden crema extraction macro, and save the sharpest in-focus ceramic cup reveal (`source_in_s >= 2.2` if a reveal clip opens out-of-focus) for the finale before `end_card`! "
-            "Use varied transitions (`fade_from_black`, `light_sweep`, `cross_dissolve`, `whip_blur`), motivated `sfx_at_start`, and spread 3-4 varied graphics cleanly (`kinetic_title`, `glass_card`, `end_card` last 2.2s). Keep enable_segmentation=false for products."
+            "Use mostly clean hard cuts (70-80% backbone) and reserve motivated transitions (`fade_from_black`, `whip_pan_blur`, `directional_luma_wipe`, `film_halation_glow`, `cross_dissolve`) strictly for act changes, mood shifts, or beat drops, with motivated `sfx_at_start`, and spread 3-4 varied graphics cleanly (`kinetic_title`, `glass_card`, `end_card` last 2.2s). Keep enable_segmentation=false for products."
         )
     )
 
@@ -1761,6 +1805,8 @@ def run_pro_studio_workflow(
     )
     selection_path = work_dir / "clip_selection_report.json"
     _write_clip_selection_report(selection_path, comp_v1, comp_v1)
+    cam_report_path = work_dir / "camera_transition_report.json"
+    _write_camera_transition_report(cam_report_path, comp_v1)
     comp_v1_path = out_dir / f"{benchmark_id}_composition_v1.json"
     comp_v1_path.write_text(json.dumps(comp_v1, indent=2), encoding="utf-8")
 
@@ -1850,6 +1896,7 @@ def run_pro_studio_workflow(
             rev_stats = {**rev_stats, "revision_vetoed": False, "veto_reasons": []}
 
     _write_clip_selection_report(selection_path, comp_v1, comp_v2)
+    _write_camera_transition_report(cam_report_path, comp_v2)
     total_wall_s = round(time.monotonic() - t_start, 2)
     report = {
         "benchmark_id": benchmark_id,
@@ -1857,6 +1904,7 @@ def run_pro_studio_workflow(
         "user_feedback": user_feedback,
         "total_wall_seconds": total_wall_s,
         "clip_selection_report": str(selection_path),
+        "camera_transition_report": str(cam_report_path),
         "source_analyses": [
             {
                 "alias": a.alias, "path": a.path, "duration_s": a.duration_s,

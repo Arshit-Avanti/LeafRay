@@ -87,12 +87,31 @@ def plan_segments(
             layer for layer in layers if layer in overlays or layer["z_layer"] in stateful_passes
         ]
         transition = shot.get("transition_in") or {}
-        uses_previous = transition.get("duration_s", 0) > 0 and transition.get("type") in {
-            "cross_dissolve", "whip_blur", "light_sweep", "angled_mask_wipe", "liquid_glsl", "luma_wipe",
-        }
+        cam_cfg = shot.get("camera") or {}
+        next_shot = visual_shots[index + 1] if index + 1 < len(visual_shots) else None
+        next_cam = (next_shot.get("camera") or {}) if next_shot else {}
+        uses_previous = (
+            (
+                transition.get("duration_s", 0) > 0
+                and transition.get("type") in {
+                    "cross_dissolve", "whip_blur", "whip_pan_blur", "light_sweep",
+                    "angled_mask_wipe", "liquid_glsl", "luma_wipe",
+                    "directional_luma_wipe", "film_halation_glow", "beat_flash_zoom",
+                }
+            )
+            or bool(cam_cfg.get("scale_through_enter"))
+        )
+        outgoing_carryover = (
+            shot.get("transition_out")
+            or bool(cam_cfg.get("scale_through_exit"))
+            or bool(next_cam.get("scale_through_enter"))
+        )
         camera = digest({
             "frame_range": [start, stop], "tracks": tracks, "face_inputs": face_inputs,
             "shot": {k: v for k, v in shot.items() if k not in ("grade_override", "vfx_effects")},
+            "camera_rig": cam_cfg or None,
+            "incoming_transition": transition or None,
+            "outgoing_carryover": outgoing_carryover or None,
             "previous_camera": previous_camera if uses_previous else None,
         })
         key = digest({

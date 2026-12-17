@@ -634,3 +634,23 @@ def rank_clip_windows(windows_by_alias: dict, limit: int = 3) -> dict:
                 break
         ranked[alias] = shortlist
     return ranked
+
+
+from .camera_rig import optical_flow_vectors_match, plan_motivated_transitions
+
+__all__ = [
+    "normalize_token",
+    "split_sentences_from_words",
+    "detect_clean_dialogue_windows",
+    "build_timeline_captions",
+    "is_cold_open_requested",
+    "classify_causal_stage",
+    "count_causal_stage_regressions",
+    "enforce_causal_shot_order",
+    "trim_blurry_shot_edges",
+    "compute_music_bed_onsets",
+    "snap_cuts_to_transients",
+    "rank_clip_windows",
+    "optical_flow_vectors_match",
+    "plan_motivated_transitions",
+]
