@@ -41,6 +41,9 @@ from leafray_worker.studio_segments import (
     active, concat_segments, digest, file_digest, plan_segments, qsv_runtime_error, stream_signature,
 )
 
+from .editorial_graphics import PLACED_TYPES, choose_overlay_zone
+from .moment_selection import occupancy_boxes
+from .pro_critic import editorial_overlay_issues, local_overlay_contrast, wcag_contrast_ratio
 from .grader import CinematicGrader
 from .sound_engine import SR, render_master_audio
 from .super_res import enhance_lowres_frame
@@ -129,12 +132,37 @@ def ease_val(p: float, mode: str = "in_out_cubic") -> float:
     return 4 * p * p * p if p < 0.5 else 1 - ((-2 * p + 2) ** 3) / 2
 
 
+def _build_action_effort_lut(n_steps: int = 256) -> np.ndarray:
+    """Build a normalized C1 speed-ramp LUT:
+    1.35x build-up (0.0..0.34) -> 0.65x peak effort (0.34..0.66) -> 1.0x release (0.66..1.0).
+    """
+    u = np.linspace(0.0, 1.0, n_steps + 1, dtype=np.float64)
+    # Smooth logistic transitions between speed zones
+    w_slow = 0.5 * (1.0 + np.tanh((u - 0.32) / 0.06)) * 0.5 * (1.0 - np.tanh((u - 0.66) / 0.06))
+    w_rel = 0.5 * (1.0 + np.tanh((u - 0.66) / 0.06))
+    w_build = np.clip(1.0 - w_slow - w_rel, 0.0, 1.0)
+    speed = 1.35 * w_build + 0.65 * w_slow + 1.00 * w_rel
+    cum = np.zeros_like(u)
+    cum[1:] = np.cumsum(0.5 * (speed[:-1] + speed[1:]) * (1.0 / n_steps))
+    cum /= max(float(cum[-1]), 1e-8)
+    return cum
+
+
+_ACTION_EFFORT_LUT = _build_action_effort_lut()
+
+
 def map_speed_ramp(progress: float, mode: str) -> float:
     p = max(0.0, min(1.0, progress))
     if mode == "constant" or not mode:
         return p
     if mode == "ramp_slow_center":
         return p + 0.18 * math.sin(2.0 * math.pi * p) / (2.0 * math.pi) * 2.4
+    if mode == "ramp_action_effort":
+        idx_f = p * (len(_ACTION_EFFORT_LUT) - 1)
+        i0 = int(math.floor(idx_f))
+        i1 = min(len(_ACTION_EFFORT_LUT) - 1, i0 + 1)
+        frac = idx_f - i0
+        return float(_ACTION_EFFORT_LUT[i0] * (1.0 - frac) + _ACTION_EFFORT_LUT[i1] * frac)
     if mode == "ramp_punch_in":
         return 1.0 - ((1.0 - p) ** 1.45)
     if mode == "ease_decel":
@@ -281,6 +309,30 @@ def apply_camera_transform(
         ox, oy = object_xy_norm
         tx += (0.50 - ox) * w * 0.42 * (scale - 1.0)
         ty += (0.48 - oy) * h * 0.42 * (scale - 1.0)
+    elif cam.get("subject_anchor_xy") and scale > 1.01:
+        ax, ay = cam["subject_anchor_xy"]
+        tx += (0.50 - float(ax)) * w * 0.55 * (scale - 1.0)
+        ty += (0.46 - float(ay)) * h * 0.55 * (scale - 1.0)
+
+    # Selective peak punch-in (e.g. 12-18% on peak LK optical flow velocity in fitness/action)
+    peak_punch = float(cam.get("peak_punch_scale", 0.0))
+    if peak_punch > 1e-4:
+        peak_p = float(cam.get("peak_punch_progress", 0.5))
+        sigma_p = max(0.06, float(cam.get("peak_punch_sigma", 0.16)))
+        bell = math.exp(-((progress - peak_p) ** 2) / (2.0 * sigma_p * sigma_p))
+        scale += peak_punch * bell
+
+    # Subtle emphasis-beat punch-in (e.g. 4-8% on dialogue/interview emphasis beats)
+    emph_scale = float(cam.get("emphasis_punch_scale", 0.0))
+    emph_times = [float(t) for t in (cam.get("emphasis_times_local_s") or [])]
+    if emph_scale > 1e-4 and emph_times:
+        emph_env = 0.0
+        for et in emph_times:
+            dt = local_t - et
+            if -0.28 <= dt <= 0.65:
+                sigma_t = 0.20 if dt < 0 else 0.34
+                emph_env = max(emph_env, math.exp(-(dt * dt) / (2.0 * sigma_t * sigma_t)))
+        scale += emph_scale * emph_env
 
     amp = float(cam.get("handheld_amp", 0.0))
     if amp > 0.0:
@@ -365,6 +417,113 @@ def _video_encoder(path: Path, w: int, h: int, fps: float, encoder: str):
                 pass
 
 
+def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, bar_height):
+    """Sample reframed, graded footage before starting Chromium."""
+    design = comp["design_system"]
+    tokens = design["tokens"]
+    palette = design["palette"]
+    w, h, fps = (comp["meta"][key] for key in ("width", "height", "fps"))
+    sample_w = min(w, 480)
+    sample_h = round(sample_w * h / w)
+    shots = comp["timeline"]["shots"]
+    grader = CinematicGrader({**comp["color_grading"], "film_grain": 0}, repo_root=REPO_ROOT)
+    matte = None
+    segmentation = (comp.get("vfx_compositing") or {}).get("segmentation") or {}
+    if any(layer["type"] == "monumental_behind" for layer in layers) and segmentation.get("model_path"):
+        model = _resolve_path(segmentation["model_path"], base_dir)
+        if model.is_file():
+            matte = SubjectSegmenter(str(model), threshold=float(segmentation.get("threshold", 0.5)))
+            resources.callback(matte.close)
+
+    def read_at(time_s, *, graded=True):
+        shot = next((shot for shot in shots
+                     if shot["timeline_start_s"] <= time_s < shot["timeline_end_s"]), None)
+        if shot is None:
+            return None
+        local = time_s - shot["timeline_start_s"]
+        progress = local / (shot["timeline_end_s"] - shot["timeline_start_s"])
+        src_start = shot["source_in_s"]
+        source_t = src_start + map_speed_ramp(progress, shot.get("speed_profile", {}).get("mode", "constant")) * (shot["source_out_s"] - src_start)
+        frame = src_cache.get_frame(shot["source_path"], source_t, sample_w, sample_h)
+        frame = apply_camera_transform(frame, shot.get("camera"), progress, time_s, local_t=local)
+        if not graded:
+            return frame
+        override = {**(shot.get("grade_override") or {}), "film_grain": 0}
+        return grader.grade_frame(frame, override=override, frame_idx=round(time_s * fps))
+
+    portrait = h > w
+    caption_box = [0.08, 0.64, 0.83, 0.79] if portrait else [0.15, 0.74, 0.85, min(0.93, 1-bar_height/h)]
+    caption_spans = [(cue["start_s"], cue["end_s"]) for layer in layers if layer["type"] == "caption_track"
+                     for cue in layer.get("content", {}).get("cues", [])]
+    kept, diagnostics = [], []
+    for layer in layers:
+        kind = layer["type"]
+        content = layer.get("content") or {}
+        start, end = layer["start_s"], layer["end_s"]
+        mid = (start + end) / 2
+        result = {"layer": layer["id"], "sample_time_s": round(mid, 4)}
+        if kind == "monumental_behind":
+            masks = []
+            if matte is not None:
+                for fraction in (0.25, 0.5, 0.75):
+                    frame = read_at(start + fraction * (end - start), graded=False)
+                    if frame is not None:
+                        matte.reset_temporal()
+                        masks.append(matte.get_mask(frame) > 0.5)
+            stable = (len(masks) == 3 and all(0.035 < mask.mean() < 0.78 for mask in masks)
+                      and all((a & b).sum() / max(1, (a | b).sum()) >= 0.60 for a, b in zip(masks, masks[1:])))
+            result["matte_stable"] = bool(stable)
+            if not stable:
+                diagnostics.append({**result, "rejected": "unstable_or_unavailable_matte"})
+                continue
+        if kind in PLACED_TYPES:
+            occupancy = []
+            middle = None
+            for fraction in (0.20, 0.50, 0.80):
+                frame = read_at(start + fraction * (end - start))
+                if fraction == 0.50:
+                    middle = frame
+                if frame is not None:
+                    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                    occupancy.extend(occupancy_boxes(gray))
+            reserved = [caption_box] if any(a < end and start < b for a, b in caption_spans) else []
+            zone, rect = choose_overlay_zone(content.get("preferred_zone"), occupancy + reserved, w, h,
+                                             vertical_inset=bar_height / h + 0.012)
+            if rect is None or middle is None:
+                diagnostics.append({**result, "rejected": "no_clear_safe_zone_or_frame", "occupied_boxes": occupancy})
+                continue
+            large = kind == "kinetic_title" and not any(content.get(k) for k in ("eyebrow", "subtitle"))
+            contrast = local_overlay_contrast(middle, rect, palette["ink"], tokens["accent"], large=large,
+                                              surface_dark=tokens["surface_dark"])
+            content = {**content, "editorial_box": rect, "local_contrast": contrast}
+            diagnostics.append({**result, "zone": zone, "box": rect, "occupied_boxes": occupancy, "contrast": contrast})
+        elif kind in ("caption_track", "end_card"):
+            # Treat variable cue lengths and the closing card's WebGL highlights
+            # conservatively with a persistent, high-contrast backing.
+            rect = caption_box if kind == "caption_track" else (
+                [0.08, 0.33, 0.83, 0.62] if portrait else [0.12, 0.31, 0.88, 0.69])
+            frame = read_at(mid)
+            if frame is not None:
+                contrast = local_overlay_contrast(frame, rect, palette["ink"], tokens["accent"],
+                                                  surface_dark=tokens["surface_dark"])
+                accent = tokens["accent"] if wcag_contrast_ratio(tokens["accent"], tokens["surface_dark"]) >= 4.5 else "#ffffff"
+                contrast.update(ink="#ffffff", accent=accent, scrim=tokens["surface_dark"], scrim_alpha=1,
+                                ratio=round(wcag_contrast_ratio(accent, tokens["surface_dark"]), 4), mode="pill")
+                content = {**content, "editorial_box": rect, "local_contrast": contrast}
+                diagnostics.append({**result, "box": rect, "contrast": contrast})
+        elif kind == "monumental_behind":
+            rect = [0.08, 0.25, 0.83, 0.71] if portrait else [0.06, 0.20, 0.94, 0.80]
+            frame = read_at(mid)
+            if frame is not None:
+                contrast = local_overlay_contrast(frame, rect, palette["ink"], tokens["accent"],
+                                                  large=not content.get("subtext"), surface_dark=tokens["surface_dark"])
+                content = {**content, "editorial_box": rect, "local_contrast": contrast}
+                result.update(box=rect, contrast=contrast)
+            diagnostics.append(result)
+        kept.append({**layer, "content": content})
+    return kept, diagnostics
+
+
 def render_composition(
     comp_path: str | Path,
     *,
@@ -414,11 +573,22 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     design = comp.get("design_system", {})
     letterbox = design.get("materials", {}).get("letterbox_ratio", 0)
     bar_height = 0
-    if graphics_enabled and letterbox > 1.78:
+    if graphics_enabled and w >= h and letterbox > 1.78:
         visible_height = math.floor(w / letterbox + 0.5)
         half_padding = math.floor((h - visible_height) / 2 + 0.5)
         if half_padding > 2:
             bar_height = half_padding
+
+    src_cache = VideoSourceCache(tmp_dir, base_dir=base_dir)
+    resources.callback(src_cache.close)
+    if "tokens" in design:
+        (tmp_dir / "design_tokens.json").write_text(json.dumps(design["tokens"], indent=2), encoding="utf-8")
+        issues = editorial_overlay_issues(comp)
+        if issues:
+            raise ValueError("Pro Studio copy/overlay gate: " + "; ".join(issue["detail"] for issue in issues))
+        mg_layers, diagnostics = _prepare_editorial_overlays(comp, mg_layers, src_cache, base_dir, resources, bar_height)
+        diagnostics_path = tmp_dir / "editorial_overlay_report.json"
+        diagnostics_path.write_text(json.dumps(diagnostics, indent=2), encoding="utf-8")
 
     cache = tmp_dir.parent / "segments" / digest({"composition": meta["id"]})
     cache.mkdir(parents=True, exist_ok=True)
@@ -460,8 +630,6 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     }
     graphics_indices = {z: set(indices) for z, indices in graphics_frames.items() if indices}
 
-    src_cache = VideoSourceCache(tmp_dir, base_dir=base_dir)
-    resources.callback(src_cache.close)
     engines_executed: list[str] = ["ffmpeg_9.1", "pro_composition_engine"]
 
     # 1. Pre-pass: MediaPipe Pose & OpticalFlow Object Tracking
@@ -470,9 +638,10 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     obj_cfg = vfx_cfg.get("object_tracking", {})
     run_pose = vfx_enabled and bool(pose_cfg.get("enabled"))
     run_obj = vfx_enabled and bool(obj_cfg.get("enabled"))
+    run_lk_vel = any(bool((s.get("camera") or {}).get("punch_in_on_flow")) for s in shots)
     track_map: dict[str, dict[str, Any]] = {}
 
-    if misses and (run_pose or run_obj):
+    if misses and (run_pose or run_obj or run_lk_vel):
         pose_tracker = None
         if run_pose:
             mpath = _resolve_path(pose_cfg.get("model_path") or "pose_landmarker_lite.task", base_dir)
@@ -484,6 +653,12 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         if run_obj:
             obj_tracker = OpticalFlowTracker(smoothing_alpha=float(obj_cfg.get("smoothing_alpha", 0.30)))
             engines_executed.append("opencv_lk_optical_flow")
+        elif run_lk_vel:
+            engines_executed.append("opencv_lk_optical_flow")
+
+        prev_flow_gray = None
+        prev_flow_pts = None
+        flow_vel_by_shot: dict[str, list[tuple[float, float]]] = {}
 
         for fidx in range(misses[-1] + 1):
             t_sec = fidx / fps
@@ -510,7 +685,29 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                         tp = obj_tracker.update(frame)
                     entry["object_xy"] = [round(tp.x, 1), round(tp.y, 1)]
                     entry["object_conf"] = round(tp.confidence, 2)
+            if run_lk_vel and (shot.get("camera") or {}).get("punch_in_on_flow"):
+                small_g = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (320, 180), interpolation=cv2.INTER_AREA)
+                lk_vel = 0.0
+                if prev_flow_gray is not None and prev_flow_pts is not None and len(prev_flow_pts) >= 4:
+                    nxt, st, _ = cv2.calcOpticalFlowPyrLK(prev_flow_gray, small_g, prev_flow_pts, None, winSize=(15, 15), maxLevel=2)
+                    if nxt is not None and st is not None:
+                        good = st.ravel() == 1
+                        if np.any(good):
+                            disp = np.linalg.norm(nxt[good] - prev_flow_pts[good], axis=1)
+                            lk_vel = float(np.percentile(disp, 80) * fps)
+                prev_flow_gray = small_g
+                prev_flow_pts = cv2.goodFeaturesToTrack(small_g, maxCorners=24, qualityLevel=0.05, minDistance=16)
+                entry["lk_flow_vel"] = round(lk_vel, 2)
+                flow_vel_by_shot.setdefault(shot["id"], []).append((prog, lk_vel))
             track_map[str(fidx)] = entry
+
+        for shot in shots:
+            vels = flow_vel_by_shot.get(shot["id"])
+            if vels and len(vels) >= 4:
+                # Ignore boundary frame jump (first frame) when finding peak motion velocity
+                inner = vels[1:-1] if len(vels) > 4 else vels
+                best_prog, _ = max(inner, key=lambda x: x[1])
+                shot.setdefault("camera", {})["peak_punch_progress"] = round(float(max(0.15, min(0.85, best_prog))), 3)
 
         tracking_json_path.write_text(json.dumps(track_map), encoding="utf-8")
 
@@ -524,6 +721,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         env = dict(os.environ)
         env["LEAFRAY_NODE_MODULES"] = str(NODE_STACK_MODULES)
         env["LEAFRAY_FFMPEG_EXE"] = resolve_ffmpeg()
+        env["LEAFRAY_EDITORIAL_PYTHON"] = sys.executable
         _layer_engine_map = {
             "webgl_fluid": "webgl_fluid_navier_stokes",
             "quarks_vfx": "three_quarks_particle_vfx",
@@ -802,6 +1000,17 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                     rim_col = np.array([135.0, 185.0, 225.0], dtype=np.float32) * (min(0.45, rim_boost) * 0.16)
                     frame = np.clip(frame.astype(np.float32) + dir_edge * rim_col, 0, 255).astype(np.uint8)
 
+                # Keep the footage visible beneath a translucent closing card.
+                active_end_card = next(
+                    (layer for layer in mg_layers if layer.get("type") == "end_card" and active(layer, fidx, fps)),
+                    None,
+                )
+                if active_end_card is not None:
+                    ec_env = min(1.0, max(0.0, (t_sec - float(active_end_card["start_s"])) / 0.30))
+                    blur_sigma = 4.2 * ec_env
+                    if blur_sigma >= 0.35:
+                        frame = cv2.GaussianBlur(frame, (0, 0), sigmaX=blur_sigma, sigmaY=blur_sigma)
+
                 # Composite foreground_overlay
                 if fidx in graphics_indices.get("foreground_overlay", ()):
                     ok, ov = z_passes["foreground_overlay"].read()
@@ -871,6 +1080,8 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     mem_info = psutil.Process(os.getpid()).memory_info()
     peak_rss_mb = round(getattr(mem_info, "peak_wset", mem_info.rss) / (1024.0 * 1024.0), 1)
     return {
+        **({"design_tokens": str(tmp_dir / "design_tokens.json"),
+            "editorial_overlay_report": str(diagnostics_path)} if "tokens" in design else {}),
         "composition": str(comp_abs),
         "output_mp4": str(out_mp4),
         "resolution": f"{w}x{h}",

@@ -7,7 +7,7 @@
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
-import { spawn } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 
@@ -28,6 +28,7 @@ const FONT_DIR = path.join(
   'fonts'
 );
 const GSAP_PATH = path.join(NODE_STACK_MODULES, 'gsap', 'dist', 'gsap.min.js');
+const SPLIT_TEXT_PATH = path.join(NODE_STACK_MODULES, 'gsap', 'dist', 'SplitText.min.js');
 const THREE_BUILD_DIR = path.join(NODE_STACK_MODULES, 'three', 'build');
 const PRO_VENDOR_DIR = path.join(__dirname, 'vendor');
 
@@ -102,6 +103,9 @@ function startLocalAssetServer() {
       } else if (urlPath === '/vendor/gsap.min.js' && fs.existsSync(GSAP_PATH)) {
         filePath = GSAP_PATH;
         contentType = 'application/javascript';
+      } else if (urlPath === '/vendor/SplitText.min.js' && fs.existsSync(SPLIT_TEXT_PATH)) {
+        filePath = SPLIT_TEXT_PATH;
+        contentType = 'application/javascript';
       } else if (urlPath.startsWith('/vendor/three.quarks') || urlPath.startsWith('/vendor/spark.module') || urlPath.startsWith('/vendor/lottie')) {
         const fname = path.basename(urlPath);
         const cand = path.join(PRO_VENDOR_DIR, fname);
@@ -162,8 +166,11 @@ function buildFontCss(baseUrl) {
 
 function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   const { meta, design_system, motion_graphics } = comp;
-  const pal = design_system.palette;
-  const typo = design_system.typography;
+  const token = design_system.tokens || {};
+  const pal = { ...design_system.palette, primary: token.primary || design_system.palette.primary,
+    accent: token.accent || design_system.palette.accent };
+  const typo = { ...design_system.typography, ...token };
+  const scriptFallback = token.script_fallback || 'Noto Sans Devanagari';
   const mat = design_system.materials || {};
   const layers = (motion_graphics?.layers || []).filter(l => l.z_layer === targetZLayer);
   const isPortrait = meta.height > meta.width;
@@ -175,14 +182,22 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
 <meta charset="utf-8" />
 <style>
   ${fontCss}
-  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --surface-dark: ${token.surface_dark || '#111318'};
+    --surface-light: ${token.surface_light || '#f7f2ea'};
+    --radius: ${token.radius_px ?? 16}px;
+    --stroke: ${token.stroke_px ?? 1}px;
+    --shadow: ${token.shadow || '0 14px 36px #0007'};
+    --grid: ${token.grid_px ?? 8}px;
+  }
+  * { font-variant-numeric: ${token.numeric_variant || 'tabular-nums'}; box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: ${meta.width}px;
     height: ${meta.height}px;
     overflow: hidden;
     background: transparent !important;
-    font-family: '${typo.body_font}', 'Inter', 'DM Sans', sans-serif;
-    color: ${pal.ink};
+    font-family: '${typo.body_font}', '${scriptFallback}', sans-serif;
+    color: ${pal.ink || "var(--surface-light)"};
     -webkit-font-smoothing: antialiased;
   }
   #webgl-bg {
@@ -205,7 +220,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   .kinetic-hero.align-left { align-items: flex-start; text-align: left; background: linear-gradient(90deg, rgba(6,5,5,0.74) 0%, rgba(6,5,5,0.36) 45%, rgba(6,5,5,0.0) 76%); }
   .kinetic-hero.align-right { align-items: flex-end; text-align: right; background: linear-gradient(270deg, rgba(6,5,5,0.74) 0%, rgba(6,5,5,0.36) 45%, rgba(6,5,5,0.0) 76%); }
   .eyebrow {
-    font-family: '${typo.mono_font || 'JetBrains Mono'}', monospace;
+    font-family: '${typo.mono_font || 'JetBrains Mono'}', '${scriptFallback}', monospace;
     font-size: ${isPortrait ? 15 : 18}px; letter-spacing: 0.34em; text-transform: uppercase;
     color: ${pal.accent}; margin-bottom: 18px;
     display: flex; align-items: center; gap: 16px;
@@ -217,7 +232,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   .mask-line { overflow: hidden; display: block; padding-bottom: 6px; }
   .display-word {
     display: inline-block;
-    font-family: '${typo.display_font}', 'Cormorant Garamond', serif;
+    font-family: '${typo.display_font}', '${scriptFallback}', serif;
     font-weight: 700;
     line-height: 0.96;
     letter-spacing: ${typo.display_tracking_em ?? 0.04}em;
@@ -230,6 +245,36 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   }
 
   /* Glassmorphic Specification / Insight Card */
+  .editorial-box {
+    position: absolute; inset: auto; display: flex; flex-direction: column;
+    justify-content: center; align-items: stretch; overflow: hidden;
+    border-radius: var(--radius); padding: calc(2 * var(--grid));
+    overflow-wrap: anywhere;
+  }
+  .editorial-box.glass-card, .editorial-box.caption-dock, .editorial-box.end-card, .editorial-box.chapter-box {
+    border: var(--stroke) solid color-mix(in srgb, currentColor 24%, transparent);
+    box-shadow: var(--shadow); transform: none;
+    background-color: var(--surface-dark);
+  }
+  .editorial-box .cap-word { font-size: clamp(18px, 3vw, 38px); }
+  .editorial-box.caption-dock, .editorial-box.chapter-box { flex-direction: row; align-items: center; flex-wrap: wrap; align-content: center; }
+  .editorial-box.end-card, .editorial-box.monumental-wrap { align-items: center; }
+  .editorial-box.monumental-wrap { text-align: center !important; }
+  .editorial-box svg text { fill: currentColor; }
+  .editorial-box .end-monogram { width: 0.65em; height: 0.65em; font-size: 56px; margin-bottom: var(--grid); border-color: var(--local-accent); }
+  .editorial-box .end-monogram span { font-size: 0.35em; }
+  .editorial-box .end-rule { background: linear-gradient(90deg, transparent, var(--local-accent), transparent); margin: var(--grid) 0; max-width: 80%; }
+  .editorial-box .end-brand { font-size: clamp(20px, 6vw, 88px); line-height: 1.08; letter-spacing: 0.12em; }
+  .editorial-box .end-tag { font-size: clamp(14px, 1.8vw, 18px); }
+  .editorial-box .glass-metric { font-size: clamp(26px, 6vw, 66px); }
+  .editorial-box .display-word { max-width: 100%; }
+  .editorial-box .glass-kicker, .editorial-box .eyebrow, .editorial-box .cap-word.active, .editorial-box .end-monogram span {
+    color: var(--local-accent) !important;
+  }
+  .editorial-box :is(span,div):not(.glass-kicker,.eyebrow,.cap-word.active,.end-monogram span) { color: inherit; text-shadow: none; }
+  .editorial-box .cap-word.emphasis { border-color: var(--local-accent); }
+  .editorial-box .display-word.is-accent { color: var(--local-accent) !important; }
+  .editorial-box .eyebrow-rule { background: var(--local-accent); }
   .glass-card {
     position: absolute;
     background: linear-gradient(135deg, rgba(10,11,15,0.86), rgba(22,20,24,0.76));
@@ -240,12 +285,12 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
     color: ${pal.ink};
   }
   .glass-kicker {
-    font-family: '${typo.mono_font || 'JetBrains Mono'}', monospace;
+    font-family: '${typo.mono_font || 'JetBrains Mono'}', '${scriptFallback}', monospace;
     font-size: 14px; letter-spacing: 0.28em; text-transform: uppercase;
     color: ${pal.accent}; margin-bottom: 10px; font-weight: 600;
   }
   .glass-metric {
-    font-family: '${typo.display_font}', serif;
+    font-family: '${typo.display_font}', '${scriptFallback}', serif;
     font-size: 66px; font-weight: 700; line-height: 1.0; color: ${pal.ink};
   }
   .glass-desc {
@@ -264,14 +309,14 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
     width: 100%; height: 100%;
   }
   .monumental-text {
-    font-family: '${typo.display_font}', 'Barlow Condensed', 'Impact', sans-serif;
+    font-family: '${typo.display_font}', '${scriptFallback}', sans-serif;
     font-size: 270px; font-weight: 900; letter-spacing: 0.08em; line-height: 0.88;
     text-transform: uppercase;
     color: rgba(248, 245, 238, 0.92);
     text-shadow: 0 28px 70px rgba(0,0,0,0.58);
   }
   .monumental-sub {
-    font-family: '${typo.mono_font || typo.body_font}', monospace;
+    font-family: '${typo.mono_font || typo.body_font}', '${scriptFallback}', monospace;
     font-size: 22px; font-weight: 700; letter-spacing: 0.36em;
     color: ${pal.accent}; margin-top: 18px; text-transform: uppercase;
     text-shadow: 0 6px 20px rgba(0,0,0,0.75);
@@ -294,7 +339,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   }
   .cap-word {
     display: inline-block; margin: 0 9px;
-    font-family: '${typo.body_font}', 'Inter', sans-serif;
+    font-family: '${typo.body_font}', '${scriptFallback}', sans-serif;
     font-size: ${isPortrait ? 34 : 40}px; font-weight: 600; letter-spacing: 0.01em;
     color: rgba(240, 242, 246, 0.56);
   }
@@ -318,7 +363,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   }
   .lt-bar { width: 4px; background: ${pal.accent}; border-radius: 2px; }
   .lt-name {
-    font-family: '${typo.display_font}', serif; font-size: 36px; font-weight: 700;
+    font-family: '${typo.display_font}', '${scriptFallback}', serif; font-size: 36px; font-weight: 700;
     letter-spacing: 0.04em; color: #ffffff; text-shadow: 0 4px 18px rgba(0,0,0,0.6);
   }
   .lt-role {
@@ -335,7 +380,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   .end-card {
     width: 100%; height: 100%;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: radial-gradient(circle at 50% 44%, #24170e, #060505 74%);
+    background: radial-gradient(circle at 50% 46%, color-mix(in srgb, ${pal.primary} 46%, transparent) 0%, #050506a6 100%);
   }
   .end-monogram {
     width: 96px; height: 96px; border: 1.5px solid ${pal.accent};
@@ -343,11 +388,11 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
     transform: rotate(45deg); margin-bottom: 42px;
   }
   .end-monogram span {
-    transform: rotate(-45deg); font-family: '${typo.display_font}', serif;
+    transform: rotate(-45deg); font-family: '${typo.display_font}', '${scriptFallback}', serif;
     font-size: 36px; color: ${pal.accent}; font-weight: 700;
   }
   .end-brand {
-    font-family: '${typo.display_font}', serif; font-size: ${isPortrait ? 72 : 114}px; font-weight: 700;
+    font-family: '${typo.display_font}', '${scriptFallback}', serif; font-size: ${isPortrait ? 72 : 114}px; font-weight: 700;
     letter-spacing: 0.22em; color: ${pal.ink}; text-transform: uppercase; text-align: center;
   }
   .end-rule {
@@ -355,7 +400,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
     margin: 26px 0;
   }
   .end-tag {
-    font-family: '${typo.mono_font || 'JetBrains Mono'}', monospace;
+    font-family: '${typo.mono_font || 'JetBrains Mono'}', '${scriptFallback}', monospace;
     font-size: ${isPortrait ? 15 : 20}px; letter-spacing: 0.32em; text-transform: uppercase;
     color: rgba(246, 236, 220, 0.82); text-align: center;
   }
@@ -367,6 +412,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
 <canvas id="three-stage" width="${meta.width}" height="${meta.height}"></canvas>
 <div id="stage"></div>
 <script src="${baseUrl}/vendor/gsap.min.js"></script>
+${fs.existsSync(SPLIT_TEXT_PATH) ? `<script src="${baseUrl}/vendor/SplitText.min.js"></script>` : ''}
 <script src="${baseUrl}/vendor/lottie.min.js"></script>
 <script type="module">
 import * as THREE from '${baseUrl}/vendor/three.module.js';
@@ -412,7 +458,7 @@ const MEASURED_EASE = {
   accelExit: _guard(t => Math.pow(t, 2.6)),
   crashOut: _guard(t => Math.pow(t, 3.97)),
 };
-const activeEaseFn = MEASURED_EASE[(MAT.motion_ease || 'softLand')] || MEASURED_EASE.softLand;
+const activeEaseFn = MEASURED_EASE[(COMP.design_system.tokens?.easing || MAT.motion_ease || 'softLand')] || MEASURED_EASE.softLand;
 
 // 1. Native WebGL2 GLSL Volumetric Specular Light Sweep, Dust Motes & Orbital Rings Shader
 let gl = null, glProg = null, uTimeLoc = null, uOpLoc = null, uColLoc = null, uRingsLoc = null, uModeLoc = null;
@@ -679,6 +725,7 @@ if ('${targetZLayer}' === 'foreground_overlay' && MAT.letterbox_ratio && MAT.let
   }
 }
 
+const escAttr = s => esc(s).replace(/"/g,'&quot;');
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 
 const domLayers = LAYERS.map(layer => {
@@ -692,7 +739,7 @@ const domLayers = LAYERS.map(layer => {
     el.classList.add('kinetic-hero', 'align-' + align);
     if (c.top_offset_px) el.style.paddingTop = c.top_offset_px + 'px';
     const linesHtml = (c.lines || []).map((ln, idx) =>
-      \`<span class="mask-line"><span class="display-word" data-line="\${idx}" style="font-size:\${c.font_size || (W < H ? 74 : 116)}px; color:\${idx === c.accent_line ? PAL.accent : PAL.ink}">\${esc(ln)}</span></span>\`
+      \`<span class="mask-line"><span class="display-word \${idx === c.accent_line ? 'is-accent' : ''}" data-line="\${idx}" style="font-size:\${c.font_size || (W < H ? 74 : 116)}px; color:\${idx === c.accent_line ? PAL.accent : PAL.ink}">\${esc(ln)}</span></span>\`
     ).join('');
     el.innerHTML = \`
       \${c.eyebrow ? \`<div class="eyebrow"><span class="eyebrow-rule"></span><span>\${esc(c.eyebrow)}</span></div>\` : ''}
@@ -734,9 +781,9 @@ const domLayers = LAYERS.map(layer => {
           const x = 180 + i * 195;
           return \`<line x1="\${x}" y1="120" x2="\${x}" y2="210" stroke="\${PAL.accent}" stroke-width="4" opacity="0.65"/>
                   <line x1="\${x}" y1="870" x2="\${x}" y2="960" stroke="\${PAL.accent}" stroke-width="4" opacity="0.65"/>
-                  <text x="\${x}" y="275" fill="\${PAL.ink}" font-family="DM Sans, sans-serif" font-size="38" font-weight="700" text-anchor="middle" opacity="0.72">0\${i+1}M</text>\`;
+                  <text x="\${x}" y="275" fill="\${PAL.ink}" font-family="${typo.body_font}, ${scriptFallback}, sans-serif" font-size="38" font-weight="700" text-anchor="middle" opacity="0.72">0\${i+1}M</text>\`;
         }).join('')}
-        <text x="960" y="760" fill="\${PAL.accent}" font-family="Barlow Condensed, Impact, sans-serif" font-size="135" letter-spacing="28" text-anchor="middle" opacity="0.82">\${esc(c.label || 'KINETIC VECTOR // TRACKING')}</text>
+        <text x="960" y="760" fill="\${PAL.accent}" font-family="${typo.display_font}, ${scriptFallback}, sans-serif" font-size="135" letter-spacing="28" text-anchor="middle" opacity="0.82">\${esc(c.label || 'KINETIC VECTOR // TRACKING')}</text>
       </svg>
     \`;
   } else if (layer.type === 'subject_callout') {
@@ -747,7 +794,7 @@ const domLayers = LAYERS.map(layer => {
           <circle class="c-dot" cx="0" cy="0" r="4" fill="\${PAL.accent}" />
           <polyline class="c-line" points="0,0 -70,-52 -285,-52" fill="none" stroke="\${PAL.accent}" stroke-width="2" />
           <rect x="-310" y="-104" width="256" height="48" rx="6" fill="rgba(10,14,20,0.82)" stroke="rgba(255,205,112,0.48)" stroke-width="1.2" />
-          <text class="c-title" x="-294" y="-82" fill="\${PAL.accent}" font-family="Inter, sans-serif" font-size="13" font-weight="700" letter-spacing="2.0">\${esc(c.label || 'TRACKED TELEMETRY')}</text>
+          <text class="c-title" x="-294" y="-82" fill="\${PAL.accent}" font-family="${typo.body_font}, ${scriptFallback}, sans-serif" font-size="13" font-weight="700" letter-spacing="2.0">\${esc(c.label || 'TRACKED TELEMETRY')}</text>
           <text class="c-val" x="-294" y="-64" fill="#ffffff" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700">\${esc(c.static_value || 'LOCKED')}</text>
         </g>
       </svg>
@@ -760,7 +807,7 @@ const domLayers = LAYERS.map(layer => {
     el.innerHTML = \`
       <div style="position:absolute; \${pos} display:flex; align-items:center; gap:14px; background:rgba(12,14,18,0.84); border:1px solid rgba(232,168,72,0.38); border-radius:10px; padding:12px 22px; box-shadow:0 12px 32px rgba(0,0,0,0.42);">
         <span style="width:9px; height:9px; border-radius:50%; background:\${PAL.accent}; display:inline-block;"></span>
-        <span style="font-family:'JetBrains Mono',monospace; font-size:15px; letter-spacing:0.22em; color:\${PAL.accent}; font-weight:700;">\${esc(c.code || '01')}</span>
+        <span style="font-family:'JetBrains Mono','${scriptFallback}',monospace; font-size:15px; letter-spacing:0.22em; color:\${PAL.accent}; font-weight:700;">\${esc(c.code || '01')}</span>
         <span style="font-size:16px; letter-spacing:0.16em; text-transform:uppercase; color:#ffffff; font-weight:600;">\${esc(c.label || '')}</span>
       </div>
     \`;
@@ -792,7 +839,7 @@ const domLayers = LAYERS.map(layer => {
       <div style="margin-top:14px;">
         <div style="display:flex; justify-content:space-between; font-size:15px; font-weight:600; color:#eef1f6;">
           <span>\${esc(b.label || '')}</span>
-          <span style="font-family:'JetBrains Mono',monospace; color:\${PAL.accent};">\${esc(b.value_text || '')}</span>
+          <span style="font-family:'JetBrains Mono','${scriptFallback}',monospace; color:\${PAL.accent};" class="info-value" data-value="\${escAttr(b.value_text || '')}">\${esc(b.value_text || '')}</span>
         </div>
         <div class="bar-track" style="height:6px; margin-top:6px;">
           <div class="info-bar-fill" data-pct="\${Number(b.value_pct ?? 75)}" style="height:100%; width:0%; background:linear-gradient(90deg,\${PAL.accent},#fff2d6);"></div>
@@ -828,7 +875,7 @@ const domLayers = LAYERS.map(layer => {
             \${paths.map((d, i) => \`<path d="\${esc(d)}" stroke-width="\${2.2 + (i % 2) * 0.6}" opacity="0.88"/>\`).join('')}
             \${nodes.map(n => \`<circle cx="\${Number(n.x)}" cy="\${Number(n.y)}" r="7" fill="\${PAL.accent}"/>\`).join('')}
           </g>
-          \${nodes.map(n => \`<text x="\${Number(n.x) + 14}" y="\${Number(n.y) + 4}" fill="#ffffff" font-family="Inter, sans-serif" font-size="13" font-weight="700" letter-spacing="1.4">\${esc(n.label)}</text>\`).join('')}
+          \${nodes.map(n => \`<text x="\${Number(n.x) + 14}" y="\${Number(n.y) + 4}" fill="#ffffff" font-family="${typo.body_font}, ${scriptFallback}, sans-serif" font-size="13" font-weight="700" letter-spacing="1.4">\${esc(n.label)}</text>\`).join('')}
         </svg>
         <div class="glass-desc" style="font-size:16px;">\${esc(c.caption || '')}</div>
       </div>
@@ -889,7 +936,7 @@ const domLayers = LAYERS.map(layer => {
         </svg>
         <div>
           <div class="glass-kicker" style="margin-bottom:2px;">\${esc(c.label || 'VOICE SYNC')}</div>
-          <div class="viseme-code" style="font-family:'JetBrains Mono',monospace; font-size:16px; font-weight:700; color:\${PAL.ink};">SHAPE X</div>
+          <div class="viseme-code" style="font-family:'JetBrains Mono','${scriptFallback}',monospace; font-size:16px; font-weight:700; color:\${PAL.ink};">SHAPE X</div>
         </div>
       </div>
     \`;
@@ -919,15 +966,39 @@ const domLayers = LAYERS.map(layer => {
     el.innerHTML = \`
       <div class="end-card">
         <div class="end-monogram"><span>\${esc(c.monogram || 'LR')}</span></div>
-        <div class="end-brand">\${esc(c.brand || COMP.creative_concept.brand_or_subject)}</div>
+        <div class="end-brand">\${esc(c.brand ?? COMP.creative_concept.brand_or_subject)}</div>
         <div class="end-rule" style="width:0px;"></div>
-        <div class="end-tag">\${esc(c.tagline || COMP.creative_concept.tagline || '')}</div>
+        <div class="end-tag">\${esc(c.tagline ?? COMP.creative_concept.tagline ?? '')}</div>
       </div>
     \`;
   } else if (layer.type === 'custom_html_overlay') {
     el.innerHTML = c.__sanitized_html || '';
   }
 
+  if (c.editorial_box && c.local_contrast) {
+    const [x1, y1, x2, y2] = c.editorial_box;
+    const box = el.querySelector('.glass-card, .caption-dock, .end-card, .lower-third, .monumental-wrap') || (layer.type === 'chapter_badge' ? el.firstElementChild : el);
+    box.className = box.className.replace(/align-\w+/g, '');
+    box.classList.add('editorial-box');
+    if (layer.type === 'chapter_badge') box.classList.add('chapter-box');
+    const contrast = c.local_contrast;
+    box.style.inset = 'auto';
+    box.style.left = (x1 * W) + 'px';
+    box.style.top = (y1 * H) + 'px';
+    box.style.width = ((x2 - x1) * W) + 'px';
+    box.style.height = ((y2 - y1) * H) + 'px';
+    box.style.maxWidth = 'none';
+    if (layer.type === 'monumental_behind') box.style.padding = 'var(--grid)';
+    box.style.textAlign = 'left';
+    box.style.color = contrast.ink;
+    box.style.setProperty('--local-accent', contrast.accent);
+    box.style.background = contrast.scrim_alpha
+      ? contrast.scrim + Math.round(contrast.scrim_alpha * 255).toString(16).padStart(2, '0')
+      : 'transparent';
+    for (const copyEl of box.querySelectorAll('div, span')) {
+      copyEl.style.color = '';
+    }
+  }
   stage.appendChild(el);
   let lottieAnim = null;
   if (layer.type === 'lottie_animation' && window.lottie) {
@@ -992,7 +1063,10 @@ window.__setFrame = function(frameIdx, t) {
       const env = ease.clamp(local / 0.5) * ease.clamp((dur - local) / 0.5);
       gl.useProgram(glProg);
       gl.uniform1f(uTimeLoc, t);
-      gl.uniform1f(uOpLoc, env * (activeShader.content?.intensity ?? 0.65));
+      const glIntensity = activeShader.type === 'end_card'
+        ? Math.min(0.28, activeShader.content?.intensity ?? 0.28)
+        : (activeShader.content?.intensity ?? 0.65);
+      gl.uniform1f(uOpLoc, env * glIntensity);
       gl.uniform3fv(uColLoc, accentRgb);
       gl.uniform1f(uRingsLoc, activeShader.content?.show_rings ? 1.0 : 0.0);
       gl.uniform1f(uModeLoc, activeShader.content?.style === 'kinetic_grid' ? 1.0 : 0.0);
@@ -1042,43 +1116,67 @@ window.__setFrame = function(frameIdx, t) {
     }
     const local = t - start;
     const dur = Math.max(0.05, end - start);
-    const inP = layer.type === 'end_card' ? ease.clamp(local / 0.30) : activeEaseFn(ease.clamp(local / 0.65));
-    const outP = layer.type === 'end_card' ? 1.0 : ease.clamp((dur - local) / 0.45);
+    const c = layer.content || {};
+    const timing = c.timing;
+    const localFrame = Math.round(local * COMP.meta.fps);
+    const remaining = Math.round((end - t) * COMP.meta.fps);
+    const inP = timing ? activeEaseFn(ease.clamp(localFrame / timing.enter_frames))
+      : (layer.type === 'end_card' ? ease.clamp(local / 0.28)
+        : activeEaseFn(ease.clamp(local / (layer.type === 'monumental_behind' ? 0.45 : 0.65))));
+    const outP = timing ? ease.clamp(remaining / timing.exit_frames)
+      : (layer.type === 'end_card' ? 1.0 : ease.clamp((dur - local) / 0.45));
     const alpha = Math.min(inP, outP);
     el.style.opacity = String(alpha);
 
-    const c = layer.content || {};
     if (layer.type === 'kinetic_title') {
       _stateKey += '|kt:' + layer.id + ':' + ((local < 1.1 || (dur - local) < 0.5) ? frameIdx : 'hold');
-      const words = el.querySelectorAll('.display-word');
-      words.forEach((wEl, idx) => {
-        const p = ease.outExpo(ease.clamp((local - idx * 0.11) / 0.72));
-        wEl.style.transform = \`translateY(\${(1 - p) * 115}%) scale(\${0.96 + 0.04 * p})\`;
+      const lines = el.querySelectorAll('.display-word');
+      lines.forEach((line, idx) => {
+        const parts = line.querySelectorAll('.split-word');
+        const units = parts.length ? parts : [line];
+        units.forEach((unit, wordIdx) => {
+          const p = timing
+            ? activeEaseFn(ease.clamp((localFrame - idx * timing.stagger_frames - wordIdx) / timing.enter_frames))
+            : ease.outExpo(ease.clamp((local - idx * 0.11) / 0.72));
+          unit.style.transform = 'translateY(' + ((1 - p) * 115) + '%) scale(' + (0.96 + 0.04 * p) + ')';
+        });
       });
       const sub = el.querySelector('.sub-copy');
-      if (sub) {
-        const sp = ease.outQuart(ease.clamp((local - 0.28) / 0.65));
-        sub.style.opacity = String(sp * outP);
-        sub.style.transform = \`translateY(\${(1 - sp) * 26}px)\`;
-      }
+      if (sub) sub.style.opacity = String(Math.min(inP, outP));
+      if (timing && localFrame <= timing.enter_frames + timing.line_delay_frames) _stateKey += ':' + frameIdx;
       const rule = el.querySelector('.eyebrow-rule');
       if (rule) rule.style.width = (56 * inP) + 'px';
 
-    } else if (layer.type === 'glass_card') {
+    } else if (layer.type === 'glass_card' || (layer.type === 'emphasis_card' && timing)) {
       _stateKey += '|gc:' + layer.id + ':' + ((local < 1.35 || (dur - local) < 0.5) ? frameIdx : 'hold');
       const card = el.querySelector('.glass-card');
-      card.style.transform = \`translateY(\${(1 - inP) * 34}px)\`;
+      const transform = c.archetype === 'transient_punch'
+        ? 'scale(' + (0.94 + 0.06 * MEASURED_EASE.snapSettle(ease.clamp(localFrame / timing.enter_frames))) + ')'
+        : 'translateY(' + ((1 - inP) * 34) + 'px)';
+      for (const part of c.editorial_box ? card.children : [card]) part.style.transform = transform;
+      const metric = card.querySelector('.glass-metric');
+      if (metric && c.archetype === 'odometer_counter') {
+        const match = String(c.metric || '').match(/^(\\d+(?:\\.\\d+)?)(.*)$/);
+        if (match) {
+          const digits = (match[1].split('.')[1] || '').length;
+          metric.textContent = (Number(match[1]) * inP).toFixed(digits) + match[2];
+        }
+      }
       const fill = el.querySelector('.bar-fill');
       if (fill) {
-        const bp = ease.inOutCubic(ease.clamp((local - 0.15) / 1.1));
+        const bp = timing ? inP : ease.inOutCubic(ease.clamp((local - 0.15) / 1.1));
         fill.style.width = ((c.bar_pct ?? 88) * bp) + '%';
       }
 
     } else if (layer.type === 'infographic_panel') {
       _stateKey += '|ip:' + layer.id + ':' + ((local < 1.35 || (dur - local) < 0.5) ? frameIdx : 'hold');
       const card = el.querySelector('.glass-card');
-      card.style.transform = \`translateX(\${(1 - inP) * 38}px)\`;
-      const bp = ease.inOutCubic(ease.clamp((local - 0.15) / 1.1));
+      for (const part of c.editorial_box ? card.children : [card]) part.style.transform = 'translateX(' + ((1 - inP) * 38) + 'px)';
+      const bp = timing ? inP : ease.inOutCubic(ease.clamp((local - 0.15) / 1.1));
+      if (timing) el.querySelectorAll('.info-value').forEach(value => {
+        const match = value.dataset.value.match(/^(\\d+(?:\\.\\d+)?)(.*)$/);
+        if (match) value.textContent = (Number(match[1]) * inP).toFixed((match[1].split('.')[1] || '').length) + match[2];
+      });
       el.querySelectorAll('.info-bar-fill').forEach(b => {
         b.style.width = (Number(b.dataset.pct || 75) * bp) + '%';
       });
@@ -1086,8 +1184,15 @@ window.__setFrame = function(frameIdx, t) {
     } else if (layer.type === 'monumental_behind') {
       _stateKey += '|mb:' + layer.id + ':' + frameIdx;
       const txt = el.querySelector('.monumental-text');
-      txt.style.transform = \`translateY(\${(1 - inP) * 60}px) scale(\${0.94 + 0.06 * inP + (local/dur)*0.03})\`;
-      txt.style.letterSpacing = (0.06 + (local / dur) * 0.05) + 'em';
+      const sub = el.querySelector('.monumental-sub');
+      const exitEase = 1.0 - outP;
+      txt.style.transform = \`translateY(\${((1 - inP) * 52 - exitEase * 26).toFixed(1)}px) scale(\${(0.94 + 0.06 * inP + (local / dur) * 0.025 - exitEase * 0.03).toFixed(4)})\`;
+      txt.style.letterSpacing = (0.06 + (local / dur) * 0.045) + 'em';
+      if (sub) {
+        const subIn = ease.clamp((local - 0.16) / 0.34);
+        sub.style.opacity = String(subIn * outP);
+        sub.style.transform = \`translateY(\${((1 - subIn) * 14).toFixed(1)}px)\`;
+      }
 
     } else if (layer.type === 'subject_callout') {
       _stateKey += '|sc:' + layer.id + ':' + frameIdx;
@@ -1126,12 +1231,17 @@ window.__setFrame = function(frameIdx, t) {
         _stateKey += '|cap:' + activeCue.start_s + ':' + actIdx;
         const emphasisSet = new Set((c.emphasis_words || []).map(w => w.toLowerCase()));
         dock.innerHTML = activeCue.words.map(w => {
-          const clean = w.word.replace(/[^a-zA-Z0-9'-]/g, '').toLowerCase();
+          const clean = w.word.replace(/[^\\p{L}\\p{M}\\p{N}'-]/gu, '').toLowerCase();
           const isAct = t >= w.start && t <= w.end + 0.06;
           const isSpoken = t > w.end + 0.06;
           const isEmph = emphasisSet.has(clean);
           const cls = ['cap-word', isAct ? 'active' : (isSpoken ? 'spoken' : ''), isEmph ? 'emphasis' : ''].join(' ');
-          return \`<span class="\${cls}">\${esc(w.word)}</span>\`;
+          const step = Math.max(0, frameIdx - Math.ceil(w.start * COMP.meta.fps));
+          const spring = isAct && c.archetype === 'active_word_spring_highlight'
+            ? MEASURED_EASE.popOver(ease.clamp(step / Math.ceil(0.24 * COMP.meta.fps))) : 1;
+          if (isAct && step <= Math.ceil(0.24 * COMP.meta.fps)) _stateKey += ':' + frameIdx;
+          const style = isAct ? ' style="transform:translateY(' + (-3 * spring) + 'px) scale(' + (1 + 0.06 * spring) + ')"' : '';
+          return \`<span class="\${cls}"\${style}>\${esc(w.word)}</span>\`;
         }).join('');
       }
 
@@ -1203,7 +1313,7 @@ window.__setFrame = function(frameIdx, t) {
         </svg>
         <div>
           <div class="glass-kicker" style="margin-bottom:2px;">\${esc(c.label || 'VOICE SYNC')}</div>
-          <div class="viseme-code" style="font-family:'JetBrains Mono',monospace; font-size:16px; font-weight:700; color:\${PAL.ink};">SHAPE X</div>
+          <div class="viseme-code" style="font-family:'JetBrains Mono','${scriptFallback}',monospace; font-size:16px; font-weight:700; color:\${PAL.ink};">SHAPE X</div>
         </div>
       </div>
     \`;
@@ -1234,11 +1344,11 @@ window.__setFrame = function(frameIdx, t) {
       const rule = el.querySelector('.end-rule');
       const brand = el.querySelector('.end-brand');
       const tag = el.querySelector('.end-tag');
-      const rp = ease.outExpo(ease.clamp((local - 0.18) / 0.85));
+      const rp = timing ? inP : ease.outExpo(ease.clamp((local - 0.08) / 0.55));
       rule.style.width = Math.round(420 * rp) + 'px';
-      brand.style.letterSpacing = (0.14 + 0.09 * rp) + 'em';
-      brand.style.transform = \`scale(\${0.94 + 0.06 * rp})\`;
-      tag.style.opacity = String(ease.clamp((local - 0.35) / 0.6));
+      brand.style.letterSpacing = (0.14 + 0.08 * rp) + 'em';
+      brand.style.transform = \`scale(\${0.95 + 0.05 * rp})\`;
+      tag.style.opacity = String(timing ? 1 : ease.clamp((local - 0.18) / 0.40));
     } else if (layer.type === 'vector_math_diagram') {
       _stateKey += '|vm:' + layer.id + ':' + frameIdx;
       const drawP = activeEaseFn(ease.clamp((local - 0.1) / Math.max(0.6, dur * 0.55)));
@@ -1298,6 +1408,10 @@ async function main() {
     throw new Error('Usage: node web_renderer.mjs <comp.json> <z_layer> <out.mov> [tracking.json]');
   }
   const comp = JSON.parse(fs.readFileSync(compPath, 'utf8'));
+  if (comp.design_system?.tokens) {
+    execFileSync(process.env.LEAFRAY_EDITORIAL_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
+      ['-B', '-m', 'leafray_stack.pro_studio.editorial_graphics', path.resolve(compPath)], { cwd: REPO_ROOT, stdio: 'inherit' });
+  }
   // Sanitize any custom_html_overlay fragments before building page
   for (const lyr of (comp.motion_graphics?.layers || [])) {
     if (lyr.type === 'custom_html_overlay' && lyr.content) {
@@ -1344,7 +1458,21 @@ async function main() {
     await page.goto(`${baseUrl}/stage.html`, { waitUntil: 'load' });
     await page.setContent(html, { waitUntil: 'load' });
     await page.waitForFunction(() => typeof window.__setFrame === 'function', { timeout: 15000 });
-    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      const splitText = window.SplitText?.SplitText || window.SplitText;
+      if (splitText?.create) {
+        for (const line of document.querySelectorAll('.editorial-box .display-word')) {
+          splitText.create(line, { type: 'words', wordsClass: 'split-word' });
+        }
+      }
+      for (const box of document.querySelectorAll('.editorial-box:not(.caption-dock)')) {
+        const text = box.querySelectorAll('.display-word, .glass-metric, .end-brand, .monumental-text');
+        for (let step = 0; step < 10 && box.scrollHeight > box.clientHeight; step++) {
+          for (const item of text) item.style.fontSize = (parseFloat(getComputedStyle(item).fontSize) * 0.9) + 'px';
+        }
+      }
+    });
 
     const ff = spawn(ffmpegExe, [
       '-y', '-loglevel', 'error',

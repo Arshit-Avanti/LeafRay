@@ -11,6 +11,7 @@ Combines:
 
 from __future__ import annotations
 
+from collections import deque
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +32,118 @@ def _ensure_mediapipe():
     from mediapipe.tasks import python as mp_python
     from mediapipe.tasks.python import vision as mp_vision
     return mp, mp_python, mp_vision
+
+
+def refine_matte_guided_filter(
+    mask_f32: np.ndarray,
+    guide_bgr_u8: np.ndarray,
+    *,
+    radius: int = 6,
+    eps: float = 1e-3,
+    subsample: int = 2,
+) -> np.ndarray:
+    """Fast RGB Guided Filter (He & Sun) guided by the full-resolution BGR/RGB frame
+    so upscaled MediaPipe matte edges snap cleanly to skin, clothing, and props.
+    """
+    h, w = guide_bgr_u8.shape[:2]
+    if mask_f32.shape[0] != h or mask_f32.shape[1] != w:
+        mask = cv2.resize(mask_f32.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+    else:
+        mask = mask_f32.astype(np.float32)
+
+    active = (mask > 0.005).astype(np.uint8)
+    nz = cv2.findNonZero(active)
+    if nz is None:
+        return np.zeros((h, w), dtype=np.float32)
+
+    rx, ry, rw, rh = cv2.boundingRect(nz)
+    pad = max(12, int(radius) * 2 + 4)
+    x0, y0 = max(0, rx - pad), max(0, ry - pad)
+    x1, y1 = min(w, rx + rw + pad), min(h, ry + rh + pad)
+    roi_w, roi_h = x1 - x0, y1 - y0
+    if roi_w < 16 or roi_h < 16:
+        return np.clip(mask, 0.0, 1.0)
+
+    guide_roi = guide_bgr_u8[y0:y1, x0:x1].astype(np.float32) * (1.0 / 255.0)
+    mask_roi = mask[y0:y1, x0:x1]
+
+    s = max(1, int(subsample))
+    sw = max(16, roi_w // s)
+    sh = max(16, roi_h // s)
+    if s > 1 and roi_w >= 48 and roi_h >= 48:
+        I_sub = cv2.resize(guide_roi, (sw, sh), interpolation=cv2.INTER_AREA)
+        p_sub = cv2.resize(mask_roi, (sw, sh), interpolation=cv2.INTER_AREA)
+        r_sub = max(2, int(round(radius / s)))
+    else:
+        I_sub = guide_roi
+        p_sub = mask_roi
+        r_sub = max(2, int(radius))
+
+    k = (2 * r_sub + 1, 2 * r_sub + 1)
+    Ib, Ig, Ir = cv2.split(I_sub)
+    mIb = cv2.boxFilter(Ib, -1, k)
+    mIg = cv2.boxFilter(Ig, -1, k)
+    mIr = cv2.boxFilter(Ir, -1, k)
+    mp = cv2.boxFilter(p_sub, -1, k)
+
+    crr = cv2.boxFilter(Ir * Ir, -1, k) - mIr * mIr + eps
+    crg = cv2.boxFilter(Ir * Ig, -1, k) - mIr * mIg
+    crb = cv2.boxFilter(Ir * Ib, -1, k) - mIr * mIb
+    cgg = cv2.boxFilter(Ig * Ig, -1, k) - mIg * mIg + eps
+    cgb = cv2.boxFilter(Ig * Ib, -1, k) - mIg * mIb
+    cbb = cv2.boxFilter(Ib * Ib, -1, k) - mIb * mIb + eps
+
+    crp = cv2.boxFilter(Ir * p_sub, -1, k) - mIr * mp
+    cgp = cv2.boxFilter(Ig * p_sub, -1, k) - mIg * mp
+    cbp = cv2.boxFilter(Ib * p_sub, -1, k) - mIb * mp
+
+    cof00 = cgg * cbb - cgb * cgb
+    cof01 = crb * cgb - crg * cbb
+    cof02 = crg * cgb - crb * cgg
+    cof11 = crr * cbb - crb * crb
+    cof12 = crb * crg - crr * cgb
+    cof22 = crr * cgg - crg * crg
+
+    det = crr * cof00 + crg * cof01 + crb * cof02
+    det = np.where(np.abs(det) < 1e-7, 1e-7, det)
+
+    ar = (cof00 * crp + cof01 * cgp + cof02 * cbp) / det
+    ag = (cof01 * crp + cof11 * cgp + cof12 * cbp) / det
+    ab = (cof02 * crp + cof12 * cgp + cof22 * cbp) / det
+    b = mp - ar * mIr - ag * mIg - ab * mIb
+
+    mar = cv2.boxFilter(ar, -1, k)
+    mag = cv2.boxFilter(ag, -1, k)
+    mab = cv2.boxFilter(ab, -1, k)
+    mb = cv2.boxFilter(b, -1, k)
+    if mar.shape[1] != roi_w or mar.shape[0] != roi_h:
+        mar = cv2.resize(mar, (roi_w, roi_h), interpolation=cv2.INTER_LINEAR)
+        mag = cv2.resize(mag, (roi_w, roi_h), interpolation=cv2.INTER_LINEAR)
+        mab = cv2.resize(mab, (roi_w, roi_h), interpolation=cv2.INTER_LINEAR)
+        mb = cv2.resize(mb, (roi_w, roi_h), interpolation=cv2.INTER_LINEAR)
+
+    # Full-resolution RGB frame guides the upscaled linear coefficients
+    q_roi = np.clip(
+        mab * guide_roi[:, :, 0] + mag * guide_roi[:, :, 1] + mar * guide_roi[:, :, 2] + mb,
+        0.0,
+        1.0,
+    ).astype(np.float32)
+
+    out = np.zeros((h, w), dtype=np.float32)
+    out[y0:y1, x0:x1] = q_roi
+    return out
+
+
+def erode_text_occlusion_mask(fg_mask: np.ndarray, erode_px: int = 2) -> np.ndarray:
+    """Compute the background text-visibility mask (1 - fg_mask) and apply a 1-2 px
+    morphological erode so behind-subject text never bleeds onto the subject.
+    """
+    text_vis = 1.0 - np.clip(fg_mask.astype(np.float32), 0.0, 1.0)
+    px = max(0, min(3, int(erode_px)))
+    if px <= 0:
+        return text_vis
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    return cv2.erode(text_vis, kernel, iterations=px)
 
 
 class SubjectSegmenter:
@@ -55,13 +168,39 @@ class SubjectSegmenter:
         self.threshold = float(threshold)
         self.temporal_alpha = float(temporal_alpha)
         self.edge_feather_px = max(1, int(edge_feather_px) | 1)
+        self._mask_history: deque[np.ndarray] = deque(maxlen=3)
         self._prev_mask: Optional[np.ndarray] = None
 
     def reset_temporal(self) -> None:
+        self._mask_history.clear()
         self._prev_mask = None
 
+    def _apply_3frame_ema(self, curr: np.ndarray) -> np.ndarray:
+        if self._mask_history and self._mask_history[-1].shape != curr.shape:
+            self._mask_history.clear()
+        self._mask_history.append(curr.copy())
+        n = len(self._mask_history)
+        if n == 1:
+            smoothed = curr
+        elif n == 2:
+            a = float(np.clip(self.temporal_alpha, 0.45, 0.85))
+            smoothed = a * self._mask_history[1] + (1.0 - a) * self._mask_history[0]
+        else:
+            a = float(np.clip(self.temporal_alpha, 0.45, 0.80))
+            w0 = a
+            w1 = (1.0 - a) * 0.68
+            w2 = (1.0 - a) * 0.32
+            smoothed = (
+                w0 * self._mask_history[2]
+                + w1 * self._mask_history[1]
+                + w2 * self._mask_history[0]
+            )
+        out = np.clip(smoothed, 0.0, 1.0).astype(np.float32)
+        self._prev_mask = out
+        return out
+
     def get_mask(self, bgr_u8: np.ndarray) -> np.ndarray:
-        """Returns float32 foreground matte in [0, 1], shape (H, W) at 640px working scale."""
+        """Returns float32 foreground matte in [0, 1], shape (H, W) refined at full resolution."""
         h, w = bgr_u8.shape[:2]
         sw = min(640, w)
         sh = max(144, int(round(h * (sw / max(w, 1)))))
@@ -90,24 +229,12 @@ class SubjectSegmenter:
         soft = cv2.morphologyEx(soft, cv2.MORPH_OPEN, k_open)
         soft = cv2.morphologyEx(soft, cv2.MORPH_CLOSE, k_close)
 
-        guide = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-        luma_m = cv2.blur(guide, (5, 5))
-        alpha_m = cv2.blur(soft, (5, 5))
-        cov = cv2.blur(guide * soft, (5, 5)) - luma_m * alpha_m
-        slope = cov / (cv2.blur(guide * guide, (5, 5)) - luma_m * luma_m + 0.0025)
-        est = cv2.blur(slope, (5, 5)) * guide + cv2.blur(alpha_m - slope * luma_m, (5, 5))
-        edge_w = 4.0 * soft * (1.0 - soft)
-        soft = np.clip(soft + edge_w * np.clip(est - soft, -0.14, 0.14), 0.0, 1.0)
-
-        f_px = max(3, (self.edge_feather_px // 2) | 1)
-        soft = cv2.GaussianBlur(soft, (f_px, f_px), 0)
+        # Upscale cleaned MediaPipe mask and refine with full-res RGB Guided Filter
         if sw != w or sh != h:
             soft = cv2.resize(soft, (w, h), interpolation=cv2.INTER_LINEAR)
+        soft = refine_matte_guided_filter(soft, bgr_u8, radius=6, eps=1e-3)
 
-        if self._prev_mask is not None and self._prev_mask.shape == soft.shape:
-            soft = self.temporal_alpha * soft + (1.0 - self.temporal_alpha) * self._prev_mask
-        self._prev_mask = soft.copy()
-        return np.clip(soft, 0.0, 1.0)
+        return self._apply_3frame_ema(soft)
 
     def close(self) -> None:
         self.segmenter.close()
@@ -149,6 +276,7 @@ class PoseTracker:
         mp_img = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
         res = self.detector.detect(mp_img)
         if not res.pose_landmarks:
+            self.reset_temporal()
             return {"detected": False, "joints": {}, "peak_velocity_px_s": 0.0, "center": (w * 0.5, h * 0.5)}
 
         best_pose = max(res.pose_landmarks, key=lambda lm: max(p.y for p in lm) - min(p.y for p in lm))
@@ -170,6 +298,9 @@ class PoseTracker:
         cx = 0.5 * (joints["left_shoulder"][0] + joints["right_shoulder"][0])
         cy = 0.5 * (joints["left_shoulder"][1] + joints["right_shoulder"][1])
         return {"detected": True, "joints": joints, "peak_velocity_px_s": round(peak_vel, 1), "center": (round(cx, 2), round(cy, 2))}
+
+    def reset_temporal(self) -> None:
+        self._prev_pts.clear()
 
     def close(self) -> None:
         self.detector.close()
@@ -261,6 +392,7 @@ def composite_rgba_over_bgr(
     ambient_tint_strength: float = 0.0,
     behind_mask: Optional[np.ndarray] = None,
     contact_shadow_strength: float = 0.0,
+    occlude_erode_px: int = 2,
 ) -> np.ndarray:
     """Alpha compositing with ROI cropping, depth occlusion, ambient tint & contact shadow."""
     if opacity <= 1e-4:
@@ -292,8 +424,9 @@ def composite_rgba_over_bgr(
     else:
         ov_bgr_u8 = ov_roi_bgr
 
-    if mask_roi is not None:
-        alpha *= (1.0 - np.clip(mask_roi, 0.0, 1.0))
+    occ_vis = erode_text_occlusion_mask(mask_roi, erode_px=occlude_erode_px) if mask_roi is not None else None
+    if occ_vis is not None:
+        alpha *= occ_vis
 
     if contact_shadow_strength > 0.01:
         rh_roi, rw_roi = alpha.shape[:2]
@@ -301,8 +434,8 @@ def composite_rgba_over_bgr(
         sh_s = np.roll(cv2.resize(alpha, (sw, sh_h), interpolation=cv2.INTER_AREA), shift=(3, 2), axis=(0, 1))
         sh_s = cv2.GaussianBlur(sh_s, (7, 7), 0)
         sh = cv2.resize(sh_s, (rw_roi, rh_roi), interpolation=cv2.INTER_LINEAR)
-        if mask_roi is not None:
-            sh *= (1.0 - np.clip(mask_roi, 0.0, 1.0))
+        if occ_vis is not None:
+            sh *= occ_vis
         dark_mul = np.clip(1.0 - sh * (contact_shadow_strength * 0.55), 0.0, 1.0)
         base_work = cv2.blendLinear(base_roi, np.zeros_like(base_roi), dark_mul, 1.0 - dark_mul)
     else:

@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import time
 from typing import Any, Optional
@@ -35,9 +37,28 @@ from .creative_knowledge import (
     MEASURED_EASES,
     summarize_capabilities_for_director,
 )
+from .editorial_graphics import copy_glossary, design_tokens, enforce_copy, schedule_kinetic_layers, validate_copy
 from .math_motion import build_parametric_svg_spec
-from .narrative_editor import build_timeline_captions
-from .pro_critic import CriticReport, evaluate_pro_production
+from .narrative_editor import (
+    build_timeline_captions,
+    compute_music_bed_onsets,
+    enforce_causal_shot_order,
+    classify_causal_stage,
+    is_cold_open_requested,
+    rank_clip_windows,
+    snap_cuts_to_transients,
+    trim_blurry_shot_edges,
+)
+from .moment_selection import ROLE_DURATION_S, cuts_words, resolve_word_edges, score_windows, word_spans
+from .pro_critic import (
+    GLOBAL_NON_SHOT_BOUND_TYPES,
+    PRIMARY_TITLE_TYPES,
+    CriticReport,
+    evaluate_pro_production,
+    select_better_candidate,
+    validate_revision_candidate,
+    wcag_contrast_ratio,
+)
 from .scout_worker import SourceAnalysis
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -453,6 +474,319 @@ def _clean_copy(val: str) -> str:
     return str(val or "").strip().replace("_", " ")
 
 
+_FITNESS_ACTION_RE = re.compile(
+    r"\b(?:fitness|workout|gym|kettlebell|squat|lift|barbell|athlete|sprint|run|jump|action|training|sports|lockout)\b",
+    re.IGNORECASE,
+)
+
+
+def _recompute_shot_timeline(shots: list[dict[str, Any]]) -> float:
+    """Recompute contiguous timeline_start_s / timeline_end_s after ordering or edge trimming."""
+    cursor = 0.0
+    for idx, sh in enumerate(shots):
+        span = max(0.75, float(sh["source_out_s"]) - float(sh["source_in_s"]))
+        tr = sh.get("transition_in") or {}
+        if idx == 0 and tr.get("type") not in ("cut", "fade_from_black"):
+            tr["type"] = "fade_from_black" if tr.get("type") else "cut"
+            tr["duration_s"] = 0.35 if tr["type"] == "fade_from_black" else 0.0
+            sh["transition_in"] = tr
+        elif idx > 0 and tr.get("type") in ("cut", "fade_from_black"):
+            tr["type"] = "cross_dissolve"
+            tr["duration_s"] = 0.32
+            sh["transition_in"] = tr
+        tr_t = str(tr.get("type", "cut"))
+        tr_d = float(tr.get("duration_s", 0.0))
+        ov = (
+            tr_d * 0.5
+            if (idx > 0 and tr_t in ("cross_dissolve", "light_sweep", "angled_mask_wipe", "liquid_glsl") and span > tr_d + 0.8)
+            else 0.0
+        )
+        tl_start = max(0.0, cursor - ov)
+        tl_end = tl_start + span
+        sh["timeline_start_s"] = round(tl_start, 3)
+        sh["timeline_end_s"] = round(tl_end, 3)
+        cursor = tl_end
+    return round(max(2.5, cursor), 3)
+
+
+def _find_best_owning_shot(start_s: float, end_s: float, shots: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not shots:
+        return None
+    best_sh = None
+    best_ov = -1.0
+    for sh in shots:
+        ov = min(end_s, float(sh["timeline_end_s"])) - max(start_s, float(sh["timeline_start_s"]))
+        if ov > best_ov:
+            best_ov = ov
+            best_sh = sh
+    if best_ov > 0.0:
+        return best_sh
+    mid = 0.5 * (start_s + end_s)
+    return min(shots, key=lambda sh: abs(0.5 * (float(sh["timeline_start_s"]) + float(sh["timeline_end_s"])) - mid))
+
+
+def _enforce_graphics_discipline(
+    layers_out: list[dict[str, Any]],
+    shots_out: list[dict[str, Any]],
+    total_dur: float,
+    analyses: list[SourceAnalysis],
+) -> list[dict[str, Any]]:
+    """Enforce:
+    1. Behind-subject hero typography limited to 2.0-4.0s peak-action windows.
+    2. End-card limited to 1.0-1.5s at the end of the final hero shot.
+    3. Every non-bridge overlay/card strictly clamped to [shot_in + 0.15s, shot_out - 0.15s].
+    4. Single primary title slot per timestamp window (suppress competing hero titles
+       when monumental_behind is active; allow only small callout/lower-third tags in opposite zones).
+    """
+    if not shots_out:
+        return layers_out
+
+    last_sh = shots_out[-1]
+    last_in = float(last_sh["timeline_start_s"])
+    last_out = float(last_sh["timeline_end_s"])
+    peak_src_s = max((float(a.pose_peak_s) for a in analyses if a.kind == "video"), default=0.0)
+
+    # 1. Position end_card (1.0-1.5s over living final hero shot) and monumental_behind (2.0-4.0s peak window)
+    for lyr in layers_out:
+        ltype = str(lyr.get("type") or "")
+        if ltype == "end_card":
+            orig_len = float(lyr["end_s"]) - float(lyr["start_s"])
+            ec_len = _clamp(orig_len if orig_len > 0 else 1.35, 1.0, 1.5)
+            min_start = min(last_out - 1.0, last_in + 0.15)
+            lyr["start_s"] = round(max(min_start, last_out - ec_len), 3)
+            lyr["end_s"] = round(last_out, 3)
+        elif ltype == "monumental_behind":
+            # Prefer a shot with >= 2.0s usable margin around peak action
+            usable_shots = [
+                sh for sh in shots_out
+                if (float(sh["timeline_end_s"]) - float(sh["timeline_start_s"]) - 0.30) >= 2.0
+            ]
+            owner = _find_best_owning_shot(float(lyr["start_s"]), float(lyr["end_s"]), usable_shots or shots_out)
+            if owner is not None:
+                lo = float(owner["timeline_start_s"]) + 0.15
+                hi = float(owner["timeline_end_s"]) - 0.15
+                usable = max(0.5, hi - lo)
+                target_len = min(usable, _clamp(float(lyr["end_s"]) - float(lyr["start_s"]), 2.0, 4.0))
+                if usable >= 2.0:
+                    target_len = max(2.0, min(4.0, target_len))
+                center = 0.5 * (lo + hi)
+                if peak_src_s > 0.2 and float(owner["source_in_s"]) <= peak_src_s <= float(owner["source_out_s"]):
+                    center = float(owner["timeline_start_s"]) + (peak_src_s - float(owner["source_in_s"]))
+                s_t = max(lo, min(hi - target_len, center - 0.5 * target_len))
+                lyr["start_s"] = round(s_t, 3)
+                lyr["end_s"] = round(min(hi, s_t + target_len), 3)
+
+    # 2. Clamp all non-bridge, non-global overlays to [shot_in + 0.15s, shot_out - 0.15s]
+    clamped_layers: list[dict[str, Any]] = []
+    for lyr in layers_out:
+        ltype = str(lyr.get("type") or "")
+        content = lyr.get("content") or {}
+        if (
+            ltype in GLOBAL_NON_SHOT_BOUND_TYPES
+            or lyr.get("is_transition_bridge")
+            or content.get("transition_bridge")
+            or ltype == "end_card"
+        ):
+            clamped_layers.append(lyr)
+            continue
+
+        owner = _find_best_owning_shot(float(lyr["start_s"]), float(lyr["end_s"]), shots_out)
+        if owner is None:
+            continue
+        lo = float(owner["timeline_start_s"]) + 0.15
+        hi = float(owner["timeline_end_s"]) - 0.15
+        if hi - lo < 0.45:
+            # Find nearest shot with sufficient room
+            candidates = [sh for sh in shots_out if (float(sh["timeline_end_s"]) - float(sh["timeline_start_s"])) >= 0.85]
+            if not candidates:
+                continue
+            owner = min(candidates, key=lambda sh: abs(float(sh["timeline_start_s"]) - float(lyr["start_s"])))
+            lo = float(owner["timeline_start_s"]) + 0.15
+            hi = float(owner["timeline_end_s"]) - 0.15
+
+        orig_dur = max(0.6, float(lyr["end_s"]) - float(lyr["start_s"]))
+        if ltype == "monumental_behind":
+            orig_dur = _clamp(orig_dur, 2.0, 4.0)
+        new_s = max(lo, min(hi - min(orig_dur, hi - lo), float(lyr["start_s"])))
+        new_e = min(hi, max(new_s + min(0.55, hi - lo), min(hi, float(lyr["end_s"]))))
+        if new_e <= new_s + 0.35:
+            new_e = min(hi, new_s + min(orig_dur, hi - lo))
+        lyr["start_s"] = round(new_s, 3)
+        lyr["end_s"] = round(new_e, 3)
+        clamped_layers.append(lyr)
+
+    # 3. Single primary title slot per timestamp window + behind-subject restraint
+    mb_windows = [
+        (float(l["start_s"]), float(l["end_s"]))
+        for l in clamped_layers
+        if l.get("type") == "monumental_behind"
+    ]
+    small_callout_types = {"subject_callout", "lower_third", "chapter_badge"}
+    competing_hero_types = {"kinetic_title", "emphasis_card", "glass_card", "infographic_panel"}
+
+    filtered: list[dict[str, Any]] = []
+    for lyr in clamped_layers:
+        ltype = str(lyr.get("type") or "")
+        ls, le = float(lyr["start_s"]), float(lyr["end_s"])
+
+        # Keep small callout/lower-third tags in opposite safe zones when monumental_behind is active
+        if ltype in small_callout_types and mb_windows:
+            c = lyr.setdefault("content", {})
+            if ltype == "chapter_badge" and c.get("align") == "center":
+                c["align"] = "top_right"
+            filtered.append(lyr)
+            continue
+
+        # When monumental_behind is active, shift or suppress competing hero titles
+        if ltype in competing_hero_types and mb_windows:
+            owner = _find_best_owning_shot(ls, le, shots_out)
+            lo = (float(owner["timeline_start_s"]) + 0.15) if owner else 0.0
+            hi = (float(owner["timeline_end_s"]) - 0.15) if owner else total_dur
+            overlaps_mb = any(min(le, me) - max(ls, ms) > 0.05 for ms, me in mb_windows)
+            if overlaps_mb:
+                # Try moving earlier before the monumental_behind window within the same shot
+                dur_l = min(2.4, max(0.8, le - ls))
+                first_ms = min(ms for ms, _ in mb_windows)
+                if first_ms - 0.15 - lo >= 0.8:
+                    lyr["start_s"] = round(lo, 3)
+                    lyr["end_s"] = round(min(first_ms - 0.15, lo + dur_l), 3)
+                else:
+                    # Suppress competing hero title during behind-subject hero window
+                    continue
+        filtered.append(lyr)
+
+    # 4. Enforce zero overlap across all primary titles (kinetic_title, monumental_behind, end_card)
+    # Priority: end_card > monumental_behind > kinetic_title
+    priority = {"end_card": 3, "monumental_behind": 2, "kinetic_title": 1}
+    primaries = [l for l in filtered if l.get("type") in PRIMARY_TITLE_TYPES]
+    primaries.sort(key=lambda l: (-priority.get(str(l.get("type")), 0), float(l["start_s"])))
+    accepted_primaries: list[dict[str, Any]] = []
+    drop_ids: set[str] = set()
+    for p in primaries:
+        ps, pe = float(p["start_s"]), float(p["end_s"])
+        collision = next((q for q in accepted_primaries if min(pe, float(q["end_s"])) - max(ps, float(q["start_s"])) > 0.04), None)
+        if collision is not None:
+            cs, ce = float(collision["start_s"]), float(collision["end_s"])
+            owner = _find_best_owning_shot(ps, pe, shots_out)
+            lo = (float(owner["timeline_start_s"]) + 0.15) if owner else 0.0
+            if ps < cs < pe and cs - 0.12 - lo >= 0.75:
+                p["end_s"] = round(cs - 0.12, 3)
+                accepted_primaries.append(p)
+            else:
+                drop_ids.add(str(p.get("id")))
+        else:
+            accepted_primaries.append(p)
+
+    filtered = [l for l in filtered if str(l.get("id")) not in drop_ids]
+
+    # 5. Stagger non-end-card foreground cards cleanly within their owning shot bounds
+    end_cards = [l for l in filtered if l.get("type") == "end_card"]
+    ec_start = min((float(ec["start_s"]) for ec in end_cards), default=total_dur + 1.0)
+    fg_cards = sorted(
+        [l for l in filtered if l.get("z_layer") == "foreground_overlay" and l.get("type") in ("kinetic_title", "glass_card", "emphasis_card", "infographic_panel")],
+        key=lambda x: float(x["start_s"]),
+    )
+    prev_end = -0.25
+    drop_fg: set[str] = set()
+    for c_lyr in fg_cards:
+        owner = _find_best_owning_shot(float(c_lyr["start_s"]), float(c_lyr["end_s"]), shots_out)
+        if owner is None:
+            drop_fg.add(str(c_lyr.get("id")))
+            continue
+        lo = float(owner["timeline_start_s"]) + 0.15
+        hi = min(float(owner["timeline_end_s"]) - 0.15, ec_start - 0.15)
+        dur_c = max(0.8, min(2.8, float(c_lyr["end_s"]) - float(c_lyr["start_s"])))
+        s_t = max(lo, float(c_lyr["start_s"]), prev_end + 0.25)
+        e_t = min(hi, s_t + dur_c)
+        if e_t - s_t < 0.65:
+            drop_fg.add(str(c_lyr.get("id")))
+            continue
+        c_lyr["start_s"] = round(s_t, 3)
+        c_lyr["end_s"] = round(e_t, 3)
+        prev_end = e_t
+
+    return [l for l in filtered if str(l.get("id")) not in drop_fg]
+
+
+def _shortlist_moments(analyses, brief, width, height, template_id=""):
+    atmospheric = template_id in {"cinematic", "documentary", "atmospheric"} or bool(
+        re.search(r"\b(ambient|atmospheric|meditative)\b", brief, re.I)
+    )
+    return rank_clip_windows({
+        src.alias: score_windows(src.moment_samples, src.duration_s, src.transcript_words,
+                                 src.audio_levels, src.width / max(1, src.height), width / height,
+                                 atmospheric=atmospheric, face=src.face_center)
+        for src in analyses if src.kind == "video"
+    })
+
+
+def _apply_moment_selection(shots, sources, ranked, brief, is_dialogue):
+    by_path = {source.path: source for source in sources}
+    used = {}
+    report = []
+    for idx, shot in enumerate(shots):
+        source = by_path[shot["source_path"]]
+        original = (shot["source_in_s"], shot["source_out_s"])
+        start, end = original
+        options = ranked.get(source.alias, [])
+        stage = classify_causal_stage(source.vision_summary, shot["role"], prefer_role=True)
+        role = tuple(ROLE_DURATION_S)[stage]
+        prior = used.setdefault(source.alias, [])
+        rejected = []
+        available = []
+        explicit_hook = idx == 0 and is_cold_open_requested(brief) and stage >= 2
+        for w in options:
+            interval = (w["in"], w["out"])
+            reasons = list(w["penalties"])
+            if role not in w["roles"]:
+                reasons.append("outside_role_duration_target")
+            if any(min(end_, w["out"]) - max(start_, w["in"]) > 0.25 for start_, end_ in prior):
+                reasons.append("overlaps_previous_shot")
+            elif explicit_hook and w["out"] - w["in"] > 1.2:
+                reasons.append("cold_open_duration")
+            else:
+                available.append(w)
+            rejected.append({"in": interval[0], "out": interval[1], "score": w["score"], "reasons": reasons})
+        available.sort(key=lambda w: (role not in w["roles"],
+                                      abs(w["in"]-start) + abs(w["out"]-end), -w["score"]))
+        preserve_dialogue = is_dialogue and bool(source.clean_dialogue_windows) and shot["role"].startswith("beat_")
+        chosen = available[0] if available and not preserve_dialogue else None
+        if chosen:
+            start, end = chosen["in"], chosen["out"]
+        spans = word_spans(source.transcript_words)
+        if cuts_words(start, end, spans):
+            # Favor preserving the spoken word over meeting a duration target.
+            start, end = resolve_word_edges(start, end, spans)
+        start, end = round(max(0, start), 3), round(min(source.duration_s, end), 3)
+        shot["source_in_s"], shot["source_out_s"] = start, end
+        prior.append((start, end))
+        alternatives = [w for w in options if w is not chosen]
+        runner = alternatives[0] if alternatives else None
+        report.append({
+            "shot_id": shot["id"], "clip": source.alias, "role": role, "chosen": [start, end],
+            "adjusted": (start, end) != original, "score": chosen["score"] if chosen else None,
+            "signals": chosen["signals"] if chosen else {},
+            "penalties": chosen["penalties"] if chosen else {},
+            "runner_up": {k: runner[k] for k in ("in", "out", "score", "signals", "penalties")} if runner else None,
+            "reject_reasons": [
+                {**item, "reasons": [*item["reasons"],
+                    "preserve_dialogue" if preserve_dialogue else "lower_editorial_fit"]}
+                for item in rejected if (item["in"], item["out"]) != (start, end)
+            ],
+            "selection_basis": "scored_window" if chosen else (
+                "preserved_dialogue" if preserve_dialogue else "no_eligible_scored_window"),
+        })
+    return report
+
+
+def _write_clip_selection_report(path, initial, final):
+    report = {"role_duration_s": ROLE_DURATION_S, "initial": initial["clip_selection"],
+              "final": final["clip_selection"], "final_version": final["meta"]["version"]}
+    staging = path.with_suffix(".tmp")
+    staging.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    staging.replace(path)
+
+
 def _compile_blueprint_to_composition(
     bp: dict[str, Any],
     analyses: list[SourceAnalysis],
@@ -462,11 +796,14 @@ def _compile_blueprint_to_composition(
     output_mp4: Path,
     width: int = 1920,
     height: int = 1080,
+    user_prompt: str = "",
+    template_id: str = "",
 ) -> dict[str, Any]:
     by_alias = {a.alias: a for a in analyses if a.kind == "video"}
     video_clips = list(by_alias.values())
     by_path = {a.path: a for a in video_clips}
     audio_assets = [a for a in analyses if a.kind == "audio"]
+    ranked = _shortlist_moments(analyses, user_prompt, width, height, template_id)
     is_dialogue = bp["production_type"] == "dialogue_short"
 
     # Build timeline shots cleanly
@@ -523,13 +860,15 @@ def _compile_blueprint_to_composition(
             "face_track": face_tr,
             "object_track": obj_tr,
         }
+        if src.face_center is not None:
+            cam["subject_anchor_xy"] = [round(float(src.face_center[0]), 3), round(float(src.face_center[1]), 3)]
         if shake_val > 0.01:
             cam["shake_intensity"] = shake_val
         if impact_t >= 0.0:
             cam["impact_times_local_s"] = [round(impact_t, 3)]
 
-        j_cut_s = float(sh["j_cut_s"]) if "j_cut_s" in sh else (0.55 if audio_mode == "j_cut" else 0.0)
-        l_cut_s = float(sh["l_cut_s"]) if "l_cut_s" in sh else (0.85 if audio_mode == "l_cut" else 0.0)
+        j_cut_s = float(sh["j_cut_s"]) if "j_cut_s" in sh else (0.32 if audio_mode == "j_cut" else 0.0)
+        l_cut_s = float(sh["l_cut_s"]) if "l_cut_s" in sh else (0.38 if audio_mode == "l_cut" else 0.0)
         shot_dict: dict[str, Any] = {
             "id": f"shot_{idx:02d}_{sh['clip']}",
             "role": sh["role"],
@@ -558,20 +897,23 @@ def _compile_blueprint_to_composition(
                 "temperature": round(max(-0.18, min(0.18, -src.warmth_rb * 0.45)), 3),
             }
 
+        shot_dict["_sfx_at_start"] = str(sh.get("sfx_at_start") or "none")
         shots_out.append(shot_dict)
-        if sh["sfx_at_start"] != "none":
-            sfx_cues.append({
-                "type": sh["sfx_at_start"],
-                "time_s": round(max(0.0, tl_start + (0.05 if idx == 0 else -0.08)), 3),
-                "duration_s": 0.9 if sh["sfx_at_start"] != "riser" else 1.4,
-                "gain_db": -6.5,
-            })
         timestamped_decisions.append({
             "time_s": round(tl_start, 2),
             "decision": f"Shot {idx + 1} ({sh['clip']} -> {sh['role']}, {tr_type}, track={track_mode})",
             "why": sh.get("why") or f"Story beat '{sh['role']}' with {speed_mode} curve",
         })
         cursor_s = tl_end
+
+    # Upgrade 1a: Enforce deterministic causal story ordering across all non-dialogue timelines
+    if not is_dialogue and len(shots_out) >= 2:
+        clip_stage_lookup = {a.path: a.vision_summary for a in video_clips}
+        shots_out, causal_reordered = enforce_causal_shot_order(
+            shots_out, clip_stage_lookup, user_prompt=user_prompt, max_cold_open_s=1.2
+        )
+        if causal_reordered:
+            cursor_s = _recompute_shot_timeline(shots_out)
 
     # Commercial craft pacing & clip-coverage guard (3+ clips): prevent sluggish 12s uncut dumps or skipped macro clips
     if not is_dialogue and bp["production_type"] == "commercial" and len(video_clips) >= 3:
@@ -597,43 +939,15 @@ def _compile_blueprint_to_composition(
                 "transition_in": {"type": "cross_dissolve", "duration_s": 0.35},
                 "audio_offset": {"keep_source_audio": False, "j_cut_lead_s": 0.0, "l_cut_trail_s": 0.0, "source_audio_gain_db": 0.0},
             })
-        # Ensure commercial story arc doesn't open with a final_reveal shot when prep/process shots exist
-        def _story_rank(sh_item: dict[str, Any]) -> int:
-            s_obj = by_path.get(sh_item["source_path"])
-            vs = (s_obj.vision_summary if s_obj else "").lower()
-            rl = str(sh_item.get("role", "")).lower()
-            if "[prep]" in vs or "prep" in rl or "tamp" in vs:
-                return 0
-            if "[process]" in vs or "process" in rl or "machine" in vs or "pour" in vs or "crema" in vs:
-                return 1
-            if "climax" in rl or "action" in rl:
-                return 2
-            if "[final_reveal]" in vs or "reveal" in rl or "hero" in rl:
-                return 3
-            return 1
-
-        reordered = False
-        if len(shots_out) >= 3 and _story_rank(shots_out[0]) > min(_story_rank(s) for s in shots_out):
-            shots_out.sort(key=_story_rank)
-            shots_out[0]["transition_in"] = {"type": "fade_from_black", "duration_s": 0.35}
-            for k_r in range(1, len(shots_out)):
-                if shots_out[k_r]["transition_in"]["type"] in ("cut", "fade_from_black"):
-                    shots_out[k_r]["transition_in"] = {"type": ("light_sweep" if k_r == 1 else "cross_dissolve"), "duration_s": 0.36}
-            reordered = True
-
-        # Skip blurred rack-focus intros on long final_reveal clips
-        if shots_out:
-            last_sh = shots_out[-1]
-            last_src = by_path.get(last_sh["source_path"])
-            if last_src is not None and last_src.duration_s >= 7.0 and last_sh["source_in_s"] < 1.8 and "[final_reveal]" in last_src.vision_summary.lower():
-                span_l = min(4.2, max(3.8, last_sh["source_out_s"] - last_sh["source_in_s"]))
-                last_sh["source_in_s"] = round(min(2.4, last_src.duration_s - span_l), 3)
-                last_sh["source_out_s"] = round(min(last_src.duration_s, last_sh["source_in_s"] + span_l), 3)
-                reordered = True
+        if missing_clips:
+            clip_stage_lookup = {a.path: a.vision_summary for a in video_clips}
+            shots_out, _ = enforce_causal_shot_order(
+                shots_out, clip_stage_lookup, user_prompt=user_prompt, max_cold_open_s=1.2
+            )
 
         raw_sum = sum(s["timeline_end_s"] - s["timeline_start_s"] for s in shots_out)
         has_short_shot = any((s["source_out_s"] - s["source_in_s"]) < 2.6 for s in shots_out) or ((shots_out[-1]["source_out_s"] - shots_out[-1]["source_in_s"]) < 3.8 if shots_out else False)
-        if reordered or missing_clips or raw_sum > 20.5 or any((s["source_out_s"] - s["source_in_s"]) > 5.4 for s in shots_out) or has_short_shot:
+        if missing_clips or raw_sum > 20.5 or any((s["source_out_s"] - s["source_in_s"]) > 5.4 for s in shots_out) or has_short_shot:
             c_cur = 0.0
             for s_idx, sh in enumerate(shots_out):
                 s_src = by_path.get(sh["source_path"])
@@ -643,7 +957,6 @@ def _compile_blueprint_to_composition(
                 max_span = 4.4 if is_last else 3.8
                 if s_src is not None and (span > max_span or span < min_span):
                     target_span = min(s_src.duration_s, max(min_span, min(max_span, span)))
-                    # Prefer second half / sharp reveal window on long clips
                     mid_hint = sh["source_in_s"] + span * 0.55 if span >= 1.5 else (s_src.pose_peak_s if s_src.pose_peak_s > 0.8 else s_src.duration_s * 0.55)
                     center = min(s_src.duration_s - target_span * 0.5, max(target_span * 0.5, mid_hint))
                     sh["source_in_s"] = round(max(0.0, center - target_span * 0.5), 3)
@@ -672,15 +985,15 @@ def _compile_blueprint_to_composition(
                     if ov_s > 2.5:
                         has_dup_overlap = True
                         break
-    if is_dialogue and dlg_sources and expected_dlg_dur >= 20.0 and (
+    if is_dialogue and dlg_sources and (any(ranked.values()) or (expected_dlg_dur >= 20.0 and (
         total_dur < expected_dlg_dur * 0.78 or total_dur > expected_dlg_dur * 1.30 or has_dup_overlap
-    ):
-        dsrc = dlg_sources[0]
+    ))):
         shots_out = []
         sfx_cues = []
         timestamped_decisions = []
         cursor_s = 0.0
-        for w_idx, w_win in enumerate(dsrc.clean_dialogue_windows):
+        ordered_windows = [(src, window) for src in dlg_sources for window in src.clean_dialogue_windows]
+        for w_idx, (dsrc, w_win) in enumerate(ordered_windows):
             win_in = max(0.0, float(w_win["source_in_s"]))
             win_out = min(dsrc.duration_s, float(w_win["source_out_s"]))
             win_dur = max(1.0, win_out - win_in)
@@ -709,11 +1022,11 @@ def _compile_blueprint_to_composition(
                 "audio_offset": {
                     "keep_source_audio": True,
                     "j_cut_lead_s": 0.25 if w_idx > 0 else 0.0,
-                    "l_cut_trail_s": 0.35 if w_idx < len(dsrc.clean_dialogue_windows) - 1 else 0.0,
+                    "l_cut_trail_s": 0.35 if w_idx < len(ordered_windows) - 1 else 0.0,
                     "source_audio_gain_db": 1.5,
                 },
             })
-            if w_idx in (0, 2, len(dsrc.clean_dialogue_windows) - 1):
+            if w_idx in (0, 2, len(ordered_windows) - 1):
                 sfx_cues.append({
                     "type": "ui_tick" if w_idx > 0 else "soft_chime",
                     "time_s": round(cursor_s + 0.05, 3),
@@ -727,6 +1040,103 @@ def _compile_blueprint_to_composition(
             })
             cursor_s += win_dur
         total_dur = round(max(2.5, cursor_s), 3)
+
+    # Upgrade 1a: Enforce deterministic causal story ordering across all non-dialogue timelines
+    if not is_dialogue and len(shots_out) >= 2:
+        clip_stage_lookup = {a.path: a.vision_summary for a in video_clips}
+        shots_out, causal_reordered = enforce_causal_shot_order(
+            shots_out, clip_stage_lookup, user_prompt=user_prompt, max_cold_open_s=1.2
+        )
+        if causal_reordered:
+            total_dur = _recompute_shot_timeline(shots_out)
+
+    # Upgrade 1b: Laplacian variance edge blur trimming (first & last 12-15 frames)
+    edge_trimmed = False
+    for sh in shots_out:
+        s_src = by_path.get(sh["source_path"])
+        if s_src and (ranked.get(s_src.alias) or s_src.transcript_words):
+            continue
+        new_in, new_out, trim_meta = trim_blurry_shot_edges(
+            sh["source_path"],
+            sh["source_in_s"],
+            sh["source_out_s"],
+            edge_frames=14,
+            sharpness_drop_ratio=0.40,
+            min_duration_s=1.0 if not is_dialogue else 0.85,
+            fps_hint=float(s_src.fps if s_src else bp.get("fps", 24.0)),
+        )
+        if trim_meta.get("trimmed"):
+            sh["source_in_s"] = new_in
+            sh["source_out_s"] = new_out
+            edge_trimmed = True
+    if edge_trimmed:
+        total_dur = _recompute_shot_timeline(shots_out)
+
+    # Apply scored windows after legacy rough-cut pacing and before overlays/captions.
+    selection = _apply_moment_selection(shots_out, video_clips, ranked, user_prompt, is_dialogue)
+    if any(row.get("adjusted") for row in selection):
+        total_dur = _recompute_shot_timeline(shots_out)
+
+    # Upgrade 2: Dynamic camera motion & J/L audio overlap discipline for shots > 3.5s
+    prompt_and_vis = " ".join([user_prompt, str(bp.get("niche") or ""), *(a.vision_summary for a in video_clips)])
+    is_fitness_action = (bp["production_type"] == "vfx_cinematic") or bool(_FITNESS_ACTION_RE.search(prompt_and_vis))
+    emph_tokens = {str(w).strip(".,!?").lower() for w in (bp.get("caption_emphasis_words") or []) if str(w).strip()}
+    for idx, sh in enumerate(shots_out):
+        tl_dur = float(sh["timeline_end_s"]) - float(sh["timeline_start_s"])
+        s_src = by_path.get(sh["source_path"])
+        cam = sh.setdefault("camera", {})
+        if s_src and s_src.face_center is not None and "subject_anchor_xy" not in cam:
+            cam["subject_anchor_xy"] = [round(float(s_src.face_center[0]), 3), round(float(s_src.face_center[1]), 3)]
+        if tl_dur <= 3.5:
+            continue
+        if is_dialogue or (sh.get("audio_offset") or {}).get("keep_source_audio"):
+            # Dialogue/interview: 4-8% punch-in on emphasis beats + 0.25-0.5s J/L audio overlaps
+            local_beats: list[float] = []
+            if s_src and s_src.transcript_words:
+                s_in = float(sh["source_in_s"])
+                s_out = float(sh["source_out_s"])
+                for w in s_src.transcript_words:
+                    wt = float(w.get("start", -1.0))
+                    txt = str(w.get("word") or w.get("text") or "").strip(".,!?;:")
+                    if s_in + 0.35 <= wt <= s_out - 0.35 and (
+                        txt.lower() in emph_tokens or any(ch.isdigit() for ch in txt) or (len(txt) >= 7)
+                    ):
+                        lt = round(wt - s_in, 3)
+                        if not local_beats or (lt - local_beats[-1]) >= 2.2:
+                            local_beats.append(lt)
+            if not local_beats:
+                local_beats = [round(tl_dur * 0.45, 3)]
+            cam["emphasis_punch_scale"] = float(cam.get("emphasis_punch_scale") or 0.06)
+            cam["emphasis_times_local_s"] = local_beats[:4]
+            ao = sh.setdefault("audio_offset", {})
+            if idx > 0 and float(ao.get("j_cut_lead_s", 0.0)) < 0.25:
+                ao["j_cut_lead_s"] = 0.28
+            if idx < len(shots_out) - 1 and float(ao.get("l_cut_trail_s", 0.0)) < 0.25:
+                ao["l_cut_trail_s"] = 0.36
+        elif is_fitness_action:
+            # Fitness/action: 12-18% punch-in on peak LK optical flow velocity + selective effort speed ramp
+            cam["punch_in_on_flow"] = True
+            cam["peak_punch_scale"] = float(_clamp(cam.get("peak_punch_scale") or 0.15, 0.12, 0.18))
+            peak_p = 0.50
+            if s_src and s_src.pose_peak_s > 0.0:
+                span = max(0.2, float(sh["source_out_s"]) - float(sh["source_in_s"]))
+                if float(sh["source_in_s"]) <= s_src.pose_peak_s <= float(sh["source_out_s"]):
+                    peak_p = _clamp((s_src.pose_peak_s - float(sh["source_in_s"])) / span, 0.18, 0.82)
+            cam.setdefault("peak_punch_progress", round(peak_p, 3))
+            sp = sh.setdefault("speed_profile", {})
+            if sp.get("mode", "constant") == "constant":
+                sp["mode"] = "ramp_action_effort"
+        else:
+            # Commercial/editorial: 3-6% smooth ease-in-out push-in or lateral drift anchored to subject bounds
+            z_delta = abs(float(cam.get("end_scale", 1.0)) - float(cam.get("start_scale", 1.0)))
+            pan_delta = abs(float(cam.get("end_x", 0.0)) - float(cam.get("start_x", 0.0)))
+            if z_delta < 0.03 and pan_delta < 0.008:
+                cam["start_scale"] = 1.0
+                cam["end_scale"] = 1.05 if idx % 2 == 0 else 1.045
+                cam["start_x"] = -0.015 if idx % 2 == 0 else 0.015
+                cam["end_x"] = 0.015 if idx % 2 == 0 else -0.015
+                cam["easing"] = "in_out_cubic"
+                cam.setdefault("subject_anchor_xy", [0.5, 0.45])
 
     # Build graphics layers
     layers_out: list[dict[str, Any]] = []
@@ -756,7 +1166,8 @@ def _compile_blueprint_to_composition(
         elif gtype == "glass_card":
             is_right = "right" in zone
             is_top = "top" in zone
-            clean_met = _clean_metric(g.get("metric", ""), (_clean_copy(g["headline"]) or _clean_copy(g["kicker"])).split()[0].upper()[:12])
+            metric_fallback = (_clean_copy(g["headline"]) or _clean_copy(g["kicker"]) or "DETAIL").split()[0]
+            clean_met = _clean_metric(g.get("metric", ""), metric_fallback.upper()[:12])
             raw_pct = g.get("bar_pct")
             if raw_pct is None:
                 import re as _re
@@ -888,7 +1299,7 @@ def _compile_blueprint_to_composition(
             "start_s": round(g_start, 3),
             "end_s": round(g_end, 3),
             "z_layer": z_layer,
-            "content": content,
+            "content": {**content, "preferred_zone": zone},
         })
         timestamped_decisions.append({
             "time_s": round(g_start, 2),
@@ -908,12 +1319,9 @@ def _compile_blueprint_to_composition(
         })
 
     # Map synchronized Whisper word-level captions across edited timeline!
-    all_words: list[dict[str, Any]] = []
-    for src in analyses:
-        if src.transcript_words:
-            all_words.extend(src.transcript_words)
+    all_words = [word for src in video_clips for word in src.transcript_words]
     if bp.get("dialogue_captions_enabled") and all_words:
-        cues = build_timeline_captions(all_words, shots_out)
+        cues = build_timeline_captions(all_words, shots_out, words_by_path={a.path: a.transcript_words for a in video_clips})
         if cues:
             emp_words = list(bp.get("caption_emphasis_words") or [])
             if not emp_words:
@@ -962,12 +1370,60 @@ def _compile_blueprint_to_composition(
     raw_bpm = float(au["bpm"])
     bpm_val = _clamp(96.0 if raw_bpm < 70.0 else raw_bpm, 76.0, 145.0)
     room_tone_path = str(audio_assets[0].path) if (au.get("use_room_tone") and audio_assets) else ""
+    music_style = str(au["music_style"])
+    root_hz = float(au.get("root_hz", 110.0))
+
+    # Upgrade 1c: 22 kHz mono spectral-flux onset envelope on music bed + +/-180 ms cut snapping
+    if (len(shots_out) >= 2 and music_style != "none"
+            and not any(ranked.values()) and not any(a.transcript_words for a in video_clips)):
+        try:
+            from .sound_engine import SR as SOUND_SR, synth_music_bed
+
+            bed_samples = synth_music_bed(min(total_dur + 0.5, 90.0), music_style, bpm=round(bpm_val, 1), root_hz=root_hz)
+            onset_info = compute_music_bed_onsets(bed_samples, sr=SOUND_SR, target_sr=22050)
+            transients = onset_info.get("transients_s") or []
+            if transients:
+                clip_durs = {a.path: a.duration_s for a in video_clips}
+                shots_out, _snaps = snap_cuts_to_transients(
+                    shots_out, transients, max_snap_s=0.180, min_shot_dur_s=0.80, clip_durations=clip_durs
+                )
+                total_dur = round(max(2.5, float(shots_out[-1]["timeline_end_s"])), 3)
+        except Exception:
+            pass
+
+    for shot in shots_out:
+        source = by_path[shot["source_path"]]
+        offsets = shot["audio_offset"]
+        if offsets.get("keep_source_audio"):
+            start, end = shot["source_in_s"], shot["source_out_s"]
+            audio_in, audio_out = resolve_word_edges(
+                max(0, start - offsets["j_cut_lead_s"]), min(source.duration_s, end + offsets["l_cut_trail_s"]),
+                word_spans(source.transcript_words),
+            )
+            offsets["j_cut_lead_s"] = round(max(0, start - audio_in), 3)
+            offsets["l_cut_trail_s"] = round(max(0, audio_out - end), 3)
+
+    # Rebuild SFX cues aligned to final snapped shot start timestamps
+    if not sfx_cues:
+        for idx_s, sh in enumerate(shots_out):
+            sfx_type = str(sh.pop("_sfx_at_start", "none") or "none")
+            if sfx_type != "none":
+                sfx_cues.append({
+                    "type": sfx_type,
+                    "time_s": round(max(0.0, float(sh["timeline_start_s"]) + (0.05 if idx_s == 0 else -0.06)), 3),
+                    "duration_s": 0.9 if sfx_type != "riser" else 1.4,
+                    "gain_db": -6.5,
+                })
+    else:
+        for sh in shots_out:
+            sh.pop("_sfx_at_start", None)
+
     audio_cfg = {
         "master_lufs": -14.0,
         "music_bed": {
-            "style": au["music_style"],
+            "style": music_style,
             "bpm": round(bpm_val, 1),
-            "root_hz": float(au.get("root_hz", 110.0)),
+            "root_hz": root_hz,
             "gain_db": round(_clamp(au["music_gain_db"], -17.5, -7.5), 2),
             "room_tone_path": room_tone_path,
             "room_tone_gain_db": -14.5 if room_tone_path else -40.0,
@@ -984,8 +1440,9 @@ def _compile_blueprint_to_composition(
     needs_seg = bool(vfx_cfg["enable_segmentation"]) and (
         bp["production_type"] == "vfx_cinematic" or any(l["type"] == "monumental_behind" for l in layers_out)
     )
+    has_flow_punch = any(bool((sh.get("camera") or {}).get("punch_in_on_flow")) for sh in shots_out)
     vfx_out = {
-        "enabled": bool(needs_seg or vfx_cfg["enable_pose_tracking"] or vfx_cfg["enable_object_tracking"] or vfx_cfg["enable_ground_plane"] or float(vfx_cfg["volumetric_shafts"]) > 0.01 or float(vfx_cfg["atmospheric_particles"]) > 0.01),
+        "enabled": bool(needs_seg or vfx_cfg["enable_pose_tracking"] or vfx_cfg["enable_object_tracking"] or has_flow_punch or vfx_cfg["enable_ground_plane"] or float(vfx_cfg["volumetric_shafts"]) > 0.01 or float(vfx_cfg["atmospheric_particles"]) > 0.01),
         "segmentation": {
             "model_path": str(MODELS_DIR / "selfie_segmenter.tflite"),
             "threshold": float(vfx_cfg.get("seg_threshold", 0.52)),
@@ -1024,67 +1481,20 @@ def _compile_blueprint_to_composition(
 
     timestamped_decisions.sort(key=lambda d: d["time_s"])
     pal = dict(bp["palette"])
-    if _hex_luma(pal.get("ink", "")) < 0.70:
+    primary_bg = pal.get("primary", "#0c0a09")
+    if _hex_luma(pal.get("ink", "")) < 0.70 or wcag_contrast_ratio(pal.get("ink", "#000000"), primary_bg) < 4.5:
         pal["ink"] = "#f7f2ea"
-    if _hex_luma(pal.get("accent", "")) < 0.35:
+    if _hex_luma(pal.get("accent", "")) < 0.35 or wcag_contrast_ratio(pal.get("accent", "#000000"), primary_bg) < 3.0:
         pal["accent"] = "#e0a964"
 
-    # Guard against burned-in top-left source titles (e.g. "Head start" / "Wing lab")
-    source_top_left_busy = any(
-        bool(a.cinematography.get("has_burned_in_text")) or bool(a.cinematography.get("top_left_busy"))
-        for a in analyses if a.kind == "video"
-    )
-    if source_top_left_busy:
-        for lyr in layers_out:
-            c_dict = lyr.get("content") or {}
-            if lyr["type"] == "chapter_badge" and c_dict.get("align") == "top_left":
-                c_dict["align"] = "top_right"
-            elif lyr["type"] in ("emphasis_card", "glass_card", "vector_math_diagram"):
-                if "left_px" in c_dict and "top_px" in c_dict:
-                    c_dict["right_px"] = c_dict.pop("left_px")
-                elif "x_px" in c_dict and "y_px" in c_dict:
-                    c_dict["right_px"] = c_dict.pop("x_px")
-
-    # Distribute stacked graphics or resolve overlaps with end_card cleanly
-    end_cards = [l for l in layers_out if l["type"] == "end_card"]
-    ec_start = min((ec["start_s"] for ec in end_cards), default=total_dur + 1.0)
-    for lyr in layers_out:
-        if lyr["z_layer"] == "foreground_overlay" and lyr["type"] not in ("caption_track", "threejs_shader", "end_card"):
-            if lyr["end_s"] > ec_start - 0.15:
-                lyr["end_s"] = round(max(lyr["start_s"] + 0.6, ec_start - 0.15), 3)
-                if lyr["start_s"] >= ec_start - 0.75:
-                    lyr["start_s"] = round(max(0.2, ec_start - 2.3), 3)
-                    lyr["end_s"] = round(ec_start - 0.15, 3)
-
-    non_cap_fg = [l for l in layers_out if l["z_layer"] == "foreground_overlay" and l["type"] not in ("caption_track", "threejs_shader")]
-    if non_cap_fg and total_dur > 14.0 and max(l["end_s"] for l in non_cap_fg) < total_dur * 0.48:
-        usable_dur = max(4.0, total_dur - 2.6)
-        step = usable_dur / max(1, len(non_cap_fg))
-        for k_idx, lyr in enumerate(non_cap_fg):
-            if lyr["type"] == "end_card" or (k_idx == len(non_cap_fg) - 1 and bp["production_type"] == "commercial" and not any(x["type"] == "end_card" for x in non_cap_fg)):
-                lyr["start_s"] = round(max(0.0, total_dur - 2.4), 3)
-                lyr["end_s"] = round(total_dur, 3)
-            else:
-                s_t = round(0.25 + k_idx * step, 3)
-                e_t = round(min(total_dur - 0.3, s_t + min(3.2, max(1.8, step - 0.35))), 3)
-                lyr["start_s"] = s_t
-                lyr["end_s"] = e_t
-    else:
-        # Stagger overlapping non-end-card foreground cards cleanly so title + glass cards never collide
-        cards = sorted(
-            [l for l in layers_out if l["z_layer"] == "foreground_overlay" and l["type"] in ("kinetic_title", "glass_card", "emphasis_card", "infographic_panel")],
-            key=lambda x: x["start_s"],
-        )
-        prev_end = -0.35
-        for c_lyr in cards:
-            dur_c = max(1.6, min(2.8, c_lyr["end_s"] - c_lyr["start_s"]))
-            if c_lyr["start_s"] < prev_end + 0.30:
-                c_lyr["start_s"] = round(prev_end + 0.30, 3)
-            c_lyr["end_s"] = round(min(ec_start - 0.25, c_lyr["start_s"] + dur_c), 3)
-            if c_lyr["end_s"] <= c_lyr["start_s"] + 0.7:
-                c_lyr["start_s"] = round(max(0.0, ec_start - 1.5), 3)
-                c_lyr["end_s"] = round(max(c_lyr["start_s"] + 0.7, ec_start - 0.25), 3)
-            prev_end = c_lyr["end_s"]
+    family = " ".join(str(bp.get(key, "")) for key in ("production_type", "niche", "art_style"))
+    tokens = design_tokens(pal, family, bp["display_font"], bp.get("motion_ease", "softLand"),
+                           template_id=template_id)
+    glossary = copy_glossary(user_prompt)
+    copy_issues = validate_copy(layers_out, glossary)
+    enforce_copy(layers_out, glossary)
+    layers_out = _enforce_graphics_discipline(layers_out, shots_out, total_dur, analyses)
+    layers_out, timing_rejects = schedule_kinetic_layers(layers_out, shots_out, float(bp["fps"]))
 
     return {
         "meta": {
@@ -1120,11 +1530,12 @@ def _compile_blueprint_to_composition(
             "timestamped_decisions": timestamped_decisions,
         },
         "design_system": {
+            "tokens": tokens,
             "palette": {**pal, "surface": pal["primary"], "muted": "#9aa4b2"},
             "typography": {
-                "display_font": bp["display_font"],
-                "body_font": bp["body_font"],
-                "mono_font": "JetBrains Mono",
+                "display_font": tokens["display_font"],
+                "body_font": tokens["body_font"],
+                "mono_font": tokens["mono_font"],
                 "display_tracking_em": 0.04,
                 "uppercase_headers": bp["production_type"] != "dialogue_short",
             },
@@ -1132,12 +1543,15 @@ def _compile_blueprint_to_composition(
                 "glass_blur_px": 16,
                 "glass_opacity": 0.76,
                 "specular_intensity": 0.65,
-                "letterbox_ratio": float(bp["letterbox_ratio"]),
+                "letterbox_ratio": float(bp["letterbox_ratio"]) if width >= height else 0.0,
                 "motion_ease": bp.get("motion_ease", "softLand"),
                 "art_style": bp.get("art_style", "cinematic_editorial"),
             },
         },
         "timeline": {"shots": shots_out},
+        "clip_selection": selection,
+        "copy_glossary": glossary,
+        "editorial_decisions": {"copy_issues": copy_issues, "timing_rejects": timing_rejects},
         "motion_graphics": {"engine": "chromium_gsap_three", "layers": layers_out},
         "vfx_compositing": vfx_out,
         "color_grading": color_cfg,
@@ -1149,9 +1563,11 @@ def _generate_ai_blueprint(
     analyses: list[SourceAnalysis],
     guidance: dict[str, Any],
     user_prompt: str,
+    *, width: int = 1920, height: int = 1080, template_id: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     video_clips = [a for a in analyses if a.kind == "video"]
     aliases = [c.alias for c in video_clips]
+    ranked = _shortlist_moments(analyses, user_prompt, width, height, template_id)
     clip_summaries = []
     for c in video_clips:
         clip_summaries.append({
@@ -1166,9 +1582,9 @@ def _generate_ai_blueprint(
             "lighting": c.vision_lighting,
             "cinematography": c.cinematography,
             "bpm_detected": c.beat_grid.get("bpm") if c.beat_grid else None,
-            "dialogue_windows": [
-                {"in": w["source_in_s"], "out": w["source_out_s"], "text": w["text"][:140]}
-                for w in c.clean_dialogue_windows
+            "candidate_windows": [
+                {key: w[key] for key in ("in", "out", "score", "roles")}
+                for w in ranked.get(c.alias, [])
             ],
         })
 
@@ -1177,7 +1593,7 @@ def _generate_ai_blueprint(
     is_coffee = any(k in user_prompt.lower() for k in ("cafe", "coffee", "espresso", "latte"))
     dialogue_rule = (
         "CRITICAL DIALOGUE RULE: This footage has spoken narration! Set production_type='dialogue_short', dialogue_captions_enabled=true, "
-        "use audio_mode='keep_dialogue' (or 'j_cut'/'l_cut'), and include ALL clean `dialogue_windows` in chronological story order so the full narrative meaning is preserved (do NOT compress 54s into 8s!). "
+        "use audio_mode='keep_dialogue' (or 'j_cut'/'l_cut'), and choose representative `candidate_windows` in chronological order. The compiler preserves the full clean dialogue narrative. "
         "Use punch-in reframes (`zoom_end` 1.05..1.16), `chapter_badge`, `emphasis_card`, and `infographic_panel` for numeric/key facts."
         if has_dialogue
         else
@@ -1210,6 +1626,7 @@ def _generate_ai_blueprint(
         "Do NOT force every effect into one edit or follow repetitive boilerplate.\n"
         f"Available Capabilities:\n{cap_summary}\n"
         f"{dialogue_rule}\n"
+        f"Use exact in/out from candidate_windows when supplied. Target duration seconds by story role: {json.dumps(ROLE_DURATION_S)}.\n"
         "EXACT NUMERIC SCALES: contrast multiplier ~1.08..1.24 (neutral=1.0, NEVER <0.95); saturation ~1.00..1.16 (neutral=1.0, NEVER <0.85); zoom_end ~1.06..1.16 (NEVER 0); temperature in [-0.22..+0.22]; bpm in [88..136]; music_gain_db in [-14..-8]; palette.ink MUST be bright ivory '#f7f2ea'.\n"
         "Never use placeholder copy like 'POWER', 'none', 'Daily Roised', or technical jargon like 'MEDIAPIPE'; use natural domain copy with spaces (no underscores), cohesive palette, typography, camera choreography, and BPM-matched audio.\n"
         "Keep all text fields ultra-concise (2-6 words, at most 4-5 graphics items) so the full composition fits cleanly in JSON.\n"
@@ -1320,6 +1737,7 @@ def run_pro_studio_workflow(
     height: int = 1080,
     prefer_qsv: bool = True,
     user_feedback: str = "",
+    template_id: str = "",
 ) -> dict[str, Any]:
     """Execute the full 9-step autonomous Pro Studio workflow and deliver initial + revised final 1080p MP4s."""
     t_start = time.monotonic()
@@ -1338,14 +1756,16 @@ def run_pro_studio_workflow(
 
     # Steps 4-5: AI Director generates original composition blueprint -> v1 JSON
     print(f"[ProStudio] {benchmark_id}: Steps 4-5 authoring AI v1 blueprint...", flush=True)
-    bp_v1, dir_stats = _generate_ai_blueprint(analyses, guidance, user_prompt)
+    bp_v1, dir_stats = _generate_ai_blueprint(analyses, guidance, user_prompt, width=width, height=height, template_id=template_id)
     bp_v1_path = out_dir / f"{benchmark_id}_blueprint_v1.json"
     bp_v1_path.write_text(json.dumps(bp_v1, indent=2), encoding="utf-8")
     v1_mp4 = out_dir / f"{benchmark_id}_initial.mp4"
     comp_v1 = _compile_blueprint_to_composition(
         bp_v1, analyses, comp_id=benchmark_id, version="v1_initial",
-        output_mp4=v1_mp4, width=width, height=height,
+        output_mp4=v1_mp4, width=width, height=height, user_prompt=user_prompt, template_id=template_id,
     )
+    selection_path = work_dir / "clip_selection_report.json"
+    _write_clip_selection_report(selection_path, comp_v1, comp_v1)
     comp_v1_path = out_dir / f"{benchmark_id}_composition_v1.json"
     comp_v1_path.write_text(json.dumps(comp_v1, indent=2), encoding="utf-8")
 
@@ -1365,37 +1785,83 @@ def run_pro_studio_workflow(
         precomputed_metrics=metrics_v1,
     )
 
-    # Step 8: Targeted AI-Directed Revision -> v2 JSON & Final Render
+    # Step 8: Targeted AI-Directed Revision -> v2 JSON & Deterministic Critic Veto
     print(f"[ProStudio] {benchmark_id}: Step 8 AI revising composition -> v2 final...", flush=True)
     bp_v2, rev_stats = _revise_blueprint_with_ai(bp_v1, critic_v1, user_prompt, user_feedback=user_feedback)
     bp_v2_path = out_dir / f"{benchmark_id}_blueprint_v2.json"
-    bp_v2_path.write_text(json.dumps(bp_v2, indent=2), encoding="utf-8")
     v2_mp4 = out_dir / f"{benchmark_id}_final.mp4"
     comp_v2 = _compile_blueprint_to_composition(
         bp_v2, analyses, comp_id=benchmark_id, version="v2_final",
-        output_mp4=v2_mp4, width=width, height=height,
+        output_mp4=v2_mp4, width=width, height=height, user_prompt=user_prompt, template_id=template_id,
     )
     comp_v2_path = out_dir / f"{benchmark_id}_composition_v2.json"
-    comp_v2_path.write_text(json.dumps(comp_v2, indent=2), encoding="utf-8")
-
-    print(f"[ProStudio] {benchmark_id}: Step 8b rendering final 1080p MP4 & verifying...", flush=True)
-    render_v2_metrics = _render_isolated(comp_v2_path, work_dir, prefer_qsv=prefer_qsv)
     sheet_v2 = out_dir / f"{benchmark_id}_sheet_v2.jpg"
-    metrics_v2 = _critic_metrics_isolated(
-        v2_mp4, comp_v2_path, sheet_v2, work_dir, expected_min_dialogue_s=expected_dlg_s,
-    )
-    critic_v2 = evaluate_pro_production(
-        v2_mp4, comp_v2, sheet_v2,
-        expected_min_dialogue_s=expected_dlg_s, use_qwen_vision=True,
-        precomputed_metrics=metrics_v2,
-    )
 
+    pre_veto = validate_revision_candidate(
+        comp_v1, comp_v2,
+        initial_bp=bp_v1, revised_bp=bp_v2,
+        analyses=analyses, user_prompt=user_prompt,
+    )
+    if pre_veto["rejected"]:
+        print(f"[ProStudio] {benchmark_id}: Critic vetoed v2 revision ({pre_veto['reasons']}); retaining v1.", flush=True)
+        bp_v2 = bp_v1
+        comp_v2 = json.loads(json.dumps(comp_v1))
+        comp_v2["meta"]["version"] = "v2_retained_v1"
+        comp_v2["meta"]["output_path"] = str(v2_mp4)
+        bp_v2_path.write_text(json.dumps(bp_v2, indent=2), encoding="utf-8")
+        comp_v2_path.write_text(json.dumps(comp_v2, indent=2), encoding="utf-8")
+        if v1_mp4.is_file():
+            shutil.copy2(v1_mp4, v2_mp4)
+        if sheet_v1.is_file():
+            shutil.copy2(sheet_v1, sheet_v2)
+        render_v2_metrics = dict(render_v1_metrics)
+        critic_v2 = critic_v1
+        rev_stats = {**rev_stats, "revision_vetoed": True, "veto_reasons": pre_veto["reasons"]}
+    else:
+        bp_v2_path.write_text(json.dumps(bp_v2, indent=2), encoding="utf-8")
+        comp_v2_path.write_text(json.dumps(comp_v2, indent=2), encoding="utf-8")
+        print(f"[ProStudio] {benchmark_id}: Step 8b rendering final 1080p MP4 & verifying...", flush=True)
+        render_v2_metrics = _render_isolated(comp_v2_path, work_dir, prefer_qsv=prefer_qsv)
+        metrics_v2 = _critic_metrics_isolated(
+            v2_mp4, comp_v2_path, sheet_v2, work_dir, expected_min_dialogue_s=expected_dlg_s,
+        )
+        critic_v2 = evaluate_pro_production(
+            v2_mp4, comp_v2, sheet_v2,
+            expected_min_dialogue_s=expected_dlg_s, use_qwen_vision=True,
+            precomputed_metrics=metrics_v2,
+        )
+        winner, post_veto = select_better_candidate(
+            comp_v1, comp_v2,
+            critic_v1=critic_v1, critic_v2=critic_v2,
+            initial_bp=bp_v1, revised_bp=bp_v2,
+            analyses=analyses, user_prompt=user_prompt,
+        )
+        if winner == "initial":
+            print(f"[ProStudio] {benchmark_id}: Post-render Critic retained v1 ({post_veto['reasons']}).", flush=True)
+            bp_v2 = bp_v1
+            comp_v2 = json.loads(json.dumps(comp_v1))
+            comp_v2["meta"]["version"] = "v2_retained_v1"
+            comp_v2["meta"]["output_path"] = str(v2_mp4)
+            bp_v2_path.write_text(json.dumps(bp_v2, indent=2), encoding="utf-8")
+            comp_v2_path.write_text(json.dumps(comp_v2, indent=2), encoding="utf-8")
+            if v1_mp4.is_file():
+                shutil.copy2(v1_mp4, v2_mp4)
+            if sheet_v1.is_file():
+                shutil.copy2(sheet_v1, sheet_v2)
+            render_v2_metrics = dict(render_v1_metrics)
+            critic_v2 = critic_v1
+            rev_stats = {**rev_stats, "revision_vetoed": True, "veto_reasons": post_veto["reasons"]}
+        else:
+            rev_stats = {**rev_stats, "revision_vetoed": False, "veto_reasons": []}
+
+    _write_clip_selection_report(selection_path, comp_v1, comp_v2)
     total_wall_s = round(time.monotonic() - t_start, 2)
     report = {
         "benchmark_id": benchmark_id,
         "user_prompt": user_prompt,
         "user_feedback": user_feedback,
         "total_wall_seconds": total_wall_s,
+        "clip_selection_report": str(selection_path),
         "source_analyses": [
             {
                 "alias": a.alias, "path": a.path, "duration_s": a.duration_s,
