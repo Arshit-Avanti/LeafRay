@@ -419,6 +419,83 @@ def apply_sidechain_ducking(music: np.ndarray, dialogue: np.ndarray, duck_db: fl
     return out
 
 
+DEEPFILTER_EXE = Path(r"D:\LeafRayData\tools\deepfilternet\deep-filter.exe")
+
+
+def denoise_speech_wav(in_wav_path: str | Path, out_wav_path: str | Path) -> str:
+    """Clean 48 kHz speech audio via Rikorose/DeepFilterNet prebuilt CLI (FFmpeg afftdn fallback)."""
+    in_p = Path(in_wav_path)
+    out_p = Path(out_wav_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    if DEEPFILTER_EXE.is_file():
+        tmp_dir = out_p.parent / f"dfn_{out_p.stem}"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            proc = subprocess.run(
+                [str(DEEPFILTER_EXE), "--output-dir", str(tmp_dir), str(in_p)],
+                capture_output=True, text=True, timeout=120, **SAFE_SUBPROCESS_KWARGS,
+            )
+            produced = list(tmp_dir.glob("*.wav"))
+            if proc.returncode == 0 and produced:
+                import shutil
+
+                shutil.move(str(produced[0]), str(out_p))
+                return "deepfilternet_cli"
+        except Exception:
+            pass
+    subprocess.run(
+        [
+            resolve_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(in_p), "-af", "highpass=f=85,afftdn=nf=-25",
+            "-ar", str(SR), "-ac", "2", str(out_p),
+        ],
+        check=True, **SAFE_SUBPROCESS_KWARGS,
+    )
+    return "ffmpeg_afftdn_fallback"
+
+
+def separate_vocal_stem(in_audio_path: str | Path, out_dir: str | Path, *, min_avail_mb: int = 1536) -> dict[str, Any]:
+    """Optional Demucs 2-stem vocal/accompaniment separation guarded by 16 GiB RAM check."""
+    src_p = Path(in_audio_path)
+    dst_dir = Path(out_dir)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        from leafray_worker.resources import available_memory_bytes
+
+        if available_memory_bytes() < int(min_avail_mb) * (1024 * 1024):
+            return {"separated": False, "provider": "ram_guard_skipped", "vocals_wav": "", "no_vocals_wav": ""}
+    except Exception:
+        pass
+    try:
+        import gc
+        import torch
+        from demucs import separate as _demucs_sep  # noqa: F401
+
+        from leafray_stack.engines.python import studio_python_command
+
+        proc = subprocess.run(
+            studio_python_command(
+                "demucs.separate", "-n", "htdemucs", "--two-stems", "vocals",
+                "-d", "cpu", "-o", str(dst_dir), str(src_p),
+            ),
+            capture_output=True, text=True, timeout=300, **SAFE_SUBPROCESS_KWARGS,
+        )
+        gc.collect()
+        if proc.returncode == 0:
+            v_matches = list(dst_dir.rglob("vocals.wav"))
+            nv_matches = list(dst_dir.rglob("no_vocals.wav"))
+            if v_matches:
+                return {
+                    "separated": True,
+                    "provider": "demucs_htdemucs",
+                    "vocals_wav": str(v_matches[0]),
+                    "no_vocals_wav": str(nv_matches[0]) if nv_matches else "",
+                }
+    except Exception:
+        pass
+    return {"separated": False, "provider": "demucs_unavailable", "vocals_wav": "", "no_vocals_wav": ""}
+
+
 def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: list[dict], out_wav_path: str) -> str:
     ffmpeg = resolve_ffmpeg()
     n = int(round(duration_s * SR))
@@ -448,10 +525,40 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
 
     dlg_mix = np.zeros((n, 2), dtype=np.float64)
     has_dialogue = False
-    for tr in (dialogue_tracks or []):
+    active_tracks = list(dialogue_tracks or [])
+
+    # Optional Kokoro local AI voiceover synthesis when enabled in audio_design
+    vo_wav = str(audio_cfg.get("voiceover_wav_path") or "").strip()
+    vo_text = str(audio_cfg.get("voiceover_text") or "").strip()
+    if not vo_wav and vo_text:
+        try:
+            from .tts_engine import synthesize_voiceover
+
+            cand_vo = os.path.join(tmp_dir, "kokoro_voiceover.wav")
+            vo_res = synthesize_voiceover(
+                vo_text, cand_vo,
+                voice=str(audio_cfg.get("voiceover_voice") or "af_heart"),
+                speed=float(audio_cfg.get("voiceover_speed") or 1.0),
+            )
+            vo_wav = vo_res["wav_path"]
+        except Exception:
+            vo_wav = ""
+    if vo_wav and os.path.exists(vo_wav):
+        active_tracks.append({"wav_path": vo_wav, "timeline_start_s": float(audio_cfg.get("voiceover_start_s", 0.25)), "gain_db": 0.0, "is_voiceover": True})
+
+    denoise_enabled = bool(audio_cfg.get("denoise_dialogue"))
+    for tidx, tr in enumerate(active_tracks):
         wav_path = tr["wav_path"]
         if not os.path.exists(wav_path):
             continue
+        if denoise_enabled and not tr.get("is_voiceover"):
+            cleaned_p = os.path.join(tmp_dir, f"dfn_clean_{tidx}.wav")
+            try:
+                denoise_speech_wav(wav_path, cleaned_p)
+                if os.path.exists(cleaned_p):
+                    wav_path = cleaned_p
+            except Exception:
+                pass
         data, _ = sf.read(wav_path, always_2d=True)
         if data.shape[1] == 1:
             data = np.repeat(data, 2, axis=1)

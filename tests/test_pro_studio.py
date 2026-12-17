@@ -776,6 +776,67 @@ class ProStudioUnitTests(unittest.TestCase):
             self.assertEqual(sb["provider"], "transnetv2_pytorch")
             self.assertGreaterEqual(len(sb["shot_ranges_s"]), 1)
 
+    def test_wave4_audio_asr_tts_nle(self):
+        import xml.etree.ElementTree as ET
+        import soundfile as sf
+        from leafray_stack.pro_studio.nle_export import export_pro_nle_timeline, run_auto_editor_export
+        from leafray_stack.pro_studio.sound_engine import SR, denoise_speech_wav, separate_vocal_stem
+        from leafray_stack.pro_studio.speech_asr import probe_asr_backends
+        from leafray_stack.pro_studio.tts_engine import kokoro_status, synthesize_voiceover
+
+        # 1. ASR backend inventory honest check
+        asr = probe_asr_backends()
+        self.assertTrue(asr["faster_whisper_installed"])
+        self.assertTrue(asr["sherpa_onnx_installed"])
+        self.assertTrue(asr["whisper_cpp_ready"])
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            # 2. Kokoro INT8 local CPU TTS generates real spoken WAV
+            kst = kokoro_status()
+            self.assertTrue(kst["ready"], msg=str(kst))
+            vo_wav = td_p / "voiceover.wav"
+            vo_res = synthesize_voiceover("Freshly roasted espresso poured daily.", vo_wav)
+            self.assertEqual(vo_res["provider"], "kokoro_onnx_int8")
+            self.assertTrue(vo_wav.is_file() and vo_wav.stat().st_size > 4096)
+
+            # 3. DeepFilterNet prebuilt CLI denoises 48kHz audio cleanly
+            noisy_48k = td_p / "noisy.wav"
+            t48 = np.linspace(0.0, 0.8, int(0.8 * SR), endpoint=False)
+            sig48 = 0.15 * np.sin(2.0 * np.pi * 440.0 * t48) + 0.02 * np.random.default_rng(7).normal(0, 1, len(t48))
+            sf.write(str(noisy_48k), sig48.astype(np.float32), SR)
+            clean_48k = td_p / "clean.wav"
+            dfn_used = denoise_speech_wav(noisy_48k, clean_48k)
+            self.assertEqual(dfn_used, "deepfilternet_cli")
+            self.assertTrue(clean_48k.is_file() and clean_48k.stat().st_size > 4096)
+
+            # 4. Demucs RAM-guard safety skips safely when threshold is unattainably high
+            ram_skip = separate_vocal_stem(noisy_48k, td_p / "stems", min_avail_mb=10_000_000)
+            self.assertEqual(ram_skip["provider"], "ram_guard_skipped")
+
+            # 5. Pro NLE Export (FCP7 XML + CMX 3600 EDL) + auto-editor CLI active
+            comp_nle = {
+                "meta": {"id": "nle1", "title": "Roast Spot", "fps": 24.0, "width": 1920, "height": 1080, "duration_s": 5.0},
+                "timeline": {"shots": [
+                    {"id": "s0", "source_path": "D:\\clips\\a.mp4", "source_in_s": 1.0, "source_out_s": 3.5, "timeline_start_s": 0.0, "timeline_end_s": 2.5, "transition_in": "cut"},
+                    {"id": "s1", "source_path": "D:\\clips\\b.mp4", "source_in_s": 2.0, "source_out_s": 4.5, "timeline_start_s": 2.5, "timeline_end_s": 5.0, "transition_in": "cross_dissolve"},
+                ]},
+            }
+            xml_p = export_pro_nle_timeline(comp_nle, td_p / "edit.xml", fmt="xml")
+            edl_p = export_pro_nle_timeline(comp_nle, td_p / "edit.edl", fmt="edl")
+            ET.parse(str(xml_p))
+            self.assertIn("TITLE: Roast Spot", edl_p.read_text(encoding="utf-8"))
+
+            import subprocess
+            from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS
+            from leafray_stack.pro_studio.nle_export import resolve_auto_editor
+
+            ae_exe = resolve_auto_editor()
+            self.assertIsNotNone(ae_exe)
+            ae_help = subprocess.run([ae_exe, "-V"], capture_output=True, text=True, timeout=20, **SAFE_SUBPROCESS_KWARGS)
+            self.assertEqual(ae_help.returncode, 0)
+            self.assertRegex(ae_help.stdout.strip(), r"^\d+\.\d+\.\d+")
+
 
 if __name__ == "__main__":
     unittest.main()

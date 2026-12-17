@@ -459,8 +459,15 @@ def scout_sources(
                 if _audio_has_speech(pcm):
                     stats["whisper_ran"] += 1
                     try:
+                        asr_backend = os.environ.get("LEAFRAY_ASR_BACKEND", "auto")
+                        asr_lang = os.environ.get("LEAFRAY_ASR_LANG", "auto")
                         with wait_for_inference_slot(30):
-                            wres = transcribe(pcm, language="auto")
+                            if asr_backend not in ("", "auto", "whisper_cpp"):
+                                from .speech_asr import transcribe_with_backend
+
+                                wres = transcribe_with_backend(pcm, backend=asr_backend, language=asr_lang)
+                            else:
+                                wres = transcribe(pcm, language=asr_lang)
                         words = _filter_hallucinated_words(list(wres.get("words") or []))
                         tx_text = " ".join(str(w.get("text") or "").strip() for w in words).strip()
                         if words:
