@@ -276,6 +276,7 @@ class PoseTracker:
         mp_img = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
         res = self.detector.detect(mp_img)
         if not res.pose_landmarks:
+            self.reset_temporal()
             return {"detected": False, "joints": {}, "peak_velocity_px_s": 0.0, "center": (w * 0.5, h * 0.5)}
 
         best_pose = max(res.pose_landmarks, key=lambda lm: max(p.y for p in lm) - min(p.y for p in lm))
@@ -297,6 +298,9 @@ class PoseTracker:
         cx = 0.5 * (joints["left_shoulder"][0] + joints["right_shoulder"][0])
         cy = 0.5 * (joints["left_shoulder"][1] + joints["right_shoulder"][1])
         return {"detected": True, "joints": joints, "peak_velocity_px_s": round(peak_vel, 1), "center": (round(cx, 2), round(cy, 2))}
+
+    def reset_temporal(self) -> None:
+        self._prev_pts.clear()
 
     def close(self) -> None:
         self.detector.close()

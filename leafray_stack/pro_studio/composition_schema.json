@@ -51,10 +51,31 @@
         }
       }
     },
+    "copy_glossary": { "type": "array", "items": { "type": "string" } },
     "design_system": {
       "type": "object",
       "required": ["palette", "typography"],
       "properties": {
+        "tokens": {
+          "type": "object",
+          "required": ["primary", "accent", "surface_dark", "surface_light", "radius_px", "stroke_px", "shadow", "grid_px", "easing", "display_font", "body_font", "mono_font", "script_fallback", "numeric_variant"],
+          "properties": {
+            "primary": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "accent": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "surface_dark": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "surface_light": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "radius_px": { "type": "number", "minimum": 0, "maximum": 64 },
+            "stroke_px": { "type": "number", "minimum": 0, "maximum": 8 },
+            "shadow": { "const": "0 14px 36px #0007" },
+            "grid_px": { "type": "number", "minimum": 4, "maximum": 32 },
+            "easing": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9]*$" },
+            "display_font": { "enum": ["Cormorant Garamond", "Instrument Serif", "Syne", "Barlow Condensed"] },
+            "body_font": { "enum": ["Inter", "JetBrains Mono"] },
+            "mono_font": { "const": "JetBrains Mono" },
+            "script_fallback": { "const": "Noto Sans Devanagari" },
+            "numeric_variant": { "const": "tabular-nums" }
+          }
+        },
         "palette": {
           "type": "object",
           "required": ["primary", "secondary", "accent", "surface", "ink"],

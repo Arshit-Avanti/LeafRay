@@ -254,7 +254,7 @@ def validate_revision_candidate(
     causal_init = check_causal_stage_order(initial_comp, analyses=analyses, user_prompt=user_prompt)
 
     causal_regressed = bool(causal_rev) and (len(causal_rev) >= len(causal_init))
-    hard_issues = title_issues + bleed_issues + contrast_issues + (causal_rev if causal_regressed else [])
+    hard_issues = title_issues + bleed_issues + contrast_issues + editorial_overlay_issues(revised_comp) + (causal_rev if causal_regressed else [])
     reasons = [it["detail"] for it in hard_issues]
     return {
         "accepted": len(hard_issues) == 0,
@@ -483,6 +483,7 @@ def _check_layer_overlaps(comp: dict[str, Any]) -> list[dict[str, Any]]:
     issues.extend(check_primary_title_overlaps(comp))
     issues.extend(check_overlay_shot_bounds(comp))
     issues.extend(check_wcag_aa_contrast(comp))
+    issues.extend(editorial_overlay_issues(comp))
     return issues
 
 
@@ -686,3 +687,65 @@ if __name__ == "__main__":
         expected_min_dialogue_s=float(cfg.get("expected_min_dialogue_s", 0.0)),
     )
     Path(cfg["out_json"]).write_text(json.dumps(res, indent=2), encoding="utf-8")
+
+
+def local_overlay_contrast(frame_bgr, box, ink, accent, *, large=False, surface_dark="#111318"):
+    """Test local sRGB pixels and return a WCAG-compliant polarity or scrim."""
+    import numpy as np
+
+    h, w = frame_bgr.shape[:2]
+    x1, y1, x2, y2 = box
+    pixels = frame_bgr[int(y1*h):max(int(y1*h)+1, int(y2*h)),
+                       int(x1*w):max(int(x1*w)+1, int(x2*w)), ::-1].astype(np.float32) / 255
+
+    def luminance(rgb):
+        linear = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+        return linear @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+
+    minimum = 3.0 if large else 4.5
+
+    def ratio(background, foreground):
+        fg = wcag_relative_luminance(foreground)
+        return float(np.min((np.maximum(background, fg) + 0.05) / (np.minimum(background, fg) + 0.05)))
+
+    luma = luminance(pixels)
+    original = min(ratio(luma, ink), ratio(luma, accent))
+    candidates = [(ink, accent, "palette"), ("#101216", "#101216", "dark_ink"), ("#ffffff", "#ffffff", "light_ink")]
+    for text, highlight, mode in candidates:
+        value = min(ratio(luma, text), ratio(luma, highlight))
+        if value >= minimum:
+            return {"ink": text, "accent": highlight, "mode": mode, "scrim_alpha": 0,
+                    "ratio": round(value, 4), "original_ratio": round(original, 4), "minimum": minimum}
+
+    surface = np.array(_parse_hex_rgb(surface_dark) or (0, 0, 0), dtype=np.float32)
+    for opacity in (0.55, 0.65, 0.75, 0.85, 0.94, 1.0):
+        bg = luminance(pixels * (1-opacity) + surface * opacity)
+        highlight = accent if ratio(bg, accent) >= minimum else "#ffffff"
+        value = min(ratio(bg, "#ffffff"), ratio(bg, highlight))
+        if value >= minimum:
+            return {"ink": "#ffffff", "accent": highlight, "mode": "scrim", "scrim": surface_dark,
+                    "scrim_alpha": opacity, "ratio": round(value, 4),
+                    "original_ratio": round(original, 4), "minimum": minimum}
+    raise ValueError("Design token dark surface cannot provide WCAG AA contrast")
+
+
+def editorial_overlay_issues(comp):
+    from .editorial_graphics import box_overlaps, validate_copy
+
+    layers = comp.get("motion_graphics", {}).get("layers", [])
+    issues = []
+    if "copy_glossary" in comp:
+        issues.extend({"check": "copy_gate", "severity": "fail", "time_s": 0,
+                       "detail": f"{row['layer']} {row['detail']}"}
+                      for row in validate_copy(layers, comp["copy_glossary"]))
+    for layer in layers:
+        content = layer.get("content", {})
+        box = content.get("editorial_box")
+        if box and any(box_overlaps(box, mark) for mark in content.get("occupied_boxes", [])):
+            issues.append({"check": "source_text_overlap", "severity": "fail", "time_s": layer["start_s"],
+                           "detail": f"{layer['id']} intersects an occupied source region"})
+        contrast = content.get("local_contrast")
+        if isinstance(contrast, dict) and contrast["ratio"] < contrast["minimum"]:
+            issues.append({"check": "local_frame_contrast", "severity": "fail", "time_s": layer["start_s"],
+                           "detail": f"{layer['id']} is below the local WCAG AA threshold"})
+    return issues

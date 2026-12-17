@@ -110,6 +110,7 @@ def build_timeline_captions(
     edit_cuts: list[dict],
     word_corrections: dict[str, str] | None = None,
     max_words_per_cue: int = 6,
+    *, words_by_path: dict | None = None,
 ) -> list[dict]:
     """Map source transcript words onto edited timeline segments for Chromium caption_track."""
     corrections = {k.lower(): v for k, v in (word_corrections or {}).items()}
@@ -136,7 +137,13 @@ def build_timeline_captions(
         tl_start = float(cut["timeline_start_s"])
         tl_end = float(cut.get("timeline_end_s", tl_start + (s_out - s_in)))
         speed = max(0.25, (s_out - s_in) / max(0.05, tl_end - tl_start))
-        for w in all_words:
+        source_words = all_words if words_by_path is None else [
+            {"word": str(w.get("word") or w.get("text") or "").strip(),
+             "start": float(w["start"]), "end": float(w["end"])}
+            for w in words_by_path.get(cut.get("source_path"), [])
+            if w.get("word") or w.get("text")
+        ]
+        for w in source_words:
             mid = 0.5 * (w["start"] + w["end"])
             if s_in <= mid <= s_out:
                 t0 = tl_start + max(0.0, w["start"] - s_in) / speed
@@ -596,3 +603,34 @@ def snap_cuts_to_transients(
             "delta_ms": round(delta * 1000.0, 1),
         })
     return out, snaps
+
+
+def rank_clip_windows(windows_by_alias: dict, limit: int = 3) -> dict:
+    """Choose a compact shortlist with overlap and near-duplicate penalties."""
+    from .moment_selection import ROLE_DURATION_S
+
+    ranked = {}
+    representatives = {alias: windows[0] for alias, windows in windows_by_alias.items() if windows}
+    for alias, windows in windows_by_alias.items():
+        chosen = []
+        for window in windows:
+            other_angles = [w for other, w in representatives.items() if other != alias]
+            duplicate = any((window["hash"] ^ other["hash"]).bit_count() <= 8 for other in other_angles)
+            row = {**window, "penalties": dict(window["penalties"])}
+            row["signals"] = {**row["signals"], "novelty": 0.0 if duplicate else 1.0}
+            if duplicate:
+                row["score"] = round(row["score"] - 0.16, 4)
+                row["penalties"]["near_duplicate_angle"] = 0.16
+            span = row["out"] - row["in"]
+            row["roles"] = [role for role, (lo, hi) in ROLE_DURATION_S.items() if lo <= span <= hi]
+            chosen.append(row)
+        shortlist = []
+        for row in sorted(chosen, key=lambda w: -w["score"]):
+            if any(min(row["out"], w["out"]) - max(row["in"], w["in"]) >
+                   0.65 * min(row["out"] - row["in"], w["out"] - w["in"]) for w in shortlist):
+                continue
+            shortlist.append(row)
+            if len(shortlist) == limit:
+                break
+        ranked[alias] = shortlist
+    return ranked

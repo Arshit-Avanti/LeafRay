@@ -37,14 +37,19 @@ from .creative_knowledge import (
     MEASURED_EASES,
     summarize_capabilities_for_director,
 )
+from .editorial_graphics import copy_glossary, design_tokens, enforce_copy, schedule_kinetic_layers, validate_copy
 from .math_motion import build_parametric_svg_spec
 from .narrative_editor import (
     build_timeline_captions,
     compute_music_bed_onsets,
     enforce_causal_shot_order,
+    classify_causal_stage,
+    is_cold_open_requested,
+    rank_clip_windows,
     snap_cuts_to_transients,
     trim_blurry_shot_edges,
 )
+from .moment_selection import ROLE_DURATION_S, cuts_words, resolve_word_edges, score_windows, word_spans
 from .pro_critic import (
     GLOBAL_NON_SHOT_BOUND_TYPES,
     PRIMARY_TITLE_TYPES,
@@ -703,6 +708,85 @@ def _enforce_graphics_discipline(
     return [l for l in filtered if str(l.get("id")) not in drop_fg]
 
 
+def _shortlist_moments(analyses, brief, width, height, template_id=""):
+    atmospheric = template_id in {"cinematic", "documentary", "atmospheric"} or bool(
+        re.search(r"\b(ambient|atmospheric|meditative)\b", brief, re.I)
+    )
+    return rank_clip_windows({
+        src.alias: score_windows(src.moment_samples, src.duration_s, src.transcript_words,
+                                 src.audio_levels, src.width / max(1, src.height), width / height,
+                                 atmospheric=atmospheric, face=src.face_center)
+        for src in analyses if src.kind == "video"
+    })
+
+
+def _apply_moment_selection(shots, sources, ranked, brief, is_dialogue):
+    by_path = {source.path: source for source in sources}
+    used = {}
+    report = []
+    for idx, shot in enumerate(shots):
+        source = by_path[shot["source_path"]]
+        original = (shot["source_in_s"], shot["source_out_s"])
+        start, end = original
+        options = ranked.get(source.alias, [])
+        stage = classify_causal_stage(source.vision_summary, shot["role"], prefer_role=True)
+        role = tuple(ROLE_DURATION_S)[stage]
+        prior = used.setdefault(source.alias, [])
+        rejected = []
+        available = []
+        explicit_hook = idx == 0 and is_cold_open_requested(brief) and stage >= 2
+        for w in options:
+            interval = (w["in"], w["out"])
+            reasons = list(w["penalties"])
+            if role not in w["roles"]:
+                reasons.append("outside_role_duration_target")
+            if any(min(end_, w["out"]) - max(start_, w["in"]) > 0.25 for start_, end_ in prior):
+                reasons.append("overlaps_previous_shot")
+            elif explicit_hook and w["out"] - w["in"] > 1.2:
+                reasons.append("cold_open_duration")
+            else:
+                available.append(w)
+            rejected.append({"in": interval[0], "out": interval[1], "score": w["score"], "reasons": reasons})
+        available.sort(key=lambda w: (role not in w["roles"],
+                                      abs(w["in"]-start) + abs(w["out"]-end), -w["score"]))
+        preserve_dialogue = is_dialogue and bool(source.clean_dialogue_windows) and shot["role"].startswith("beat_")
+        chosen = available[0] if available and not preserve_dialogue else None
+        if chosen:
+            start, end = chosen["in"], chosen["out"]
+        spans = word_spans(source.transcript_words)
+        if cuts_words(start, end, spans):
+            # Favor preserving the spoken word over meeting a duration target.
+            start, end = resolve_word_edges(start, end, spans)
+        start, end = round(max(0, start), 3), round(min(source.duration_s, end), 3)
+        shot["source_in_s"], shot["source_out_s"] = start, end
+        prior.append((start, end))
+        alternatives = [w for w in options if w is not chosen]
+        runner = alternatives[0] if alternatives else None
+        report.append({
+            "shot_id": shot["id"], "clip": source.alias, "role": role, "chosen": [start, end],
+            "adjusted": (start, end) != original, "score": chosen["score"] if chosen else None,
+            "signals": chosen["signals"] if chosen else {},
+            "penalties": chosen["penalties"] if chosen else {},
+            "runner_up": {k: runner[k] for k in ("in", "out", "score", "signals", "penalties")} if runner else None,
+            "reject_reasons": [
+                {**item, "reasons": [*item["reasons"],
+                    "preserve_dialogue" if preserve_dialogue else "lower_editorial_fit"]}
+                for item in rejected if (item["in"], item["out"]) != (start, end)
+            ],
+            "selection_basis": "scored_window" if chosen else (
+                "preserved_dialogue" if preserve_dialogue else "no_eligible_scored_window"),
+        })
+    return report
+
+
+def _write_clip_selection_report(path, initial, final):
+    report = {"role_duration_s": ROLE_DURATION_S, "initial": initial["clip_selection"],
+              "final": final["clip_selection"], "final_version": final["meta"]["version"]}
+    staging = path.with_suffix(".tmp")
+    staging.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    staging.replace(path)
+
+
 def _compile_blueprint_to_composition(
     bp: dict[str, Any],
     analyses: list[SourceAnalysis],
@@ -713,11 +797,13 @@ def _compile_blueprint_to_composition(
     width: int = 1920,
     height: int = 1080,
     user_prompt: str = "",
+    template_id: str = "",
 ) -> dict[str, Any]:
     by_alias = {a.alias: a for a in analyses if a.kind == "video"}
     video_clips = list(by_alias.values())
     by_path = {a.path: a for a in video_clips}
     audio_assets = [a for a in analyses if a.kind == "audio"]
+    ranked = _shortlist_moments(analyses, user_prompt, width, height, template_id)
     is_dialogue = bp["production_type"] == "dialogue_short"
 
     # Build timeline shots cleanly
@@ -899,15 +985,15 @@ def _compile_blueprint_to_composition(
                     if ov_s > 2.5:
                         has_dup_overlap = True
                         break
-    if is_dialogue and dlg_sources and expected_dlg_dur >= 20.0 and (
+    if is_dialogue and dlg_sources and (any(ranked.values()) or (expected_dlg_dur >= 20.0 and (
         total_dur < expected_dlg_dur * 0.78 or total_dur > expected_dlg_dur * 1.30 or has_dup_overlap
-    ):
-        dsrc = dlg_sources[0]
+    ))):
         shots_out = []
         sfx_cues = []
         timestamped_decisions = []
         cursor_s = 0.0
-        for w_idx, w_win in enumerate(dsrc.clean_dialogue_windows):
+        ordered_windows = [(src, window) for src in dlg_sources for window in src.clean_dialogue_windows]
+        for w_idx, (dsrc, w_win) in enumerate(ordered_windows):
             win_in = max(0.0, float(w_win["source_in_s"]))
             win_out = min(dsrc.duration_s, float(w_win["source_out_s"]))
             win_dur = max(1.0, win_out - win_in)
@@ -936,11 +1022,11 @@ def _compile_blueprint_to_composition(
                 "audio_offset": {
                     "keep_source_audio": True,
                     "j_cut_lead_s": 0.25 if w_idx > 0 else 0.0,
-                    "l_cut_trail_s": 0.35 if w_idx < len(dsrc.clean_dialogue_windows) - 1 else 0.0,
+                    "l_cut_trail_s": 0.35 if w_idx < len(ordered_windows) - 1 else 0.0,
                     "source_audio_gain_db": 1.5,
                 },
             })
-            if w_idx in (0, 2, len(dsrc.clean_dialogue_windows) - 1):
+            if w_idx in (0, 2, len(ordered_windows) - 1):
                 sfx_cues.append({
                     "type": "ui_tick" if w_idx > 0 else "soft_chime",
                     "time_s": round(cursor_s + 0.05, 3),
@@ -968,6 +1054,8 @@ def _compile_blueprint_to_composition(
     edge_trimmed = False
     for sh in shots_out:
         s_src = by_path.get(sh["source_path"])
+        if s_src and (ranked.get(s_src.alias) or s_src.transcript_words):
+            continue
         new_in, new_out, trim_meta = trim_blurry_shot_edges(
             sh["source_path"],
             sh["source_in_s"],
@@ -982,6 +1070,11 @@ def _compile_blueprint_to_composition(
             sh["source_out_s"] = new_out
             edge_trimmed = True
     if edge_trimmed:
+        total_dur = _recompute_shot_timeline(shots_out)
+
+    # Apply scored windows after legacy rough-cut pacing and before overlays/captions.
+    selection = _apply_moment_selection(shots_out, video_clips, ranked, user_prompt, is_dialogue)
+    if any(row.get("adjusted") for row in selection):
         total_dur = _recompute_shot_timeline(shots_out)
 
     # Upgrade 2: Dynamic camera motion & J/L audio overlap discipline for shots > 3.5s
@@ -1073,7 +1166,8 @@ def _compile_blueprint_to_composition(
         elif gtype == "glass_card":
             is_right = "right" in zone
             is_top = "top" in zone
-            clean_met = _clean_metric(g.get("metric", ""), (_clean_copy(g["headline"]) or _clean_copy(g["kicker"])).split()[0].upper()[:12])
+            metric_fallback = (_clean_copy(g["headline"]) or _clean_copy(g["kicker"]) or "DETAIL").split()[0]
+            clean_met = _clean_metric(g.get("metric", ""), metric_fallback.upper()[:12])
             raw_pct = g.get("bar_pct")
             if raw_pct is None:
                 import re as _re
@@ -1205,7 +1299,7 @@ def _compile_blueprint_to_composition(
             "start_s": round(g_start, 3),
             "end_s": round(g_end, 3),
             "z_layer": z_layer,
-            "content": content,
+            "content": {**content, "preferred_zone": zone},
         })
         timestamped_decisions.append({
             "time_s": round(g_start, 2),
@@ -1225,12 +1319,9 @@ def _compile_blueprint_to_composition(
         })
 
     # Map synchronized Whisper word-level captions across edited timeline!
-    all_words: list[dict[str, Any]] = []
-    for src in analyses:
-        if src.transcript_words:
-            all_words.extend(src.transcript_words)
+    all_words = [word for src in video_clips for word in src.transcript_words]
     if bp.get("dialogue_captions_enabled") and all_words:
-        cues = build_timeline_captions(all_words, shots_out)
+        cues = build_timeline_captions(all_words, shots_out, words_by_path={a.path: a.transcript_words for a in video_clips})
         if cues:
             emp_words = list(bp.get("caption_emphasis_words") or [])
             if not emp_words:
@@ -1283,7 +1374,8 @@ def _compile_blueprint_to_composition(
     root_hz = float(au.get("root_hz", 110.0))
 
     # Upgrade 1c: 22 kHz mono spectral-flux onset envelope on music bed + +/-180 ms cut snapping
-    if len(shots_out) >= 2 and music_style != "none":
+    if (len(shots_out) >= 2 and music_style != "none"
+            and not any(ranked.values()) and not any(a.transcript_words for a in video_clips)):
         try:
             from .sound_engine import SR as SOUND_SR, synth_music_bed
 
@@ -1298,6 +1390,18 @@ def _compile_blueprint_to_composition(
                 total_dur = round(max(2.5, float(shots_out[-1]["timeline_end_s"])), 3)
         except Exception:
             pass
+
+    for shot in shots_out:
+        source = by_path[shot["source_path"]]
+        offsets = shot["audio_offset"]
+        if offsets.get("keep_source_audio"):
+            start, end = shot["source_in_s"], shot["source_out_s"]
+            audio_in, audio_out = resolve_word_edges(
+                max(0, start - offsets["j_cut_lead_s"]), min(source.duration_s, end + offsets["l_cut_trail_s"]),
+                word_spans(source.transcript_words),
+            )
+            offsets["j_cut_lead_s"] = round(max(0, start - audio_in), 3)
+            offsets["l_cut_trail_s"] = round(max(0, audio_out - end), 3)
 
     # Rebuild SFX cues aligned to final snapped shot start timestamps
     if not sfx_cues:
@@ -1383,25 +1487,14 @@ def _compile_blueprint_to_composition(
     if _hex_luma(pal.get("accent", "")) < 0.35 or wcag_contrast_ratio(pal.get("accent", "#000000"), primary_bg) < 3.0:
         pal["accent"] = "#e0a964"
 
-    # Guard against burned-in top-left source titles (e.g. "Head start" / "Wing lab")
-    source_top_left_busy = any(
-        bool(a.cinematography.get("has_burned_in_text")) or bool(a.cinematography.get("top_left_busy"))
-        for a in analyses if a.kind == "video"
-    )
-    if source_top_left_busy:
-        for lyr in layers_out:
-            c_dict = lyr.get("content") or {}
-            if lyr["type"] == "chapter_badge" and c_dict.get("align") == "top_left":
-                c_dict["align"] = "top_right"
-            elif lyr["type"] in ("emphasis_card", "glass_card", "vector_math_diagram"):
-                if "left_px" in c_dict and "top_px" in c_dict:
-                    c_dict["right_px"] = c_dict.pop("left_px")
-                elif "x_px" in c_dict and "y_px" in c_dict:
-                    c_dict["right_px"] = c_dict.pop("x_px")
-
-    # Upgrades 3 & 4: Strict shot-bounds clamping, single primary title slot,
-    # 2.0-4.0s monumental_behind impact window, and 1.0-1.5s translucent end_card
+    family = " ".join(str(bp.get(key, "")) for key in ("production_type", "niche", "art_style"))
+    tokens = design_tokens(pal, family, bp["display_font"], bp.get("motion_ease", "softLand"),
+                           template_id=template_id)
+    glossary = copy_glossary(user_prompt)
+    copy_issues = validate_copy(layers_out, glossary)
+    enforce_copy(layers_out, glossary)
     layers_out = _enforce_graphics_discipline(layers_out, shots_out, total_dur, analyses)
+    layers_out, timing_rejects = schedule_kinetic_layers(layers_out, shots_out, float(bp["fps"]))
 
     return {
         "meta": {
@@ -1437,11 +1530,12 @@ def _compile_blueprint_to_composition(
             "timestamped_decisions": timestamped_decisions,
         },
         "design_system": {
+            "tokens": tokens,
             "palette": {**pal, "surface": pal["primary"], "muted": "#9aa4b2"},
             "typography": {
-                "display_font": bp["display_font"],
-                "body_font": bp["body_font"],
-                "mono_font": "JetBrains Mono",
+                "display_font": tokens["display_font"],
+                "body_font": tokens["body_font"],
+                "mono_font": tokens["mono_font"],
                 "display_tracking_em": 0.04,
                 "uppercase_headers": bp["production_type"] != "dialogue_short",
             },
@@ -1449,12 +1543,15 @@ def _compile_blueprint_to_composition(
                 "glass_blur_px": 16,
                 "glass_opacity": 0.76,
                 "specular_intensity": 0.65,
-                "letterbox_ratio": float(bp["letterbox_ratio"]),
+                "letterbox_ratio": float(bp["letterbox_ratio"]) if width >= height else 0.0,
                 "motion_ease": bp.get("motion_ease", "softLand"),
                 "art_style": bp.get("art_style", "cinematic_editorial"),
             },
         },
         "timeline": {"shots": shots_out},
+        "clip_selection": selection,
+        "copy_glossary": glossary,
+        "editorial_decisions": {"copy_issues": copy_issues, "timing_rejects": timing_rejects},
         "motion_graphics": {"engine": "chromium_gsap_three", "layers": layers_out},
         "vfx_compositing": vfx_out,
         "color_grading": color_cfg,
@@ -1466,9 +1563,11 @@ def _generate_ai_blueprint(
     analyses: list[SourceAnalysis],
     guidance: dict[str, Any],
     user_prompt: str,
+    *, width: int = 1920, height: int = 1080, template_id: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     video_clips = [a for a in analyses if a.kind == "video"]
     aliases = [c.alias for c in video_clips]
+    ranked = _shortlist_moments(analyses, user_prompt, width, height, template_id)
     clip_summaries = []
     for c in video_clips:
         clip_summaries.append({
@@ -1483,9 +1582,9 @@ def _generate_ai_blueprint(
             "lighting": c.vision_lighting,
             "cinematography": c.cinematography,
             "bpm_detected": c.beat_grid.get("bpm") if c.beat_grid else None,
-            "dialogue_windows": [
-                {"in": w["source_in_s"], "out": w["source_out_s"], "text": w["text"][:140]}
-                for w in c.clean_dialogue_windows
+            "candidate_windows": [
+                {key: w[key] for key in ("in", "out", "score", "roles")}
+                for w in ranked.get(c.alias, [])
             ],
         })
 
@@ -1494,7 +1593,7 @@ def _generate_ai_blueprint(
     is_coffee = any(k in user_prompt.lower() for k in ("cafe", "coffee", "espresso", "latte"))
     dialogue_rule = (
         "CRITICAL DIALOGUE RULE: This footage has spoken narration! Set production_type='dialogue_short', dialogue_captions_enabled=true, "
-        "use audio_mode='keep_dialogue' (or 'j_cut'/'l_cut'), and include ALL clean `dialogue_windows` in chronological story order so the full narrative meaning is preserved (do NOT compress 54s into 8s!). "
+        "use audio_mode='keep_dialogue' (or 'j_cut'/'l_cut'), and choose representative `candidate_windows` in chronological order. The compiler preserves the full clean dialogue narrative. "
         "Use punch-in reframes (`zoom_end` 1.05..1.16), `chapter_badge`, `emphasis_card`, and `infographic_panel` for numeric/key facts."
         if has_dialogue
         else
@@ -1527,6 +1626,7 @@ def _generate_ai_blueprint(
         "Do NOT force every effect into one edit or follow repetitive boilerplate.\n"
         f"Available Capabilities:\n{cap_summary}\n"
         f"{dialogue_rule}\n"
+        f"Use exact in/out from candidate_windows when supplied. Target duration seconds by story role: {json.dumps(ROLE_DURATION_S)}.\n"
         "EXACT NUMERIC SCALES: contrast multiplier ~1.08..1.24 (neutral=1.0, NEVER <0.95); saturation ~1.00..1.16 (neutral=1.0, NEVER <0.85); zoom_end ~1.06..1.16 (NEVER 0); temperature in [-0.22..+0.22]; bpm in [88..136]; music_gain_db in [-14..-8]; palette.ink MUST be bright ivory '#f7f2ea'.\n"
         "Never use placeholder copy like 'POWER', 'none', 'Daily Roised', or technical jargon like 'MEDIAPIPE'; use natural domain copy with spaces (no underscores), cohesive palette, typography, camera choreography, and BPM-matched audio.\n"
         "Keep all text fields ultra-concise (2-6 words, at most 4-5 graphics items) so the full composition fits cleanly in JSON.\n"
@@ -1637,6 +1737,7 @@ def run_pro_studio_workflow(
     height: int = 1080,
     prefer_qsv: bool = True,
     user_feedback: str = "",
+    template_id: str = "",
 ) -> dict[str, Any]:
     """Execute the full 9-step autonomous Pro Studio workflow and deliver initial + revised final 1080p MP4s."""
     t_start = time.monotonic()
@@ -1655,14 +1756,16 @@ def run_pro_studio_workflow(
 
     # Steps 4-5: AI Director generates original composition blueprint -> v1 JSON
     print(f"[ProStudio] {benchmark_id}: Steps 4-5 authoring AI v1 blueprint...", flush=True)
-    bp_v1, dir_stats = _generate_ai_blueprint(analyses, guidance, user_prompt)
+    bp_v1, dir_stats = _generate_ai_blueprint(analyses, guidance, user_prompt, width=width, height=height, template_id=template_id)
     bp_v1_path = out_dir / f"{benchmark_id}_blueprint_v1.json"
     bp_v1_path.write_text(json.dumps(bp_v1, indent=2), encoding="utf-8")
     v1_mp4 = out_dir / f"{benchmark_id}_initial.mp4"
     comp_v1 = _compile_blueprint_to_composition(
         bp_v1, analyses, comp_id=benchmark_id, version="v1_initial",
-        output_mp4=v1_mp4, width=width, height=height, user_prompt=user_prompt,
+        output_mp4=v1_mp4, width=width, height=height, user_prompt=user_prompt, template_id=template_id,
     )
+    selection_path = work_dir / "clip_selection_report.json"
+    _write_clip_selection_report(selection_path, comp_v1, comp_v1)
     comp_v1_path = out_dir / f"{benchmark_id}_composition_v1.json"
     comp_v1_path.write_text(json.dumps(comp_v1, indent=2), encoding="utf-8")
 
@@ -1689,7 +1792,7 @@ def run_pro_studio_workflow(
     v2_mp4 = out_dir / f"{benchmark_id}_final.mp4"
     comp_v2 = _compile_blueprint_to_composition(
         bp_v2, analyses, comp_id=benchmark_id, version="v2_final",
-        output_mp4=v2_mp4, width=width, height=height, user_prompt=user_prompt,
+        output_mp4=v2_mp4, width=width, height=height, user_prompt=user_prompt, template_id=template_id,
     )
     comp_v2_path = out_dir / f"{benchmark_id}_composition_v2.json"
     sheet_v2 = out_dir / f"{benchmark_id}_sheet_v2.jpg"
@@ -1751,12 +1854,14 @@ def run_pro_studio_workflow(
         else:
             rev_stats = {**rev_stats, "revision_vetoed": False, "veto_reasons": []}
 
+    _write_clip_selection_report(selection_path, comp_v1, comp_v2)
     total_wall_s = round(time.monotonic() - t_start, 2)
     report = {
         "benchmark_id": benchmark_id,
         "user_prompt": user_prompt,
         "user_feedback": user_feedback,
         "total_wall_seconds": total_wall_s,
+        "clip_selection_report": str(selection_path),
         "source_analyses": [
             {
                 "alias": a.alias, "path": a.path, "duration_s": a.duration_s,

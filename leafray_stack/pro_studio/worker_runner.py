@@ -24,6 +24,7 @@ def main() -> int:
         height=int(cfg.get("height", 1080)),
         prefer_qsv=bool(cfg.get("prefer_qsv", True)),
         user_feedback=str(cfg.get("user_feedback", "")),
+        template_id=str(cfg.get("template_id", "")),
     )
     out_report = Path(cfg["report_path"])
     out_report.write_text(json.dumps(report, indent=2), encoding="utf-8")

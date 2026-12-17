@@ -15,6 +15,7 @@ from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg,
 
 from .beat_grid import analyze_audio_beats
 from .lip_sync import extract_viseme_cues
+from .moment_selection import measure_frame
 from .narrative_editor import detect_clean_dialogue_windows
 
 MODELS_DIR = Path(r"D:\LeafRayData\models")
@@ -48,6 +49,8 @@ class SourceAnalysis:
     cinematography: dict[str, Any] = field(default_factory=dict)
     beat_grid: dict[str, Any] = field(default_factory=dict)
     lip_sync_cues: list[dict[str, Any]] = field(default_factory=list)
+    moment_samples: list[dict[str, Any]] = field(default_factory=list)
+    audio_levels: list[float] = field(default_factory=list)
 
 
 def _probe_media(path: Path) -> dict[str, Any]:
@@ -155,6 +158,8 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
             pose_peak_s = dur * 0.5
             face_xy = None
 
+            if pose_tr is not None:
+                pose_tr.reset_temporal()
             for ts in sample_ts:
                 cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
                 ok, frame = cap.read()
@@ -179,7 +184,7 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 zone_edges["bottom_right"].append(float(mag[int(hh * 0.65):hh, int(ww * 0.55):ww].mean()))
 
                 if pose_tr is not None:
-                    p_res = pose_tr.track(frame, fps=4.0)
+                    p_res = pose_tr.track(frame, fps=6.0 / max(dur, 0.01))
                     if p_res.get("detected"):
                         human_hits += 1
                         vel = float(p_res.get("peak_velocity_px_s", 0.0))
@@ -195,6 +200,31 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 cv2.rectangle(tile, (0, 0), (132, 24), (10, 12, 16), -1)
                 cv2.putText(tile, f"{alias} {ts:.1f}s", (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (240, 220, 165), 1, cv2.LINE_AA)
                 tiles.append(tile)
+            # A separate compact pass keeps local flow measurements near one another.
+            samples = []
+            prior = None
+            frame_step = max(0.25, dur / 144)
+            if pose_tr is not None:
+                pose_tr.reset_temporal()
+                best_vel = 0.0
+            for ts in np.arange(0.0, dur, frame_step):
+                cap.set(cv2.CAP_PROP_POS_MSEC, float(ts * 1000))
+                ok, frame = cap.read()
+                if not ok:
+                    continue
+                small = cv2.resize(frame, (320, max(32, min(568, round(320 * meta["height"] / meta["width"])))), interpolation=cv2.INTER_AREA)
+                gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                dt = float(ts - samples[-1]["t"]) if samples else frame_step
+                sample = measure_frame(gray, prior, float(ts), dt)
+                if pose_tr is not None and (len(samples) % 2 == 0 or sample["cut"]):
+                    if sample["cut"]:
+                        pose_tr.reset_temporal()
+                    pose = pose_tr.track(small, fps=1 / (2 * frame_step))
+                    sample["pose"] = float(pose.get("peak_velocity_px_s", 0.0))
+                    if sample["pose"] > best_vel:
+                        pose_peak_s, best_vel = float(ts), sample["pose"]
+                samples.append(sample)
+                prior = gray
             cap.release()
 
             while len(tiles) < 6:
@@ -210,9 +240,15 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
             clean_wins: list[dict[str, Any]] = []
             bg_v: dict[str, Any] = {}
             visemes: list[dict[str, Any]] = []
+            levels = []
             if meta["has_audio"]:
                 bg_v = analyze_audio_beats(src)
                 pcm = _extract_pcm16_16k(src)
+                if pcm:
+                    with wave.open(io.BytesIO(pcm)) as wav_file:
+                        while chunk := wav_file.readframes(4000):
+                            arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768
+                            levels.append(round(float(np.sqrt(np.mean(arr ** 2))), 5))
                 if _audio_has_speech(pcm):
                     try:
                         wres = transcribe(pcm, language="auto")
@@ -272,6 +308,8 @@ def scout_sources(source_paths: list[Path], work_dir: Path) -> tuple[list[dict[s
                 cinematography=cinema_meta,
                 beat_grid=bg_v,
                 lip_sync_cues=visemes,
+                moment_samples=samples,
+                audio_levels=levels if meta["has_audio"] else [0.0] * min(460, int(dur * 4 + 1)),
             ))
     finally:
         if pose_tr:

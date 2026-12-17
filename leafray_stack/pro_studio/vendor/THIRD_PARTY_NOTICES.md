@@ -23,3 +23,9 @@ All components below were audited before integration for license compatibility, 
 19. **anidoodle** (integrated 32 procedural art/stroke style vocabularies and musical form guidelines) — Apache License 2.0, Copyright © 2026 Alex Greenshpun.
 20. **huashu-motion** (integrated SuperFlux beat-grid detection & timestamp/frame-level user refinement workflow) — MIT License, Copyright © 2026 Huashu.
 21. **openfilm** (integrated ACES/Rec.709 tone-curve awareness and short-tempo audio alignment principles) — MIT License, Copyright © 2026 OpenFilm contributors.
+
+## Carnegie Mellon Pronouncing Dictionary
+
+`cmudict-words.txt.gz` is the deduplicated, sorted word list from CMUdict
+1.1.3, distributed under the terms in `cmudict-LICENSE.txt`. Pronunciations
+were omitted. Pro Studio uses the word list offline.

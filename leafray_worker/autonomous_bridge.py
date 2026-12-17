@@ -934,6 +934,7 @@ async def _run_pro_studio_in_worker(
                 "benchmark_id": ctx.job_id,
                 "source_paths": [v["path"] for v in verified_inputs],
                 "user_prompt": prompt_text,
+                "template_id": payload.intent.template_id,
                 "user_feedback": getattr(payload.intent, "improvement_notes", "").strip(),
                 "out_dir": str(studio_dir),
                 "width": out_w,
@@ -1041,7 +1042,20 @@ async def _run_pro_studio_in_worker(
     if initial_mp4.is_file():
         _shutil.copy2(initial_mp4, preserved_initial)
     _shutil.copy2(final_mp4, preserved_final)
-    _shutil.copy2(rep_path, preserved_report)
+    selection_report = studio_dir / "work" / "clip_selection_report.json"
+    if selection_report.is_file():
+        preserved_selection = versions_dir / selection_report.name
+        _shutil.copy2(selection_report, preserved_selection)
+        report["clip_selection_report"] = str(preserved_selection)
+    for phase in ("initial", "final"):
+        metrics = report[f"{phase}_production"]["render_metrics"]
+        for key in ("design_tokens", "editorial_overlay_report"):
+            if key in metrics and (artifact := Path(metrics[key])).is_file():
+                preserved = versions_dir / phase / artifact.name
+                preserved.parent.mkdir(exist_ok=True)
+                _shutil.copy2(artifact, preserved)
+                metrics[key] = str(preserved)
+    preserved_report.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     await ctx.report_progress(0.84, "rendering:Importing verified final master")
     rec = await ctx.media_store.import_file(ctx.project_id, final_mp4, internal_stem=True)

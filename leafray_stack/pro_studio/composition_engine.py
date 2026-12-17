@@ -41,6 +41,9 @@ from leafray_worker.studio_segments import (
     active, concat_segments, digest, file_digest, plan_segments, qsv_runtime_error, stream_signature,
 )
 
+from .editorial_graphics import PLACED_TYPES, choose_overlay_zone
+from .moment_selection import occupancy_boxes
+from .pro_critic import editorial_overlay_issues, local_overlay_contrast, wcag_contrast_ratio
 from .grader import CinematicGrader
 from .sound_engine import SR, render_master_audio
 from .super_res import enhance_lowres_frame
@@ -414,6 +417,113 @@ def _video_encoder(path: Path, w: int, h: int, fps: float, encoder: str):
                 pass
 
 
+def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, bar_height):
+    """Sample reframed, graded footage before starting Chromium."""
+    design = comp["design_system"]
+    tokens = design["tokens"]
+    palette = design["palette"]
+    w, h, fps = (comp["meta"][key] for key in ("width", "height", "fps"))
+    sample_w = min(w, 480)
+    sample_h = round(sample_w * h / w)
+    shots = comp["timeline"]["shots"]
+    grader = CinematicGrader({**comp["color_grading"], "film_grain": 0}, repo_root=REPO_ROOT)
+    matte = None
+    segmentation = (comp.get("vfx_compositing") or {}).get("segmentation") or {}
+    if any(layer["type"] == "monumental_behind" for layer in layers) and segmentation.get("model_path"):
+        model = _resolve_path(segmentation["model_path"], base_dir)
+        if model.is_file():
+            matte = SubjectSegmenter(str(model), threshold=float(segmentation.get("threshold", 0.5)))
+            resources.callback(matte.close)
+
+    def read_at(time_s, *, graded=True):
+        shot = next((shot for shot in shots
+                     if shot["timeline_start_s"] <= time_s < shot["timeline_end_s"]), None)
+        if shot is None:
+            return None
+        local = time_s - shot["timeline_start_s"]
+        progress = local / (shot["timeline_end_s"] - shot["timeline_start_s"])
+        src_start = shot["source_in_s"]
+        source_t = src_start + map_speed_ramp(progress, shot.get("speed_profile", {}).get("mode", "constant")) * (shot["source_out_s"] - src_start)
+        frame = src_cache.get_frame(shot["source_path"], source_t, sample_w, sample_h)
+        frame = apply_camera_transform(frame, shot.get("camera"), progress, time_s, local_t=local)
+        if not graded:
+            return frame
+        override = {**(shot.get("grade_override") or {}), "film_grain": 0}
+        return grader.grade_frame(frame, override=override, frame_idx=round(time_s * fps))
+
+    portrait = h > w
+    caption_box = [0.08, 0.64, 0.83, 0.79] if portrait else [0.15, 0.74, 0.85, min(0.93, 1-bar_height/h)]
+    caption_spans = [(cue["start_s"], cue["end_s"]) for layer in layers if layer["type"] == "caption_track"
+                     for cue in layer.get("content", {}).get("cues", [])]
+    kept, diagnostics = [], []
+    for layer in layers:
+        kind = layer["type"]
+        content = layer.get("content") or {}
+        start, end = layer["start_s"], layer["end_s"]
+        mid = (start + end) / 2
+        result = {"layer": layer["id"], "sample_time_s": round(mid, 4)}
+        if kind == "monumental_behind":
+            masks = []
+            if matte is not None:
+                for fraction in (0.25, 0.5, 0.75):
+                    frame = read_at(start + fraction * (end - start), graded=False)
+                    if frame is not None:
+                        matte.reset_temporal()
+                        masks.append(matte.get_mask(frame) > 0.5)
+            stable = (len(masks) == 3 and all(0.035 < mask.mean() < 0.78 for mask in masks)
+                      and all((a & b).sum() / max(1, (a | b).sum()) >= 0.60 for a, b in zip(masks, masks[1:])))
+            result["matte_stable"] = bool(stable)
+            if not stable:
+                diagnostics.append({**result, "rejected": "unstable_or_unavailable_matte"})
+                continue
+        if kind in PLACED_TYPES:
+            occupancy = []
+            middle = None
+            for fraction in (0.20, 0.50, 0.80):
+                frame = read_at(start + fraction * (end - start))
+                if fraction == 0.50:
+                    middle = frame
+                if frame is not None:
+                    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                    occupancy.extend(occupancy_boxes(gray))
+            reserved = [caption_box] if any(a < end and start < b for a, b in caption_spans) else []
+            zone, rect = choose_overlay_zone(content.get("preferred_zone"), occupancy + reserved, w, h,
+                                             vertical_inset=bar_height / h + 0.012)
+            if rect is None or middle is None:
+                diagnostics.append({**result, "rejected": "no_clear_safe_zone_or_frame", "occupied_boxes": occupancy})
+                continue
+            large = kind == "kinetic_title" and not any(content.get(k) for k in ("eyebrow", "subtitle"))
+            contrast = local_overlay_contrast(middle, rect, palette["ink"], tokens["accent"], large=large,
+                                              surface_dark=tokens["surface_dark"])
+            content = {**content, "editorial_box": rect, "local_contrast": contrast}
+            diagnostics.append({**result, "zone": zone, "box": rect, "occupied_boxes": occupancy, "contrast": contrast})
+        elif kind in ("caption_track", "end_card"):
+            # Treat variable cue lengths and the closing card's WebGL highlights
+            # conservatively with a persistent, high-contrast backing.
+            rect = caption_box if kind == "caption_track" else (
+                [0.08, 0.33, 0.83, 0.62] if portrait else [0.12, 0.31, 0.88, 0.69])
+            frame = read_at(mid)
+            if frame is not None:
+                contrast = local_overlay_contrast(frame, rect, palette["ink"], tokens["accent"],
+                                                  surface_dark=tokens["surface_dark"])
+                accent = tokens["accent"] if wcag_contrast_ratio(tokens["accent"], tokens["surface_dark"]) >= 4.5 else "#ffffff"
+                contrast.update(ink="#ffffff", accent=accent, scrim=tokens["surface_dark"], scrim_alpha=1,
+                                ratio=round(wcag_contrast_ratio(accent, tokens["surface_dark"]), 4), mode="pill")
+                content = {**content, "editorial_box": rect, "local_contrast": contrast}
+                diagnostics.append({**result, "box": rect, "contrast": contrast})
+        elif kind == "monumental_behind":
+            rect = [0.08, 0.25, 0.83, 0.71] if portrait else [0.06, 0.20, 0.94, 0.80]
+            frame = read_at(mid)
+            if frame is not None:
+                contrast = local_overlay_contrast(frame, rect, palette["ink"], tokens["accent"],
+                                                  large=not content.get("subtext"), surface_dark=tokens["surface_dark"])
+                content = {**content, "editorial_box": rect, "local_contrast": contrast}
+                result.update(box=rect, contrast=contrast)
+            diagnostics.append(result)
+        kept.append({**layer, "content": content})
+    return kept, diagnostics
+
+
 def render_composition(
     comp_path: str | Path,
     *,
@@ -463,11 +573,22 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     design = comp.get("design_system", {})
     letterbox = design.get("materials", {}).get("letterbox_ratio", 0)
     bar_height = 0
-    if graphics_enabled and letterbox > 1.78:
+    if graphics_enabled and w >= h and letterbox > 1.78:
         visible_height = math.floor(w / letterbox + 0.5)
         half_padding = math.floor((h - visible_height) / 2 + 0.5)
         if half_padding > 2:
             bar_height = half_padding
+
+    src_cache = VideoSourceCache(tmp_dir, base_dir=base_dir)
+    resources.callback(src_cache.close)
+    if "tokens" in design:
+        (tmp_dir / "design_tokens.json").write_text(json.dumps(design["tokens"], indent=2), encoding="utf-8")
+        issues = editorial_overlay_issues(comp)
+        if issues:
+            raise ValueError("Pro Studio copy/overlay gate: " + "; ".join(issue["detail"] for issue in issues))
+        mg_layers, diagnostics = _prepare_editorial_overlays(comp, mg_layers, src_cache, base_dir, resources, bar_height)
+        diagnostics_path = tmp_dir / "editorial_overlay_report.json"
+        diagnostics_path.write_text(json.dumps(diagnostics, indent=2), encoding="utf-8")
 
     cache = tmp_dir.parent / "segments" / digest({"composition": meta["id"]})
     cache.mkdir(parents=True, exist_ok=True)
@@ -509,8 +630,6 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     }
     graphics_indices = {z: set(indices) for z, indices in graphics_frames.items() if indices}
 
-    src_cache = VideoSourceCache(tmp_dir, base_dir=base_dir)
-    resources.callback(src_cache.close)
     engines_executed: list[str] = ["ffmpeg_9.1", "pro_composition_engine"]
 
     # 1. Pre-pass: MediaPipe Pose & OpticalFlow Object Tracking
@@ -602,6 +721,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         env = dict(os.environ)
         env["LEAFRAY_NODE_MODULES"] = str(NODE_STACK_MODULES)
         env["LEAFRAY_FFMPEG_EXE"] = resolve_ffmpeg()
+        env["LEAFRAY_EDITORIAL_PYTHON"] = sys.executable
         _layer_engine_map = {
             "webgl_fluid": "webgl_fluid_navier_stokes",
             "quarks_vfx": "three_quarks_particle_vfx",
@@ -960,6 +1080,8 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     mem_info = psutil.Process(os.getpid()).memory_info()
     peak_rss_mb = round(getattr(mem_info, "peak_wset", mem_info.rss) / (1024.0 * 1024.0), 1)
     return {
+        **({"design_tokens": str(tmp_dir / "design_tokens.json"),
+            "editorial_overlay_report": str(diagnostics_path)} if "tokens" in design else {}),
         "composition": str(comp_abs),
         "output_mp4": str(out_mp4),
         "resolution": f"{w}x{h}",
