@@ -1,0 +1,235 @@
+{
+  "schema_version": "1.0",
+  "audit_date": "2026-12-15",
+  "host_target": "Windows 11 x64, Python 3.12.10, Node v24.22.3, Edge/Chromium D3D11 WebGL2, FFmpeg 9.1 (h264_qsv/libx264)",
+  "policy": {
+    "zero_cost": true,
+    "no_blender": true,
+    "no_unauthorized_ai_model_downloads": true
+  },
+  "repositories": [
+    {
+      "index": 1,
+      "repo": "elvarofficial/teardown",
+      "url": "https://github.com/elvarofficial/teardown",
+      "license": "MIT",
+      "dependencies": ["Python 3 stdlib", "Node.js", "Edge/Chromium", "FFmpeg"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/sound_engine.py", "leafray_stack/pro_studio/web_renderer.mjs"],
+      "capabilities": ["teardown_svf_foley_sfx", "teardown_epiano_chord_bed", "teardown_cutaway_3d"]
+    },
+    {
+      "index": 2,
+      "repo": "PavelDoGreat/WebGL-Fluid-Simulation",
+      "url": "https://github.com/PavelDoGreat/WebGL-Fluid-Simulation",
+      "license": "MIT",
+      "dependencies": ["WebGL2 / Edge D3D11"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/web_renderer.mjs", "leafray_stack/pro_studio/composition_schema.json"],
+      "capabilities": ["webgl_fluid_navier_stokes"]
+    },
+    {
+      "index": 3,
+      "repo": "sparkjsdev/spark",
+      "url": "https://github.com/sparkjsdev/spark",
+      "license": "MIT",
+      "dependencies": ["three >=0.180.0", "WebGL2"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/vendor/spark.module.js", "leafray_stack/pro_studio/web_renderer.mjs"],
+      "capabilities": ["spark_gaussian_splatting"]
+    },
+    {
+      "index": 4,
+      "repo": "annnguyentt/anatomy-reveal-skill",
+      "url": "https://github.com/annnguyentt/anatomy-reveal-skill",
+      "license": "MIT",
+      "dependencies": ["Edge/Chromium", "SVG/Canvas"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/web_renderer.mjs", "leafray_stack/pro_studio/creative_knowledge.py"],
+      "capabilities": ["isometric_anatomy_reveal"]
+    },
+    {
+      "index": 5,
+      "repo": "img2threejs/img2threejs",
+      "url": "https://github.com/img2threejs/img2threejs",
+      "license": "Apache-2.0",
+      "dependencies": ["three", "WebGL2 (Tripo paid MCP & Blender paths excluded by policy)"],
+      "windows_compatible": true,
+      "status": "INTEGRATED_PROCEDURAL_ONLY",
+      "excluded_paths": ["Tripo paid MCP (violates ₹0 policy)", "Blender bpy cleanup (violates No Blender policy)"],
+      "integrated_into": ["leafray_stack/pro_studio/web_renderer.mjs", "leafray_stack/pro_studio/creative_knowledge.py"],
+      "capabilities": ["threejs_procedural_sculpt_rig"]
+    },
+    {
+      "index": 6,
+      "repo": "motion-canvas/motion-canvas",
+      "url": "https://github.com/motion-canvas/motion-canvas",
+      "license": "MIT",
+      "dependencies": ["@motion-canvas/core", "SVG/Canvas"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/web_renderer.mjs", "leafray_stack/pro_studio/creative_knowledge.py"],
+      "capabilities": ["motion_canvas_vector_signals", "spline_vector_diagram"]
+    },
+    {
+      "index": 7,
+      "repo": "ManimCommunity/manim",
+      "url": "https://github.com/ManimCommunity/manim",
+      "license": "MIT",
+      "dependencies": ["Python 3.12", "numpy", "Pillow", "OpenCV"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/math_motion.py", "leafray_stack/pro_studio/web_renderer.mjs"],
+      "capabilities": ["manim_parametric_math_animation"]
+    },
+    {
+      "index": 8,
+      "repo": "Leonxlnx/cinetic",
+      "url": "https://github.com/Leonxlnx/cinetic",
+      "license": "MIT",
+      "dependencies": ["Creative grammar & GSAP/WebGL layer choreography"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/creative_knowledge.py", "leafray_stack/pro_studio/pro_director.py"],
+      "capabilities": ["cinetic_film_grammar", "cinetic_carried_transitions"]
+    },
+    {
+      "index": 9,
+      "repo": "alchaincyf/huashu-art-motion",
+      "url": "https://github.com/alchaincyf/huashu-art-motion",
+      "license": "MIT",
+      "dependencies": ["Edge/Chromium", "OpenCV", "CSS/SVG filters"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/creative_knowledge.py", "leafray_stack/pro_studio/grader.py", "leafray_stack/pro_studio/web_renderer.mjs"],
+      "capabilities": ["huashu_art_styles", "storyboard_lint"]
+    },
+    {
+      "index": 10,
+      "repo": "JuneYaooo/rea-video",
+      "url": "https://github.com/JuneYaooo/rea-video",
+      "license": "Apache-2.0",
+      "dependencies": ["Python 3.12", "OpenCV", "FFprobe"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/scout_worker.py", "leafray_stack/pro_studio/creative_knowledge.py"],
+      "capabilities": ["rea_video_cinematography_breakdown"]
+    },
+    {
+      "index": 11,
+      "repo": "DanielSWolf/rhubarb-lip-sync",
+      "url": "https://github.com/DanielSWolf/rhubarb-lip-sync",
+      "license": "MIT (third-party BSD Boost/CMU PocketSphinx/Flite)",
+      "dependencies": ["Optional rhubarb.exe binary (D:\\LeafRayData\\tools\\rhubarb\\rhubarb.exe) + built-in Whisper-phoneme viseme analyzer"],
+      "windows_compatible": true,
+      "status": "INTEGRATED_WITH_PENDING_OPTIONAL_BINARY",
+      "pending_dependency": "Prebuilt rhubarb-lip-sync Windows binary/acoustic model (not auto-downloaded without operator authorization; built-in Whisper-phoneme A-H/X viseme analyzer active locally)",
+      "integrated_into": ["leafray_stack/pro_studio/lip_sync.py", "leafray_stack/pro_studio/web_renderer.mjs"],
+      "capabilities": ["rhubarb_viseme_lip_sync"]
+    },
+    {
+      "index": 12,
+      "repo": "xinntao/Real-ESRGAN",
+      "url": "https://github.com/xinntao/Real-ESRGAN",
+      "license": "BSD-3-Clause",
+      "dependencies": ["RealESRGAN_x4plus.pth / realesrgan-ncnn-vulkan.exe (AI weights pending operator authorization)", "OpenCV Lanczos+CAS local fallback"],
+      "windows_compatible": true,
+      "status": "PREPARED_PENDING_MODEL_AUTHORIZATION",
+      "pending_dependency": "Real-ESRGAN AI restoration weights (D:\\LeafRayData\\models\\RealESRGAN_x4plus.pth) require explicit operator authorization before download; non-AI Lanczos+CAS detail enhancer active",
+      "integrated_into": ["leafray_stack/pro_studio/super_res.py", "leafray_stack/pro_studio/composition_engine.py"],
+      "capabilities": ["realesrgan_upscale_adapter"]
+    },
+    {
+      "index": 13,
+      "repo": "Alchemist0823/three.quarks",
+      "url": "https://github.com/Alchemist0823/three.quarks",
+      "license": "MIT",
+      "dependencies": ["three >=0.182.0", "WebGL2"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/vendor/three.quarks.esm.js", "leafray_stack/pro_studio/web_renderer.mjs"],
+      "capabilities": ["three_quarks_particle_vfx"]
+    },
+    {
+      "index": 14,
+      "repo": "LottieFiles/motion-design-skill",
+      "url": "https://github.com/LottieFiles/motion-design-skill",
+      "license": "MIT",
+      "dependencies": ["lottie-web"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/vendor/lottie.min.js", "leafray_stack/pro_studio/web_renderer.mjs", "leafray_stack/pro_studio/creative_knowledge.py"],
+      "capabilities": ["disney_motion_timing_rules", "lottie_vector_playback"]
+    },
+    {
+      "index": 15,
+      "repo": "greensock/gsap-skills",
+      "url": "https://github.com/greensock/gsap-skills",
+      "license": "MIT",
+      "dependencies": ["gsap 3.x"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/web_renderer.mjs", "leafray_stack/pro_studio/creative_knowledge.py"],
+      "capabilities": ["gsap_seek_safe_timeline", "gsap_svg_draw_and_split"]
+    },
+    {
+      "index": 16,
+      "repo": "Tejashmakwana/motionmaxxing",
+      "url": "https://github.com/Tejashmakwana/motionmaxxing",
+      "license": "Apache-2.0",
+      "dependencies": ["gsap", "three"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/web_renderer.mjs", "leafray_stack/pro_studio/creative_knowledge.py", "leafray_stack/pro_studio/pro_critic.py"],
+      "capabilities": ["motionmaxxing_measured_eases", "motionmaxxing_cadence_typer", "motionmaxxing_restraint_lint"]
+    },
+    {
+      "index": 17,
+      "repo": "Vincentwei1021/mg-styles-15",
+      "url": "https://github.com/Vincentwei1021/mg-styles-15",
+      "license": "MIT",
+      "dependencies": ["Edge/Chromium", "SVG/CSS"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/creative_knowledge.py", "leafray_stack/pro_studio/web_renderer.mjs", "leafray_stack/pro_studio/pro_critic.py"],
+      "capabilities": ["mg_styles_15_visual_grammars", "cel_boil_and_collage_filters"]
+    },
+    {
+      "index": 18,
+      "repo": "alexgreensh/anidoodle",
+      "url": "https://github.com/alexgreensh/anidoodle",
+      "license": "Apache-2.0",
+      "dependencies": ["Canvas 2D / SVG", "Python/JS"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/creative_knowledge.py", "leafray_stack/pro_studio/web_renderer.mjs"],
+      "capabilities": ["anidoodle_32_art_grammars"]
+    },
+    {
+      "index": 19,
+      "repo": "alchaincyf/huashu-motion",
+      "url": "https://github.com/alchaincyf/huashu-motion",
+      "license": "MIT",
+      "dependencies": ["FFmpeg", "Node/Python DSP"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/beat_grid.py", "leafray_stack/pro_studio/pro_director.py"],
+      "capabilities": ["huashu_superflux_beat_tracker", "huashu_frame_feedback_refinement"]
+    },
+    {
+      "index": 20,
+      "repo": "openfilm/openfilm",
+      "url": "https://github.com/openfilm/openfilm",
+      "license": "MIT",
+      "dependencies": ["Python/OpenCV", "FFmpeg"],
+      "windows_compatible": true,
+      "status": "INTEGRATED",
+      "integrated_into": ["leafray_stack/pro_studio/grader.py", "leafray_stack/pro_studio/creative_knowledge.py"],
+      "capabilities": ["openfilm_aces_filmic_tone", "openfilm_short_tempo_alignment"]
+    }
+  ]
+}

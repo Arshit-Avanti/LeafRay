@@ -30,7 +30,12 @@ class ShotPlan(StrictPlanModel):
     out_ms: int = Field(gt=0)
     scale_mode: Literal["fit", "fill"] = "fill"
     speed_factor: float = Field(default=1.0, ge=0.5, le=2.0)
-    push_in_zoom: float = Field(default=1.04, ge=0.92, le=1.22)
+    push_in_zoom: float = Field(default=1.04, ge=0.92, le=1.35)
+    zoom_start: float = Field(default=1.0, ge=0.92, le=1.35)
+    zoom_end: float = Field(default=1.04, ge=0.92, le=1.35)
+    reframe_target: Literal["center", "subject_follow", "upper_body", "wide_preserve"] = "subject_follow"
+    subject_matte_style: Literal["none", "background_dim_focus", "subtle_rim_glow", "subject_behind_text"] = "none"
+    beat_synced: bool = False
     motion_curve: Literal["linear", "ease_in_out", "spring_overshoot", "cubic_bezier"] = "cubic_bezier"
     stabilize: bool = False
     exposure_gain: float = Field(default=0.0, ge=-0.25, le=0.25)
@@ -63,6 +68,8 @@ class ColorDirection(StrictPlanModel):
     lut_intensity: float = Field(default=0.45, ge=0.0, le=0.85)
     warmth_shift: float = Field(default=0.0, ge=-0.25, le=0.25)
     contrast_boost: float = Field(default=1.04, ge=0.90, le=1.18)
+    saturation_boost: float = Field(default=1.04, ge=0.80, le=1.25)
+    shadow_lift: float = Field(default=0.0, ge=-0.12, le=0.12)
     halation_strength: float = Field(default=0.14, ge=0.0, le=0.45)
     grain_strength: float = Field(default=3.5, ge=0.0, le=12.0)
     vignette_strength: float = Field(default=0.14, ge=0.0, le=0.40)
@@ -71,6 +78,8 @@ class ColorDirection(StrictPlanModel):
 class AudioDirection(StrictPlanModel):
     use_licensed_music: bool = True
     use_contextual_foley: bool = True
+    music_bed_id: str = ""
+    music_gain_db: float = Field(default=-13.0, ge=-28.0, le=-6.0)
     mood_tags: list[str] = Field(default_factory=lambda: ["warm", "editorial"])
     preserve_original_audio: bool = True
     ambient_mix_gain: float = Field(default=0.35, ge=0.0, le=1.0)
@@ -138,94 +147,185 @@ class AutonomousProductionPlan(StrictPlanModel):
     planning_notes: list[str] = Field(default_factory=list)
 
 
-def _director_schema() -> dict[str, Any]:
+def _director_schema_local(
+    *,
+    clip_aliases: list[str],
+    valid_luts: list[str],
+    valid_audio_ids: list[str],
+    min_shots: int = 1,
+) -> dict[str, Any]:
     return {
         "type": "object",
+        "additionalProperties": False,
         "properties": {
-            "niche": {"type": "string"},
-            "sub_niche": {"type": "string"},
-            "research_reference_principle": {"type": "string"},
-            "target_audience_insight": {"type": "string"},
-            "creative_concept": {"type": "string"},
-            "narrative_arc": {"type": "string"},
+            "niche": {"type": "string", "maxLength": 36},
+            "sub_niche": {"type": "string", "maxLength": 36},
+            "creative_concept": {"type": "string", "maxLength": 140},
+            "narrative_arc": {"type": "string", "maxLength": 140},
             "pacing_style": {"type": "string", "enum": ["measured", "balanced", "brisk"]},
-            "target_duration_s": {"type": "number"},
             "ordered_shots": {
                 "type": "array",
+                "minItems": max(1, min_shots),
+                "maxItems": 4,
                 "items": {
                     "type": "object",
+                    "additionalProperties": False,
                     "properties": {
-                        "asset_id": {"type": "string"},
+                        "clip": {"type": "string", "enum": list(clip_aliases)},
                         "role": {"type": "string", "enum": ["hook", "establish", "detail", "hero", "resolve"]},
                         "narrative_act": {"type": "string", "enum": ["opening", "development", "climax", "resolution"]},
-                        "duration_s": {"type": "number"},
-                        "start_bias": {"type": "string", "enum": ["recommended_window", "early", "middle", "late", "peak_action", "detail"]},
-                        "explicit_in_ms": {"type": "integer"},
-                        "transition_in": {
-                            "type": "string",
-                            "enum": [
-                                "hard_cut", "fade", "fadeblack", "smoothleft", "smoothright",
-                                "wipeleft", "wiperight", "whip_pan_left", "whip_pan_right",
-                                "circlecrop", "CrossZoom", "DirectionalWarp", "custom_glsl",
-                            ],
-                        },
-                        "transition_ms": {"type": "integer"},
-                        "speed_factor": {"type": "number"},
-                        "push_in_zoom": {"type": "number"},
-                        "motion_curve": {"type": "string", "enum": ["linear", "ease_in_out", "spring_overshoot", "cubic_bezier"]},
-                        "effects": {"type": "array", "items": {"type": "string"}},
-                        "audio_bridge": {"type": "string", "enum": ["none", "j_cut", "l_cut"]},
-                        "sfx_cue": {"type": "string", "enum": ["none", "whoosh", "sub_impact", "riser", "pop", "chime"]},
-                        "pip_mode": {"type": "string", "enum": ["none", "pip_top_right", "pip_bottom_right", "split_left", "split_right"]},
-                        "rationale": {"type": "string"},
+                        "dur_s": {"type": "number", "enum": [2.5, 3.5, 4.5, 5.5, 6.5]},
+                        "bias": {"type": "string", "enum": ["early", "middle", "peak_action", "late"]},
+                        "zoom": {"type": "string", "enum": ["1.0->1.08", "1.04->1.14", "1.08->1.18", "1.14->1.0", "1.0->1.0"]},
+                        "speed": {"type": "number", "enum": [0.75, 1.0, 1.2]},
+                        "reframe": {"type": "string", "enum": ["subject_follow", "upper_body", "wide_preserve"]},
+                        "matte": {"type": "string", "enum": ["none", "background_dim_focus", "subtle_rim_glow", "subject_behind_text"]},
+                        "trans": {"type": "string", "enum": ["hard_cut", "fade", "smoothleft", "CrossZoom"]},
+                        "sfx": {"type": "string", "enum": ["none", "whoosh", "sub_impact", "riser", "chime"]},
                     },
-                    "required": ["asset_id", "role", "duration_s", "transition_in", "transition_ms", "rationale"],
+                    "required": ["clip", "role", "narrative_act", "dur_s", "bias", "zoom", "speed", "reframe", "matte", "trans", "sfx"],
                 },
             },
-            "lut_filename": {"type": "string"},
-            "lut_intensity": {"type": "number"},
-            "warmth_shift": {"type": "number"},
-            "contrast_boost": {"type": "number"},
-            "halation_strength": {"type": "number"},
-            "use_licensed_music": {"type": "boolean"},
-            "use_contextual_foley": {"type": "boolean"},
-            "audio_mood_tags": {"type": "array", "items": {"type": "string"}},
-            "enable_motion_graphic": {"type": "boolean"},
-            "motion_style": {"type": "string", "enum": ["none", "editorial_callout", "threejs_accent", "svg_kinetic", "kinetic_typography", "custom_authored"]},
+            "lut_filename": {"type": "string", "enum": list(valid_luts) or ["natural_cinematic_v1.cube"]},
+            "music_bed_id": {"type": "string", "enum": list(valid_audio_ids) or ["score_b_sports"]},
+            "gfx_style": {"type": "string", "enum": ["kinetic_typography", "editorial_callout", "svg_kinetic", "metallic_3d", "none"]},
+            "headline": {"type": "string", "maxLength": 32},
+            "eyebrow": {"type": "string", "maxLength": 28},
+            "accent_hex": {"type": "string", "enum": ["#FFB054", "#F59E0B", "#38BDF8", "#E63946", "#FAF8F4"]},
+            "safe_zone": {"type": "string", "enum": ["top_right", "top_left", "bottom_left", "bottom_right"]},
+        },
+        "required": [
+            "niche", "sub_niche", "creative_concept", "narrative_arc", "pacing_style",
+            "ordered_shots", "lut_filename", "music_bed_id", "gfx_style",
+            "headline", "eyebrow", "accent_hex", "safe_zone",
+        ],
+    }
+
+
+def _director_schema(
+    *,
+    valid_asset_ids: list[str] | None = None,
+    valid_luts: list[str] | None = None,
+    valid_audio_ids: list[str] | None = None,
+    min_shots: int = 1,
+    compact_local: bool = False,
+) -> dict[str, Any]:
+    asset_schema: dict[str, Any] = {"type": "string"}
+    if valid_asset_ids:
+        asset_schema["enum"] = list(valid_asset_ids)
+    lut_schema: dict[str, Any] = {"type": "string"}
+    if valid_luts:
+        lut_schema["enum"] = list(valid_luts)
+    music_schema: dict[str, Any] = {"type": "string"}
+    if valid_audio_ids:
+        music_schema["enum"] = list(valid_audio_ids)
+
+    shot_props: dict[str, Any] = {
+        "asset_id": asset_schema,
+        "role": {"type": "string", "enum": ["hook", "establish", "detail", "hero", "resolve"]},
+        "narrative_act": {"type": "string", "enum": ["opening", "development", "climax", "resolution"]},
+        "duration_s": {"type": "number", "minimum": 1.4, "maximum": 9.0},
+        "start_bias": {"type": "string", "enum": ["recommended_window", "early", "middle", "late", "peak_action", "detail"]},
+        "explicit_in_ms": {"type": "integer", "minimum": 0},
+        "explicit_out_ms": {"type": "integer", "minimum": 800},
+        "transition_in": {
+            "type": "string",
+            "enum": [
+                "hard_cut", "fade", "fadeblack", "smoothleft", "smoothright",
+                "wipeleft", "wiperight", "whip_pan_left", "whip_pan_right",
+                "circlecrop", "CrossZoom", "DirectionalWarp",
+            ],
+        },
+        "transition_ms": {"type": "integer", "minimum": 0, "maximum": 650},
+        "speed_factor": {"type": "number", "minimum": 0.65, "maximum": 1.6},
+        "zoom_start": {"type": "number", "minimum": 0.95, "maximum": 1.25},
+        "zoom_end": {"type": "number", "minimum": 0.95, "maximum": 1.28},
+        "reframe_target": {"type": "string", "enum": ["center", "subject_follow", "upper_body", "wide_preserve"]},
+        "subject_matte_style": {"type": "string", "enum": ["none", "background_dim_focus", "subtle_rim_glow", "subject_behind_text"]},
+        "sfx_cue": {"type": "string", "enum": ["none", "whoosh", "sub_impact", "riser", "pop", "chime"]},
+        "audio_bridge": {"type": "string", "enum": ["none", "j_cut", "l_cut"]},
+        "rationale": {"type": "string", "maxLength": 72},
+    }
+    if not compact_local:
+        shot_props.update({
+            "push_in_zoom": {"type": "number"},
+            "beat_synced": {"type": "boolean"},
+            "motion_curve": {"type": "string", "enum": ["linear", "ease_in_out", "spring_overshoot", "cubic_bezier"]},
+            "effects": {"type": "array", "maxItems": 3, "items": {"type": "string"}},
+            "pip_mode": {"type": "string", "enum": ["none", "pip_top_right", "pip_bottom_right", "split_left", "split_right"]},
+        })
+    shot_req = (
+        ["asset_id", "role", "narrative_act", "duration_s", "start_bias", "zoom_start", "zoom_end",
+         "reframe_target", "subject_matte_style", "transition_in", "transition_ms", "sfx_cue", "rationale"]
+        if compact_local
+        else ["asset_id", "role", "duration_s", "transition_in", "transition_ms", "rationale"]
+    )
+    props: dict[str, Any] = {
+        "niche": {"type": "string", "maxLength": 36},
+        "sub_niche": {"type": "string", "maxLength": 36},
+        "research_reference_principle": {"type": "string", "maxLength": 96},
+        "target_audience_insight": {"type": "string", "maxLength": 96},
+        "creative_concept": {"type": "string", "maxLength": 110},
+        "narrative_arc": {"type": "string", "maxLength": 96},
+        "pacing_style": {"type": "string", "enum": ["measured", "balanced", "brisk"]},
+        "target_duration_s": {"type": "number", "minimum": 3.0, "maximum": 120.0},
+        "ordered_shots": {
+            "type": "array",
+            "minItems": max(1, min_shots),
+            "maxItems": 4 if compact_local else 6,
+            "items": {"type": "object", "properties": shot_props, "required": shot_req},
+        },
+        "lut_filename": lut_schema,
+        "lut_intensity": {"type": "number", "minimum": 0.25, "maximum": 0.75},
+        "warmth_shift": {"type": "number", "minimum": -0.18, "maximum": 0.18},
+        "contrast_boost": {"type": "number", "minimum": 0.95, "maximum": 1.15},
+        "saturation_boost": {"type": "number", "minimum": 0.85, "maximum": 1.22},
+        "halation_strength": {"type": "number", "minimum": 0.0, "maximum": 0.35},
+        "use_licensed_music": {"type": "boolean"},
+        "music_bed_id": music_schema,
+        "use_contextual_foley": {"type": "boolean"},
+        "audio_mood_tags": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 20}},
+        "enable_motion_graphic": {"type": "boolean"},
+        "motion_style": {"type": "string", "enum": ["none", "editorial_callout", "threejs_accent", "svg_kinetic", "kinetic_typography"]},
+        "motion_layers": {
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "style": {"type": "string", "enum": ["editorial_callout", "threejs_accent", "svg_kinetic", "kinetic_typography"]},
+                    "safe_zone": {"type": "string", "enum": ["bottom_left", "bottom_right", "top_left", "top_right"]},
+                    "eyebrow": {"type": "string", "maxLength": 28},
+                    "headline": {"type": "string", "maxLength": 36},
+                    "subline": {"type": "string", "maxLength": 56},
+                    "accent_hex": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+                    "placement": {"type": "string", "enum": ["opening_beat", "mid_callout", "climax_accent", "closing_beat"]},
+                    "shot_index": {"type": "integer", "minimum": 0, "maximum": 4},
+                },
+                "required": ["style", "safe_zone", "headline", "accent_hex", "placement", "shot_index"],
+            },
+        },
+    }
+    if not compact_local:
+        props.update({
+            "music_gain_db": {"type": "number"},
             "motion_safe_zone": {"type": "string", "enum": ["bottom_left", "bottom_right", "top_left", "top_right", "center_lower"]},
-            "motion_eyebrow": {"type": "string"},
-            "motion_headline": {"type": "string"},
-            "motion_subline": {"type": "string"},
+            "motion_eyebrow": {"type": "string", "maxLength": 36},
+            "motion_headline": {"type": "string", "maxLength": 48},
+            "motion_subline": {"type": "string", "maxLength": 72},
             "motion_accent_hex": {"type": "string"},
             "motion_placement": {"type": "string", "enum": ["opening_beat", "mid_callout", "climax_accent", "closing_beat"]},
-            "motion_rationale": {"type": "string"},
-            "motion_layers": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "style": {"type": "string", "enum": ["editorial_callout", "threejs_accent", "svg_kinetic", "kinetic_typography", "custom_authored"]},
-                        "safe_zone": {"type": "string", "enum": ["bottom_left", "bottom_right", "top_left", "top_right", "center_lower"]},
-                        "eyebrow": {"type": "string"},
-                        "headline": {"type": "string"},
-                        "subline": {"type": "string"},
-                        "accent_hex": {"type": "string"},
-                        "placement": {"type": "string", "enum": ["opening_beat", "mid_callout", "climax_accent", "closing_beat"]},
-                        "shot_index": {"type": "integer"},
-                        "duration_ms": {"type": "integer"},
-                        "custom_brief": {"type": "string"},
-                        "rationale": {"type": "string"},
-                    },
-                    "required": ["style", "headline", "placement"],
-                },
-            },
+            "motion_rationale": {"type": "string", "maxLength": 80},
             "wgsl_custom_brief": {"type": "string"},
             "glsl_custom_brief": {"type": "string"},
-        },
+        })
+    return {
+        "type": "object",
+        "properties": props,
         "required": [
             "niche", "sub_niche", "research_reference_principle", "creative_concept", "narrative_arc",
             "pacing_style", "target_duration_s", "ordered_shots", "lut_filename", "lut_intensity",
-            "use_licensed_music", "audio_mood_tags", "enable_motion_graphic", "motion_style",
+            "use_licensed_music", "music_bed_id", "audio_mood_tags", "enable_motion_graphic", "motion_style", "motion_layers",
         ],
     }
 
@@ -235,8 +335,16 @@ def _clamp_window(
     desired_ms: int,
     start_bias: str = "recommended_window",
     explicit_in_ms: int | None = None,
+    explicit_out_ms: int | None = None,
 ) -> tuple[int, int]:
     dur = max(600, clip.duration_ms)
+    if (
+        explicit_in_ms is not None
+        and explicit_out_ms is not None
+        and 0 <= explicit_in_ms < explicit_out_ms <= dur
+        and explicit_out_ms - explicit_in_ms >= 900
+    ):
+        return int(explicit_in_ms), int(explicit_out_ms)
     span = max(min(dur, 900), min(dur - 150 if dur > 2200 else dur, desired_ms))
     if explicit_in_ms is not None and 0 <= explicit_in_ms <= max(0, dur - span):
         return explicit_in_ms, min(dur, explicit_in_ms + span)
@@ -381,38 +489,103 @@ def plan_creative_production(
     if ai_hub is None:
         return _offline_deterministic_plan(report, catalog, chosen_aspect, template_id, user_prompt, target_duration_s, "ai_hub=None")
 
+    is_local_qwen = bool(getattr(ai_hub.config, "allow_local_qwen", False))
+    compact_report = report.to_compact_dict()
+    alias_to_id = {f"c{i}": v.asset_id for i, v in enumerate(visuals)}
+    id_to_alias = {v.asset_id: f"c{i}" for i, v in enumerate(visuals)}
+    by_id_meta = {v.asset_id: v for v in visuals}
+    if is_local_qwen:
+        compact_clips = []
+        for c in compact_report.get("clips", []):
+            cid = c["asset_id"]
+            if cid not in id_to_alias:
+                continue
+            vc = by_id_meta.get(cid)
+            traj_raw = list(getattr(vc, "subject_trajectory", []) or c.get("subject_trajectory", []))
+            traj_spread = (
+                [traj_raw[0], traj_raw[len(traj_raw) // 2], traj_raw[-1]]
+                if len(traj_raw) >= 3
+                else traj_raw
+            )
+            compact_clips.append({
+                "clip": id_to_alias[cid],
+                "dur_ms": c["duration_ms"],
+                "motion": c["camera_motion_class"],
+                "peak_ms": c["peak_action_ms"],
+                "free_zones": c.get("free_safe_zones", [])[:2],
+                "human": c.get("human_presence_fraction", 0.0),
+                "traj": [{"ms": t.get("ms"), "cx": t.get("cx"), "cy": t.get("cy")} for t in traj_spread],
+                "summary": c.get("semantic_summary", ""),
+                "prog": c.get("temporal_progression", ""),
+                "mood": c.get("lighting_mood", ""),
+                "audio": c.get("audio_character", ""),
+            })
+        compact_report = {
+            "aspect": compact_report["dominant_aspect_ratio"],
+            "raw_ms": compact_report["total_raw_video_ms"],
+            "domain": compact_report["detected_subject_domain"],
+            "overview": compact_report["semantic_overview"],
+            "safe_zone": compact_report["recommended_global_safe_zone"],
+            "order_hint": [id_to_alias[x] for x in compact_report.get("story_order_hint", []) if x in id_to_alias],
+            "clips": compact_clips,
+        }
+        catalog_info = {
+            "luts": [l.filename for l in catalog.list_luts()],
+            "music": [f"{a.resource_id}({a.kind}:{','.join(a.mood_tags[:2])})" for a in catalog.list_audio_beds()],
+        }
+    else:
+        catalog_info = catalog.summary_for_director()
+    transcript_hint = ""
+    if any(getattr(v, "transcript_words", None) for v in visuals):
+        lines = []
+        for v in visuals:
+            if v.transcript_words:
+                seg_preview = " ".join(f"[{w['start']:.1f}s:{w['text']}]" for w in v.transcript_words[:28])
+                lines.append(f"  * {id_to_alias.get(v.asset_id, v.asset_id)} ({v.transcript_language}): {seg_preview}")
+        if lines:
+            transcript_hint = "Speech Transcripts:\n" + "\n".join(lines) + "\n"
+
+    raw_dur_s = round(max(4.0, report.total_raw_video_ms / 1000.0), 1)
+    effective_target_s = (
+        round(min(float(target_duration_s), raw_dur_s), 1)
+        if target_duration_s and len(visuals) == 1
+        else (target_duration_s or raw_dur_s)
+    )
+    has_speech = any(getattr(v, "transcript_words", None) for v in visuals)
+    min_shots_req = (
+        3 if (is_local_qwen and report.total_raw_video_ms >= 8000 and not has_speech)
+        else (2 if (is_local_qwen and report.total_raw_video_ms >= 4500 and not has_speech) else 1)
+    )
+
     prompt = (
         "You are LeafRay's Chief AI Creative Director, Audience Researcher, and Audiovisual Choreographer.\n"
-        "Using ONLY verified project telemetry, multimodal Vision insights, and editorial craft principles:\n"
-        "1. Articulate a niche/sub-niche, audience insight, original editorial reference principle, and creative concept rooted in what the footage actually depicts.\n"
-        "2. Use story_order_hint and temporal_progression when supported by the actual footage. "
-        "Choose enough distinct shots to establish the subject, develop the action and land the payoff. "
-        "Preserve the original chronology and speech when context depends on it.\n"
-        "3. Pick cut points for action, change of information, breath or a measured beat. "
-        "Use speed adjustments, focus shifts, slow holds, split screens or picture-in-picture only where they serve a named beat.\n"
-        "4. Use restrained optical effects, motivated transitions, and unobtrusive audio bridges. "
-        "Favor stable skin tones and intelligible dialogue. Preserve safe margins and any key in-frame details.\n"
-        "5. Place original readable graphics when they clarify the story. Ground any headline in verified content. "
-        "Supply a custom composition brief when the project benefits from an original animation.\n"
-        "Zero tools allowed. Output strictly valid JSON matching schema.\n"
-        f"Requested Aspect Ratio: {chosen_aspect}\n"
-        f"Template Context: {template_id}\n"
-        f"Editorial guidance (adapt to the available evidence): {editorial_guidance or {}}\n"
+        "Using ONLY verified project telemetry, Vision insights, MediaPipe subject trajectories, Whisper speech transcripts, and editorial craft:\n"
+        "1. Write original niche, sub_niche, creative_concept, and narrative_arc grounded in the actual footage & user prompt.\n"
+        "2. Build 3-4 distinct progressing story beats (`ordered_shots`, summed durations approaching Target s; progress `narrative_act` `opening`->`climax`->`resolution` and `bias` `early`->`peak_action`->`late`). Vary `zoom` (avoid static `1.0->1.0` on all shots—use `subject_follow` gentle `1.0->1.08`/`1.04->1.14`/`1.14->1.0` push/pull that keeps subjects framed), `matte` (`subtle_rim_glow`/`background_dim_focus`/`subject_behind_text` only where humans benefit), `trans`, and `sfx` intentionally per beat.\n"
+        "3. Pick matching `lut_filename`, `music_bed_id` (match sport/cafe/documentary mood!), `gfx_style` (`metallic_3d` for metallic title reveals, `kinetic_typography`/`editorial_callout`/`svg_kinetic` otherwise), and crisp `headline`/`eyebrow`/`accent_hex`/`safe_zone` in `free_zones`.\n"
+        "Zero tools. Output strictly concise single-line JSON matching schema.\n"
+        f"Aspect: {chosen_aspect} | Template: {template_id} | Target s: {effective_target_s}\n"
         f"User Prompt: {user_prompt!r}\n"
-        f"Target Duration Override: {target_duration_s}\n"
-        f"Footage Intelligence Report:\n{json.dumps(report.to_compact_dict(), separators=(',', ':'))}\n"
-        f"Verified Resource Catalog:\n{catalog.summary_for_director()}\n"
+        f"{transcript_hint}"
+        f"Footage Intelligence:\n{json.dumps(compact_report, separators=(',', ':'))}\n"
+        f"Catalog:\n{json.dumps(catalog_info, separators=(',', ':'))}\n"
     )
     effort_lvl = "medium"
+    dir_schema = _director_schema_local(
+        clip_aliases=list(alias_to_id.keys()),
+        valid_luts=[l.filename for l in catalog.list_luts()],
+        valid_audio_ids=[a.resource_id for a in catalog.list_audio_beds()],
+        min_shots=min_shots_req,
+    ) if is_local_qwen else _director_schema()
     res = ai_hub.request_structured(
         task_kind="ai_creative_direction_and_research",
         prompt=prompt,
-        schema=_director_schema(),
+        schema=dir_schema,
         prefer_antigravity=True,
         effort=effort_lvl,
         escalation_effort="medium",
-        max_output_tokens=3000,
-        temperature=0.35,
+        max_output_tokens=640 if is_local_qwen else 3000,
+        temperature=0.32,
     )
     if not res.ok or not res.is_real_ai or not res.payload:
         return _offline_deterministic_plan(
@@ -427,29 +600,69 @@ def plan_creative_production(
         "whip_pan_left", "whip_pan_right", "circlecrop", "CrossZoom", "DirectionalWarp", "custom_glsl",
     )
 
+    clip_cursors: dict[str, int] = {}
     for idx, rs in enumerate(raw_shots[:24]):
-        aid = str(rs.get("asset_id") or "")
+        raw_aid = str(rs.get("asset_id") or rs.get("clip") or "")
+        aid = alias_to_id.get(raw_aid, raw_aid)
         clip = by_id.get(aid)
         if clip is None:
             continue
-        dur_ms = int(round(max(1.3, min(7.0, float(rs.get("duration_s", 3.0)))) * 1000))
+        dur_ms = int(round(max(1.2, min(12.0, float(rs.get("dur_s") or rs.get("duration_s") or 3.0))) * 1000))
         exp_in = rs.get("explicit_in_ms")
-        in_ms, out_ms = _clamp_window(
-            clip,
-            dur_ms,
-            str(rs.get("start_bias") or "recommended_window"),
-            int(exp_in) if isinstance(exp_in, int) else None,
-        )
-        t_in = str(rs.get("transition_in") or "hard_cut")
+        exp_out = rs.get("explicit_out_ms")
+        bias = str(rs.get("bias") or rs.get("start_bias") or "recommended_window")
+        if exp_in is None and aid in clip_cursors and len(raw_shots) > len({str(x.get("asset_id") or x.get("clip")) for x in raw_shots}):
+            prev_end = clip_cursors[aid]
+            rem_shots = max(1, sum(1 for x in raw_shots[idx:] if alias_to_id.get(str(x.get("asset_id") or x.get("clip") or ""), str(x.get("asset_id") or x.get("clip") or "")) == aid))
+            avail = max(1200, clip.duration_ms - prev_end)
+            use_span = min(avail, dur_ms) if rem_shots > 1 else min(avail, max(dur_ms, 9500) if avail <= 12000 else dur_ms)
+            if prev_end < clip.duration_ms - 900:
+                in_ms = prev_end
+                out_ms = min(clip.duration_ms, in_ms + max(1200, use_span))
+            else:
+                in_ms, out_ms = _clamp_window(clip, dur_ms, bias, None, None)
+        else:
+            in_ms, out_ms = _clamp_window(
+                clip,
+                dur_ms,
+                bias,
+                int(exp_in) if isinstance(exp_in, int) else None,
+                int(exp_out) if isinstance(exp_out, int) else None,
+            )
+            if idx == 0 and aid not in clip_cursors and in_ms < 450 and len(visuals) == 1:
+                in_ms = 0
+                out_ms = min(clip.duration_ms, max(in_ms + 1200, dur_ms))
+        clip_cursors[aid] = out_ms
+        t_in = str(rs.get("trans") or rs.get("transition_in") or "hard_cut")
         if t_in not in valid_transitions:
             t_in = "hard_cut"
-        t_ms = int(rs.get("transition_ms") or 0)
-        if idx == 0 or t_in == "hard_cut" or (out_ms - in_ms) < 1800:
+        t_ms = int(rs.get("transition_ms") or (280 if t_in != "hard_cut" else 0))
+        if idx == 0 or t_in == "hard_cut" or (out_ms - in_ms) < 1600:
             t_in, t_ms = "hard_cut", 0
         else:
-            t_ms = max(200, min(650, t_ms or 340))
-        speed = max(0.65, min(1.65, float(rs.get("speed_factor") or 1.0)))
-        zoom = max(0.95, min(1.18, float(rs.get("push_in_zoom") or (1.05 if clip.camera_motion_class == "static" else 1.0))))
+            t_ms = max(180, min(650, t_ms or 280))
+        speed = max(0.55, min(1.75, float(rs.get("speed") or rs.get("speed_factor") or 1.0)))
+        if clip.transcript_words and not report.has_external_audio_assets:
+            speed = 1.0
+        zoom_pair = str(rs.get("zoom") or "")
+        if "->" in zoom_pair:
+            zp = zoom_pair.split("->", 1)
+            z_start = max(0.95, min(1.30, float(zp[0])))
+            z_end = max(0.95, min(1.30, float(zp[1])))
+            zoom = max(z_start, z_end)
+        else:
+            zoom = max(0.95, min(1.28, float(rs.get("push_in_zoom") or (1.05 if clip.camera_motion_class == "static" else 1.0))))
+            z_start = max(0.95, min(1.30, float(rs.get("zoom_start") if rs.get("zoom_start") is not None else 1.0)))
+            z_end = max(0.95, min(1.30, float(rs.get("zoom_end") if rs.get("zoom_end") is not None else zoom)))
+        reframe = str(rs.get("reframe") or rs.get("reframe_target") or ("subject_follow" if clip.human_presence_fraction >= 0.15 else "center"))
+        if reframe not in ("center", "subject_follow", "upper_body", "wide_preserve"):
+            reframe = "subject_follow"
+        matte_style = str(rs.get("matte") or rs.get("subject_matte_style") or "none")
+        if matte_style not in ("none", "background_dim_focus", "subtle_rim_glow", "subject_behind_text"):
+            matte_style = "none"
+        if clip.human_presence_fraction < 0.08:
+            matte_style = "none"
+        beat_synced = bool(rs.get("beat_synced", False))
         curve_kind = str(rs.get("motion_curve") or "cubic_bezier")
         if curve_kind not in ("linear", "ease_in_out", "spring_overshoot", "cubic_bezier"):
             curve_kind = "cubic_bezier"
@@ -462,7 +675,7 @@ def plan_creative_production(
         bridge = str(rs.get("audio_bridge") or "none")
         if bridge not in ("none", "j_cut", "l_cut"):
             bridge = "none"
-        sfx = str(rs.get("sfx_cue") or "none")
+        sfx = str(rs.get("sfx") or rs.get("sfx_cue") or "none")
         if sfx not in ("none", "whoosh", "sub_impact", "riser", "pop", "chime"):
             sfx = "none"
         pip = str(rs.get("pip_mode") or "none")
@@ -478,7 +691,12 @@ def plan_creative_production(
                 out_ms=out_ms,
                 scale_mode="fill",
                 speed_factor=speed,
-                push_in_zoom=zoom,
+                push_in_zoom=max(z_start, z_end),
+                zoom_start=z_start,
+                zoom_end=z_end,
+                reframe_target=reframe,  # type: ignore[arg-type]
+                subject_matte_style=matte_style,  # type: ignore[arg-type]
+                beat_synced=beat_synced,
                 motion_curve=curve_kind,  # type: ignore[arg-type]
                 stabilize=clip.camera_shake_index > 0.32,
                 transition_in=t_in,  # type: ignore[arg-type]
@@ -510,27 +728,44 @@ def plan_creative_production(
         return "#D4A359"
 
     def _parse_motion_dict(raw_m: dict[str, Any], *, force_enabled: bool = True) -> MotionGraphicDecision:
-        m_style = str(raw_m.get("style") or raw_m.get("motion_style") or ("editorial_callout" if force_enabled else "none"))
+        raw_style = str(raw_m.get("style") or raw_m.get("motion_style") or raw_m.get("gfx_style") or ("editorial_callout" if force_enabled else "none"))
+        reg_id = str(raw_m.get("registry_id") or "")
+        if raw_style == "metallic_3d":
+            m_style = "custom_authored"
+            reg_id = reg_id or "fx-forge"
+        else:
+            m_style = raw_style
         if m_style not in ("none", "editorial_callout", "threejs_accent", "svg_kinetic", "kinetic_typography", "custom_authored"):
             m_style = "editorial_callout" if force_enabled else "none"
         sz = str(raw_m.get("safe_zone") or raw_m.get("motion_safe_zone") or report.recommended_global_safe_zone)
         if sz not in ("bottom_left", "bottom_right", "top_left", "top_right", "center_lower"):
             sz = report.recommended_global_safe_zone
+        s_idx = raw_m.get("shot_index")
+        target_clip = (
+            by_id.get(shots[s_idx].asset_id)
+            if isinstance(s_idx, int) and 0 <= s_idx < len(shots)
+            else (visuals[0] if visuals else None)
+        )
+        if target_clip is not None and target_clip.human_presence_fraction >= 0.2 and sz in ("bottom_left", "bottom_right", "top_left", "top_right"):
+            safe_order = list(getattr(target_clip, "free_safe_zones", []) or [])
+            if safe_order and sz not in safe_order[:2]:
+                sz = safe_order[0]
         place = str(raw_m.get("placement") or raw_m.get("motion_placement") or "opening_beat")
         if place not in ("opening_beat", "mid_callout", "climax_accent", "closing_beat"):
             place = "opening_beat"
-        s_idx = raw_m.get("shot_index")
         dur_m = int(raw_m.get("duration_ms") or 2800)
+        head_str = str(raw_m.get("headline") or raw_m.get("motion_headline") or "")[:64]
         return MotionGraphicDecision(
-            enabled=force_enabled and m_style != "none" and bool(str(raw_m.get("headline") or raw_m.get("motion_headline") or "").strip()),
+            enabled=force_enabled and m_style != "none" and bool(head_str.strip()),
+            registry_id=reg_id,
             style=m_style if force_enabled else "none",  # type: ignore[arg-type]
             safe_zone=sz,  # type: ignore[arg-type]
             eyebrow=str(raw_m.get("eyebrow") or raw_m.get("motion_eyebrow") or "")[:48],
-            headline=str(raw_m.get("headline") or raw_m.get("motion_headline") or "")[:64],
+            headline=head_str,
             subline=str(raw_m.get("subline") or raw_m.get("motion_subline") or "")[:96],
             accent_hex=_clean_hex(raw_m.get("accent_hex") or raw_m.get("motion_accent_hex")),
             placement=place,  # type: ignore[arg-type]
-            shot_index=int(s_idx) if isinstance(s_idx, int) and 0 <= s_idx < len(shots) else None,
+            shot_index=int(s_idx) if isinstance(s_idx, int) and 0 <= s_idx < len(shots) else 0,
             duration_ms=max(1000, min(6000, dur_m)),
             custom_brief=str(raw_m.get("custom_brief") or "")[:320],
             rationale=str(raw_m.get("rationale") or raw_m.get("motion_rationale") or "")[:220],
@@ -543,7 +778,7 @@ def plan_creative_production(
             if parsed.enabled:
                 parsed_layers.append(parsed)
 
-    mg_top_enabled = bool(data.get("enable_motion_graphic", bool(parsed_layers)))
+    mg_top_enabled = bool(data.get("enable_motion_graphic", data.get("gfx_style", "none") != "none" or bool(parsed_layers)))
     if not parsed_layers and mg_top_enabled:
         single = _parse_motion_dict(data, force_enabled=True)
         if single.enabled:
@@ -579,14 +814,17 @@ def plan_creative_production(
         shots=shots,
         color=ColorDirection(
             lut_filename=lut_name,
-            lut_intensity=max(0.25, min(0.70, float(data.get("lut_intensity", 0.48)))),
-            warmth_shift=max(-0.15, min(0.15, float(data.get("warmth_shift", 0.0)))),
-            contrast_boost=max(0.95, min(1.12, float(data.get("contrast_boost", 1.04)))),
+            lut_intensity=max(0.25, min(0.75, float(data.get("lut_intensity", 0.48)))),
+            warmth_shift=max(-0.18, min(0.18, float(data.get("warmth_shift", 0.0)))),
+            contrast_boost=max(0.95, min(1.15, float(data.get("contrast_boost", 1.05)))),
+            saturation_boost=max(0.85, min(1.22, float(data.get("saturation_boost", 1.06)))),
             halation_strength=max(0.0, min(0.32, float(data.get("halation_strength", 0.14)))),
         ),
         audio=AudioDirection(
             use_licensed_music=bool(data.get("use_licensed_music", True)),
             use_contextual_foley=bool(data.get("use_contextual_foley", True)),
+            music_bed_id=str(data.get("music_bed_id") or "")[:64],
+            music_gain_db=max(-26.0, min(-7.0, float(data.get("music_gain_db", -13.0)))),
             mood_tags=[str(t) for t in (data.get("audio_mood_tags") or ["warm", "editorial"])][:6],
             preserve_original_audio=True,
             ambient_mix_gain=0.35,

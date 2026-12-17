@@ -36,7 +36,7 @@ class Direction(BaseModel):
 
 class LocalDirection(Direction):
     # A valid transcript may have no useful graphic cues.
-    beats: list[Beat] = Field(max_length=8)
+    beats: list[Beat] = Field(max_length=2048)
 
 
 def spoken_values(words):
@@ -109,15 +109,19 @@ def brief(words, style, title, *, critique=None):
         if event:
             events.append(Beat(ms=round(word["start"]*1000), kind=event[0], copy=event[1]))
     schema = LocalDirection if title.startswith("Local dialogue ") and words else Direction
+    if schema is LocalDirection:
+        # Keep the complete local event list through shot planning. The operator
+        # prompt and hosted Direction envelope retain their original limits.
+        events.sort(key=lambda b: b.ms)
     direction = schema(rhythm=style["lengths"][:12], zone=style["clear_zone"],
-                          color=(style["palette"] or ["#47EAC4"])[0], beats=events[:8])
+                          color=(style["palette"] or ["#47EAC4"])[0], beats=events if schema is LocalDirection else events[:8])
     if (critique and critique.get("state") == "evaluated" and critique.get("observations")
             and critique.get("recommended_refinement") in {"remove_distracting_effects","reposition_or_upgrade_graphics"}):
         at = round(critique["observations"][0]["timestamp_s"] * 1000)
         if any(b.ms <= at <= b.ms+2400 for b in direction.beats):
             direction.clear_at = at
     text = title + "\nTimed edit " + direction.model_dump_json(by_alias=True)
-    if len(text) > 600:
+    if schema is Direction and len(text) > 600:
         raise ValueError("Shorten the brief or select fewer dialogue events")
     return text
 
@@ -142,6 +146,18 @@ def apply_direction(plan, report, prompt, hub):
                "title":["section-kinetic","section-pill"], "timer":["stat-timer","lb-callout"]}
     options = {k:[n for n in names if n in CARDS] for k,names in options.items()}
     priority = sorted(range(len(beats)), key=lambda i:beats[i].kind not in ("price","score","timer","explain"))
+    if schema is LocalDirection:
+        # Prefer the payoff over another repeated setup. Do not cover a
+        # reaction during high motion with a large explanatory graphic.
+        def editorial_priority(i):
+            event = beats[i]
+            numeric = event.kind in ("price", "score", "timer")
+            nearby = [sample["motion"] for sample in getattr(clip, "samples", ())
+                      if abs(sample["ms"] - event.ms) < 450]
+            busy = max(nearby, default=0)
+            return (0 if numeric else 1 if event.kind == "explain" else 2,
+                    -event.ms if numeric else busy, event.ms)
+        priority.sort(key=editorial_priority)
     chosen = []
     for i in priority:
         if (end-beats[i].ms >= 2000 and all(abs(beats[i].ms-beats[j].ms)>=2600 for j in chosen)
@@ -190,7 +206,7 @@ def apply_direction(plan, report, prompt, hub):
             prompt="Design each numbered timed graphic. Match footage and dialogue. Use a concise factual label "
                    "and a contrasting accent. Keep motion visible. For currency or scores give a descriptive label, never repeat the number. "
                    "Use at most one fx effect and only if the scene needs a dramatic reveal. "
-                   + json.dumps({"effects": EFFECTS, "observed":clip.semantic_summary[:280], "motion":clip.camera_motion_class,
+                   + json.dumps({"effects": EFFECTS, "observed":clip.semantic_summary, "motion":clip.camera_motion_class,
                                  "style":direction.model_dump(exclude={"beats"}),
                                  "events":{i:beats[i].model_dump() for i in chosen}}, ensure_ascii=False))
         if result.ok and result.is_real_ai:
@@ -213,9 +229,15 @@ def apply_direction(plan, report, prompt, hub):
         beat = next((e for e in beats if a-17 <= e.ms < b-17),None)
         kind = beat.kind if beat else ""
         role = "hook" if i==0 else "resolve" if b==end else "hero" if kind in ("price","score") else "detail"
+        # Avoid a digital push on top of a moving camera. A short reaction
+        # breathes without a zoom that would snap back before the punchline.
+        zoom = {"reaction":1.12,"suspense":1.07,"explain":1.045}.get(kind,1)
+        if getattr(clip, "camera_motion_class", "") in {"pan", "tilt", "handheld", "dynamic"} or (
+                kind == "reaction" and b-a < 2100):
+            zoom = 1
         shots.append(ShotPlan(asset_id=clip.asset_id,role=role,in_ms=a,out_ms=b,
             narrative_act={"hook":"opening","hero":"climax","resolve":"resolution"}.get(role,"development"),
-            push_in_zoom={"reaction":1.12,"suspense":1.07,"explain":1.045}.get(kind,1),
+            push_in_zoom=zoom,
             sfx_cue={"suspense":"riser","reaction":"pop","price":"chime"}.get(kind,"none"),
             rationale=f"{kind or 'scene'} at {a} ms, dialogue continuity and reference rhythm"))
     layers = []

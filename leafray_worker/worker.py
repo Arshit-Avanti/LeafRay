@@ -296,6 +296,7 @@ class LeafRayWorker:
             self._active_procs[job_id].append(proc)
 
         temp_dir = None
+        ctx = None
         reconciled = False
         try:
             if self.scheduler.is_cancellation_requested(job_id):
@@ -318,7 +319,10 @@ class LeafRayWorker:
                 timeout=job["timeout_seconds"],
             )
             if job["task_type"] in ("local_render", "timeline_render", PRODUCTION_TASK):
-                self.media.reconcile(self.scheduler, job_id)
+                if ctx.production_telemetry is None:
+                    self.media.reconcile(self.scheduler, job_id)
+                else:
+                    self.media.reconcile(self.scheduler, job_id, telemetry=ctx.production_telemetry)
                 reconciled = True
                 return
             if cancel_ev.is_set():
@@ -364,6 +368,8 @@ class LeafRayWorker:
                 retryable=False,
             )
         finally:
+            if ctx is not None and ctx.production_telemetry is not None:
+                ctx.production_telemetry.close()
             self._terminate_job_procs(job_id)
             for proc in self._active_procs[job_id]:
                 await proc.wait()

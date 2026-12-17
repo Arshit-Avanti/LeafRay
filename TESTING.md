@@ -93,3 +93,31 @@ Separate landscape CPU and portrait QSV fixture runs exercised the pinned Rec.70
 ## Assignment 07-C application control
 
 Use the focused synthetic suite and operator-authorized Proton check documented in the [Assignment 07-C handover](HANDOVER_A07.md). Offline CapCut draft fixture checks validate only serialized project data. Native cross-engine routing is covered by a live import, compile, preview, and export through the worker, with repeat submission checked for idempotency.
+
+## V13 offline regression
+
+**VERIFIED** Worker Python 52 passed and seven array tests skipped, all seven passed in AG02. 59 distinct passes, zero failures. Worker log at `D:\LeafRayData\temp\v12\regression-v13-worker.log`. After the last onset and video-duration telemetry edits 13 focused tests passed. Worker pip check found no broken requirements. The V12 synthetic and V13 public Studio gates ran separately. The QSV overlay probe intentionally exits 1 on unqualified hardware. See [execution evidence](HANDOVER_V13.md). Full historic test discovery was not run.
+
+```powershell
+$env:TEMP=$env:TMP='D:\LeafRayData\temp\v12'
+$env:PYTHONUTF8='1'
+$env:QT_QPA_PLATFORM='offscreen'
+$env:LEAFRAY_TEST_OFFLINE_AI='1'
+$env:LEAFRAY_V12_ASR=$env:LEAFRAY_V12_MATTE=$env:LEAFRAY_V13_FX='1'
+$py='D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe'
+$ag='D:\LeafRayData\ag02\py_env\Scripts\python.exe'
+& $py -B -m unittest tests.test_v09 tests.test_v10 tests.test_v11 tests.test_v12_fx tests.test_v12_review tests.test_v12_local tests.test_v12_matte tests.test_v13_render tests.test_v13_fx tests.test_v13_qwen tests.test_v13_matte -v
+& $ag -B -m unittest tests.test_v12_matte.MatteMath tests.test_v13_matte.MatteEdges
+& $py -B -m unittest tests.test_v12_review tests.test_v13_render
+& $py -B -m pip check
+& $py -B -m tests.qualify_v13_alpha
+```
+
+## V14 creative intelligence remediation · 2026-12-14
+
+**VERIFIED** Qwen3.5-4B Q4_K-U CPU (`-ngl 0 -t 6 -tb 8 -b 512 -ub 256 -c 4096`) + `mmproj-Qwen3.5-4B-F16.gguf` qualified via [local qualification report](QWEN_V14.md), rejecting Vulkan on shared-RAM Intel Graphics.
+
+**VERIFIED** Focused V14/V13/V12 worker suite (`tests.test_v14_intelligence`, `tests.test_v13_render`, `tests.test_v13_qwen`, `tests.test_v12_local`) passed cleanly (`27` tests run, `26` passed, `1` opt-in live Qwen test skipped, `0` failures). Legacy `_eval_schema()` schema-drift failures in `tests/test_recovery_a04.py` and `tests/test_v08_runtime.py` predate V14.
+
+**VERIFIED** Full offscreen Studio benchmarks executed on moving-human (`moving_human_001.webm`), multi-scene cafe (`benchmark_001`), and dialogue race (`race-6w7tzbee/raw.mp4`) with `endpoints: {}`, `denied: 0`, and sequential local inference (`Qwen3.5-4B-Q4_K-U`, `Whisper Small Q5_1`, `MediaPipe` segmentation, `OCIO/WGPU`, `Chromium`, `FFmpeg QSV`). See [V14 handover](HANDOVER_V14.md).
+

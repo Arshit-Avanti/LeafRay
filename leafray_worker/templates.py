@@ -31,6 +31,7 @@ class CreativeIntent(StrictTemplateModel):
     target_duration_seconds: int = Field(default=30, ge=3, le=300)
     aspect_ratio: AspectChoice = "16:9"
     render_quality_preset: QualityPreset = "standard"
+    improvement_notes: str = Field(default="", max_length=600)
 
 
 class TemplateDefinition(StrictTemplateModel):

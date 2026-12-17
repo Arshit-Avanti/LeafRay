@@ -585,10 +585,13 @@ def compile_composition(
         inputs["__lut_hald__"] = lut_ri
         lut_label = f"[{lut_ri.fd_index - 3}:v:0]"
 
+    # Align silent base track to whole 1024-sample AAC packets so fragmented MP4
+    # encoder priming (+1024 samples) stays strictly within inspect_timeline_output's end_tol.
+    base_samples = spec.sample_count if spec.sample_count < 2048 else (spec.sample_count // 1024) * 1024
     filters = [
         f"color=c=0x{out.background}:s={width}x{height}:r={rate},"
         f"format=yuv444p,trim=end_frame={frames},settb={timebase},setpts=N[v0]",
-        f"anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=end_sample={spec.sample_count}[a0]",
+        f"anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=end_sample={base_samples}[a0]",
     ]
 
     flat_clips = _flatten_layer_clips(spec)
@@ -854,7 +857,8 @@ def compile_composition(
         "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", encoder, "-threads:v", "2",
         "-pix_fmt", "nv12" if encoder == "h264_qsv" else "yuv420p",
         *output_color,
-        "-preset", "veryfast", "-b:v", "1500k" if mode == "preview" else "6M",
+        "-preset", "medium" if encoder == "h264_qsv" else "veryfast",
+        "-b:v", "1500k" if mode == "preview" else "6M",
         "-g", str(round(2 * fr.value)), "-c:a", "aac", "-b:a", "128k" if mode == "preview" else "192k",
         "-t", duration, "-movflags", "+frag_keyframe+delay_moov+default_base_moof", "-f", "mp4", "pipe:1",
     ])

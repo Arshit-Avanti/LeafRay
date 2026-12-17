@@ -216,6 +216,8 @@ class AutonomousRunCoordinator(QObject):
             return
 
         key, headline = PHASES.get(run["stage"], ("media", "Waiting for production"))
+        if run.get("stage_detail"):
+            headline = str(run["stage_detail"])
         if status == "cancellation_requested":
             headline = "Cancelling production"
         elif status == "blocked" and job["error_message"]:
@@ -259,6 +261,12 @@ class AutonomousRunCoordinator(QObject):
                 niche = result["production_plan"].get("niche")
                 if niche:
                     decisions.append(f"Niche: {niche}")
+            cdir = creative_eval.get("creative_direction") or {}
+            if cdir.get("art_style"):
+                decisions.append(f"Style: {cdir['art_style']}")
+            engines = creative_eval.get("engines_executed") or []
+            if engines:
+                decisions.append(f"Engines ({len(engines)}): {', '.join(engines[:6])}")
             self._run.update(
                 status="succeeded", headline="Your finished video is ready", progress=100,
                 decisions=decisions,

@@ -400,7 +400,7 @@ def compile_render_plan(
     if lut_path is not None and encoder == "libx264":
         output_color.extend(["-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709"])
     pix_fmt = "nv12" if encoder == "h264_qsv" else "yuv420p"
-    preset = "veryfast" if mode == "preview" else "medium"
+    preset = "medium" if encoder == "h264_qsv" or mode == "final" else "veryfast"
     gop = str(target_fps * 2)
     args.extend([
         "-filter_complex_threads", "2",

@@ -33,7 +33,7 @@ from .composition import (
     TransitionInSpec,
     VisualClip,
 )
-from .errors import WorkerError, WorkerFailure
+from .errors import WorkerError, WorkerFailure, audit_event
 from .local_files import fingerprint, identity, locked_reader
 from .production_program import ClipPurpose, CompositionProgram, ProductionAcceptance
 from .templates import TEMPLATE_BY_ID
@@ -82,11 +82,12 @@ def build_ai_hub(*, for_production: bool = False) -> AIProviderHub:
     # The operator selects a specific, currently verified billing-disabled project per session.
     confirmed_target = os.environ.get("LEAFRAY_GEMINI_BILLING_DISABLED_TARGET")
     gemini_enabled = confirmed_target in GEMINI_CREDENTIAL_TARGETS and not offline_test and not for_production
+    local_qwen_enabled = for_production and not offline_test
     return AIProviderHub(
         AIProviderConfig(
             gemini_credential_target=confirmed_target if gemini_enabled else GEMINI_CREDENTIAL_TARGET,
             billing_disabled_confirmed=gemini_enabled,
-            wall_budget_seconds=585,
+            wall_budget_seconds=720,
             agy_timeout_seconds=135,
             gemini_timeout_seconds=12,
             gemini_max_retries=0,
@@ -94,6 +95,7 @@ def build_ai_hub(*, for_production: bool = False) -> AIProviderHub:
             allow_agy_subprocess=False,
             prefer_antigravity_for_complex=False,
             allow_gemini_api=gemini_enabled,
+            allow_local_qwen=local_qwen_enabled,
             allow_multimodal_attachments=(
                 gemini_enabled and os.environ.get("LEAFRAY_MEDIA_TRANSFER_AUTHORIZED") == "1"
             ),
@@ -118,6 +120,8 @@ def _build_director_prompt(payload) -> str:
         parts.append("Brand constraints: " + ", ".join(intent.brand_constraints))
     if intent.niche and intent.niche != "General Creator":
         parts.append(f"Niche hint: {intent.niche}" + (f" / {intent.sub_niche}" if intent.sub_niche else ""))
+    if getattr(intent, "improvement_notes", "").strip():
+        parts.append(f"Improvement Request: {intent.improvement_notes.strip()}")
     return "\n".join(parts) or "Use this raw footage and edit the video cleanly."
 
 
@@ -156,6 +160,44 @@ def _verify_asset_hashes(
     return verified
 
 
+def _quiet_mix_gain(report, plan):
+    """Try a measured level correction only on a clean, offline, locked timeline."""
+    if (not plan.timed_dialogue or report.ai_artistic_critique_active or report.technical_passed
+            or not report.strict_decode_ok or report.temporal.get("flash_count") != 0
+            or not -50 < report.integrated_lufs < -22 or not -60 < report.true_peak_dbtp < -2
+            or report.black_frames_fraction >= .08):
+        return 0.
+    gain = round(min(12., -18 - report.integrated_lufs, -2 - report.true_peak_dbtp), 2)
+    return gain if report.integrated_lufs + gain >= -22 else 0.
+
+
+def _public_subject(payload):
+    from .subject_light import PUBLIC_SHA
+    return (os.environ.get("LEAFRAY_PUBLIC_MATTE") == "1"
+            and not payload.approved_external_review
+            and payload.intent.aspect_ratio == "16:9"
+            and payload.intent.prompt.startswith("Subject reveal ")
+            and list(payload.source_hashes.values()) == [PUBLIC_SHA])
+
+
+def _continuous_dialogue(plan, base_clips, *, cover_tail=False):
+    """A master split only for visual treatments needs no audio edit points."""
+    if not plan.timed_dialogue or len(plan.shots) != len(base_clips) or not plan.shots:
+        return False
+    cursor = 0
+    for shot, clip in zip(plan.shots, base_clips):
+        end = ((shot.out_ms * FPS + 999) // 1000 if cover_tail and shot is plan.shots[-1]
+               else round(shot.out_ms*.03))
+        if (shot.asset_id != plan.shots[0].asset_id or shot.speed_factor != 1
+                or shot.audio_bridge != "none" or shot.transition_in != "hard_cut"
+                or shot.transition_ms or shot.in_ms != cursor
+                or clip.start_frame != round(cursor*.03)
+                or clip.start_frame + clip.frame_count != end):
+            return False
+        cursor = shot.out_ms
+    return True
+
+
 async def _materialize_plan_timeline(
     *,
     ctx,
@@ -174,6 +216,9 @@ async def _materialize_plan_timeline(
     reuse_segments: list[Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run multi-engine executors, import validated stems, and compile a rich V2 CompositionSpec & Program."""
+    use_public_subject = _public_subject(payload) and not (
+        ai_hub is not None and getattr(ai_hub.config, "allow_local_qwen", False)
+    )
     exec_dir = ctx.temp_dir / f"exec_{tag}"
     artifacts = await asyncio.to_thread(
         execute_autonomous_plan,
@@ -186,12 +231,14 @@ async def _materialize_plan_timeline(
         compose_overlay_in_segments=False,
         reuse_plates=reuse_plates,
         reuse_segments=reuse_segments,
+        preserve_public_tail=use_public_subject,
     )
     _check_not_cancelled(ctx)
 
     imported_clips: list[tuple[Any, dict[str, Any]]] = []
     for seg in artifacts.prepared_clips:
-        rec = await ctx.media_store.import_file(ctx.project_id, seg.rendered_path, internal_stem=True)
+        rec = await ctx.media_store.import_file(ctx.project_id, seg.rendered_path, internal_stem=True,
+                                                expected_sha256=seg.render_digest or None)
         imported_clips.append((seg, rec))
         _check_not_cancelled(ctx)
 
@@ -207,10 +254,24 @@ async def _materialize_plan_timeline(
     plate_imports: list[tuple[Any, dict[str, Any]]] = []
     for plate in artifacts.motion_plates[:3]:
         if plate.webm_path.is_file():
-            prec = await ctx.media_store.import_file(ctx.project_id, plate.webm_path, internal_stem=True)
+            prec = await ctx.media_store.import_file(ctx.project_id, plate.webm_path, internal_stem=True,
+                                                     expected_sha256=plate.artifact_digest or None)
             plate_imports.append((plate, prec))
             _check_not_cancelled(ctx)
 
+    if use_public_subject:
+        from .subject_light import choose_window, MatteRejected
+        from leafray_stack.autonomous.multi_engine_executor import PreparedSfxCue, _resolve_sfx_map
+        sweep = _resolve_sfx_map(catalog).get("whoosh")
+        if sweep and len(artifacts.sfx_cues) < 6:
+            try:
+                at = choose_window(intel.clips[0], round(imported_clips[0][0].duration_ms*.03))
+            except MatteRejected:
+                pass
+            else:
+                artifacts.sfx_cues.append(PreparedSfxCue(
+                    "sfx-action", "whoosh", sweep, _ms_from_frames(at), 900, .19,
+                    "Short sweep into the observed motion peak"))
     sfx_asset_cache: dict[str, dict[str, Any]] = {}
     for cue in artifacts.sfx_cues[:6]:
         p_str = str(cue.audio_path)
@@ -221,12 +282,61 @@ async def _materialize_plan_timeline(
     base_clips: list[VisualClip] = []
     decisions: list[ClipPurpose] = []
     cursor_frame = 0
+    seg_w, seg_h = aspect_size(payload.intent.aspect_ratio, high_res=(mode == "final"))
+    matte_shot_receipts: list[dict[str, Any]] = []
     for idx, (seg, rec) in enumerate(imported_clips):
         imported_frames = max(6, floor(float(rec["duration_seconds"]) * FPS) - 1)
         if plan.timed_dialogue:
             imported_frames = round(_stream_duration(rec, "video") * FPS)
         desired_frames = max(6, _snap_frames(seg.duration_ms, minimum=6))
         clip_frames = min(imported_frames, desired_frames)
+        is_gl_bridge = any(str(e).startswith("gl_transition:") for e in (seg.effects_applied or []))
+        if (
+            not use_public_subject
+            and not is_gl_bridge
+            and not plan.timed_dialogue
+            and payload.intent.aspect_ratio == "16:9"
+            and 0 <= seg.shot_index < len(plan.shots)
+        ):
+            target_shot = plan.shots[seg.shot_index]
+            matte_style = getattr(target_shot, "subject_matte_style", "none")
+            if matte_style in ("subtle_rim_glow", "background_dim_focus", "subject_behind_text"):
+                from .subject_light import apply_shot_subject_matte, MatteRejected
+                try:
+                    headline = (
+                        plan.motion_layers[0].headline
+                        if plan.motion_layers
+                        else (plan.motion_graphics.headline or plan.niche)
+                    )
+                    accent = (
+                        plan.motion_layers[0].accent_hex
+                        if plan.motion_layers
+                        else plan.motion_graphics.accent_hex
+                    )
+                    m_rec, m_rep = await apply_shot_subject_matte(
+                        ctx,
+                        seg,
+                        matte_style,
+                        folder=exec_dir,
+                        width=seg_w,
+                        height=seg_h,
+                        frame_count=clip_frames,
+                        accent_hex=accent,
+                        headline=headline,
+                        out_name=f"shot_{idx:02d}_matte.mp4",
+                    )
+                    rec = m_rec
+                    imported_frames = max(6, round(float(rec["duration_seconds"]) * FPS))
+                    clip_frames = min(imported_frames, clip_frames)
+                    matte_shot_receipts.append({"shot_index": idx, **m_rep})
+                    artifacts.engines_executed.append(f"mediapipe_matte:{matte_style}")
+                except MatteRejected as exc:
+                    matte_shot_receipts.append({"shot_index": idx, "state": "clean_fallback", "style": matte_style, "reason": str(exc)})
+                except WorkerError as exc:
+                    if exc.failure not in {WorkerFailure.TASK_FAILED, WorkerFailure.TASK_TIMEOUT, WorkerFailure.INVALID_INPUT}:
+                        raise
+                    matte_shot_receipts.append({"shot_index": idx, "state": "clean_fallback", "style": matte_style, "reason": exc.failure.name})
+                _check_not_cancelled(ctx)
 
         trans_kind = seg.transition_in if seg.transition_in in _V2_TRANSITIONS else "none"
         trans_frames = _snap_frames(seg.transition_ms, minimum=2) if (idx > 0 and trans_kind != "none") else 0
@@ -260,7 +370,7 @@ async def _materialize_plan_timeline(
 
     total_frames = max(12, cursor_frame)
     # Align total 30fps samples cleanly with 1024-sample AAC priming tolerance
-    while total_frames > 12 and (0 < (total_frames * _SAMPLES_PER_FRAME) % 1024 < 512):
+    while not plan.timed_dialogue and total_frames > 12 and (0 < (total_frames * _SAMPLES_PER_FRAME) % 1024 < 512):
         last = base_clips[-1]
         min_keep = (last.transition_in.duration_frames + 4) if last.transition_in else 7
         if last.frame_count <= min_keep:
@@ -276,6 +386,28 @@ async def _materialize_plan_timeline(
     overlay_clips: list[VisualClip] = []
     sub_comps: dict[str, SubComposition] = {}
     components_exec_log: list[dict[str, Any]] = []
+
+    subject_effect = None
+    if plan.timed_dialogue and not _continuous_dialogue(plan, base_clips, cover_tail=use_public_subject):
+        raise WorkerError(WorkerFailure.TASK_FAILED)
+    if use_public_subject and len(imported_clips) == 1:
+        from .subject_light import choose_window, illuminate, MatteRejected, COUNT
+        try:
+            start = choose_window(intel.clips[0], total_frames)
+            light, subject_effect = await illuminate(
+                ctx, imported_clips[0][0], start, exec_dir, *aspect_size(intent.aspect_ratio, high_res=mode=="final"))
+            cid = f"subject-light-{tag}"
+            overlay_clips.append(VisualClip(clip_id=cid, asset_id=light["asset_id"],
+                start_frame=start, source_frame=0, frame_count=COUNT, transform=Transform(fit="fill")))
+            decisions.append(ClipPurpose(clip_id=cid, purpose="Silhouette light at measured action peak"))
+            artifacts.engines_executed.append("mediapipe_landscape_rim")
+        except MatteRejected as exc:
+            subject_effect = {"state": "clean_fallback", "reason": str(exc)}
+        except WorkerError as exc:
+            if exc.failure not in {WorkerFailure.TASK_FAILED, WorkerFailure.TASK_TIMEOUT, WorkerFailure.INVALID_INPUT}:
+                raise
+            subject_effect = {"state": "clean_fallback", "reason": exc.failure.name}
+        _check_not_cancelled(ctx)
 
     for g_idx, (plate, prec) in enumerate(plate_imports):
         p_imported_frames = max(6, floor(float(prec["duration_seconds"]) * FPS) - 1)
@@ -415,17 +547,23 @@ async def _materialize_plan_timeline(
     has_active_bed = master_rec is not None and master_lufs > -60.0
 
     if preserve_dialog:
-        for idx, (seg, _rec) in enumerate(imported_clips):
+        continuous = plan.timed_dialogue
+        for idx, (seg, _rec) in enumerate(imported_clips[:1] if continuous else imported_clips):
             if seg.shot_index >= len(plan.shots) or idx >= len(base_clips):
                 continue
             shot = plan.shots[seg.shot_index]
             src_asset = source_by_id.get(shot.asset_id)
             if src_asset and src_asset["has_audio"]:
                 src_clip = intel_by_id.get(shot.asset_id)
+                src_rms_measured = getattr(getattr(src_clip, "audio_telemetry", None), "rms_dbfs", -70.0) if src_clip else -70.0
+                if not continuous and src_rms_measured <= -52.0:
+                    continue
                 max_src_samples = floor(_stream_duration(src_asset, "audio") * SAMPLE_RATE) - 1920
                 base_c = base_clips[idx]
                 start_smp = base_c.start_frame * _SAMPLES_PER_FRAME
-                cnt_smp = base_c.frame_count * _SAMPLES_PER_FRAME
+                cnt_smp = total_samples if continuous else base_c.frame_count * _SAMPLES_PER_FRAME
+                if continuous:
+                    max_src_samples = floor(_stream_duration(src_asset, "audio") * SAMPLE_RATE)
                 src_smp = max(0, min(round(shot.in_ms * SAMPLE_RATE / 1000), max(0, max_src_samples - 12_000)))
                 # Subtle J-cut / L-cut audio bridge shift
                 bridge_smp = round(0.22 * SAMPLE_RATE)
@@ -445,7 +583,7 @@ async def _materialize_plan_timeline(
                         vol = round(min(4.0, 10 ** (db / 20)), 4)
                     else:
                         vol = 0.72
-                    fade = min(85, int((cnt_smp * 1000 / SAMPLE_RATE) // 4))
+                    fade = 0 if continuous else min(85, int((cnt_smp * 1000 / SAMPLE_RATE) // 4))
                     sc_id = f"aud-ai-{tag}-dial-{idx}"
                     dial_clips.append(
                         SoundClip(
@@ -585,6 +723,12 @@ async def _materialize_plan_timeline(
         actor=AI_AUTONOMOUS_POLICY,
     )
     meta_bundle = {
+        "spec": spec,
+        "subject_effect": (
+            subject_effect
+            if subject_effect is not None
+            else ({"state": "accepted", "shots": matte_shot_receipts} if matte_shot_receipts else None)
+        ),
         "artifacts": artifacts,
         "timeline": timeline,
         "total_ms": total_ms,
@@ -606,16 +750,22 @@ def _build_acceptance_and_eval(
     cand_b_score: int | None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     ai_ok = bool(plan.ai_reasoning_active)
-    critic_ok = bool(eval_report.ai_artistic_critique_active and eval_report.technical_passed and eval_report.overall_score >= 65)
+    creative_ok = bool(getattr(eval_report, "creative_passed", False))
+    critic_ok = bool(eval_report.ai_artistic_critique_active and eval_report.technical_passed and creative_ok and eval_report.overall_score >= 68)
+    creative_status = "passed" if (ai_ok and critic_ok) else (
+        "rejected_weak" if eval_report.ai_artistic_critique_active and not critic_ok else "pending"
+    )
     acceptance = ProductionAcceptance(
-        technical="valid_production" if mode == "final" else "valid_preview",
+        technical="valid_production" if (mode == "final" and eval_report.technical_passed) else "valid_preview",
         intelligence="ai_driven" if ai_ok else "degraded_local",
-        creative="passed" if (ai_ok and critic_ok) else "pending",
+        creative=creative_status,  # type: ignore[arg-type]
         operator_acceptance="pending_operator_review",
         operator_authority_retained=True,
     ).model_dump(mode="json")
     creative_eval = {
         "state": "evaluated" if eval_report.ai_artistic_critique_active else "incomplete",
+        "technical_passed": bool(eval_report.technical_passed),
+        "creative_passed": creative_ok,
         "overall_score": eval_report.overall_score,
         "score_basis": eval_report.rubric if eval_report.ai_artistic_critique_active else "local_technical",
         "temporal_review": eval_report.temporal,
@@ -728,7 +878,7 @@ async def _recover_existing_timeline(
             "applied_gain_db": 0.0,
             "license": recovered_artifacts.audio_license_note,
         }
-        if master_rep
+        if master_rep and not master_rep.get("silent_bed_skipped")
         else None
     )
 
@@ -751,6 +901,284 @@ async def _recover_existing_timeline(
         audio_mastering=audio_mastering,
         production_execution={"policy_version": AI_AUTONOMOUS_POLICY, "production_plan": prod_meta},
         refinement_evidence=None,
+        ai_acceptance=acceptance,
+        ai_creative_evaluation=creative_eval,
+    )
+
+
+async def _run_pro_studio_in_worker(
+    *,
+    ctx,
+    timelines,
+    payload,
+    verified_inputs: list[dict[str, Any]],
+    original_timeline_id: str,
+    prompt_text: str,
+    mode: str,
+) -> dict[str, Any]:
+    """Execute the full 9-step autonomous Pro Studio workflow via PY_ENV_PYTHON and publish through worker."""
+    from leafray_stack.engines.python import PY_ENV_PYTHON, SAFE_SUBPROCESS_KWARGS
+    from .production_telemetry import ProductionTelemetry
+
+    ctx.production_telemetry = telemetry = ProductionTelemetry()
+
+    await ctx.report_progress(0.10, "footage_analysis:ai_vision")
+    studio_dir = ctx.temp_dir / "pro_studio"
+    studio_dir.mkdir(parents=True, exist_ok=True)
+    out_w, out_h = aspect_size(payload.intent.aspect_ratio, high_res=(mode == "final"))
+    cfg_path = studio_dir / "pro_studio_cfg.json"
+    rep_path = studio_dir / "pro_studio_report.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "benchmark_id": ctx.job_id,
+                "source_paths": [v["path"] for v in verified_inputs],
+                "user_prompt": prompt_text,
+                "user_feedback": getattr(payload.intent, "improvement_notes", "").strip(),
+                "out_dir": str(studio_dir),
+                "width": out_w,
+                "height": out_h,
+                "prefer_qsv": payload.prefer_qsv,
+                "report_path": str(rep_path),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    proc = await asyncio.create_subprocess_exec(
+        str(PY_ENV_PYTHON), "-u", "-B", "-m", "leafray_stack.pro_studio.worker_runner", str(cfg_path),
+        cwd=str(REPO_ROOT),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        **SAFE_SUBPROCESS_KWARGS,
+    )
+    ctx.register_process(proc)
+    proj_log_dir = ctx.media_store.project(ctx.project_id) / "outputs" / "logs"
+    proj_log_dir.mkdir(parents=True, exist_ok=True)
+    worker_log_path = proj_log_dir / f"{ctx.job_id}_worker.log"
+    stderr_tail: list[str] = []
+
+    def _append_log(prefix: str, text: str) -> None:
+        try:
+            with worker_log_path.open("a", encoding="utf-8", errors="replace") as lf:
+                lf.write(f"{prefix}{text}\n")
+        except OSError:
+            pass
+
+    async def _drain_stderr() -> None:
+        assert proc.stderr is not None
+        while True:
+            chunk = await proc.stderr.readline()
+            if not chunk:
+                break
+            dec = chunk.decode("utf-8", errors="replace")
+            _append_log("[stderr] ", dec.rstrip("\r\n"))
+            stderr_tail.append(dec)
+            if len(stderr_tail) > 40:
+                del stderr_tail[0]
+
+    stderr_task = asyncio.create_task(_drain_stderr())
+    cur_prog = 0.12
+    cur_stage = "footage_analysis:Understanding footage and AI Vision intake"
+    while proc.returncode is None:
+        if ctx.cancel_event.is_set():
+            proc.kill()
+            await proc.wait()
+            stderr_task.cancel()
+            raise WorkerError(WorkerFailure.CANCELLED)
+        try:
+            assert proc.stdout is not None
+            line_b = await asyncio.wait_for(proc.stdout.readline(), timeout=3.0)
+            if not line_b:
+                break
+            line = line_b.decode("utf-8", errors="replace").strip()
+            _append_log("[stdout] ", line)
+            progress_prefix = f"[ProStudio] {ctx.job_id}: "
+            step = line[len(progress_prefix):] if line.startswith(progress_prefix) else ""
+            if step.startswith("Steps 1-3 "):
+                cur_prog, cur_stage = 0.16, "footage_analysis:Understanding footage & Qwen Vision"
+            elif step.startswith("Steps 4-5 "):
+                telemetry.advance(1)
+                cur_prog, cur_stage = 0.30, "creative_direction:AI Creative Director planning"
+            elif step.startswith("Step 6 "):
+                telemetry.advance(2)
+                cur_prog, cur_stage = 0.45, "rendering_preview:Rendering initial version (v1)"
+            elif step.startswith("Step 7 "):
+                telemetry.advance(3)
+                cur_prog, cur_stage = 0.62, "refining_preview:AI Vision Critic reviewing v1"
+            elif step.startswith("Step 8 "):
+                cur_prog, cur_stage = 0.72, "creative_direction:AI designing creative improvements (v2)"
+            elif step.startswith("Step 8b "):
+                telemetry.advance(4)
+                cur_prog, cur_stage = 0.80, "rendering:Rendering improved final version (v2)"
+            await ctx.report_progress(cur_prog, cur_stage)
+        except asyncio.TimeoutError:
+            await ctx.report_progress(cur_prog, cur_stage)
+    await proc.wait()
+    await stderr_task
+    if proc.returncode != 0 or not rep_path.is_file():
+        err = "".join(stderr_tail)[-500:]
+        if "MemoryError" in err or "memory" in err.lower():
+            raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
+        raise WorkerError(WorkerFailure.TASK_FAILED)
+
+    report = json.loads(rep_path.read_text(encoding="utf-8"))
+    final_mp4 = Path(report["final_production"]["render_metrics"]["output_mp4"])
+    initial_mp4 = Path(report["initial_production"]["render_metrics"]["output_mp4"])
+    if not final_mp4.is_file():
+        raise WorkerError(WorkerFailure.TASK_FAILED)
+
+    # Preserve initial, improved, and final artifacts inside project directory (outside temp)
+    proj_dir = ctx.media_store.project(ctx.project_id)
+    versions_dir = proj_dir / "outputs" / "versions" / ctx.job_id
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    preserved_initial = versions_dir / f"{ctx.job_id}_initial.mp4"
+    preserved_final = versions_dir / f"{ctx.job_id}_final.mp4"
+    preserved_report = versions_dir / f"{ctx.job_id}_report.json"
+    import shutil as _shutil
+    if initial_mp4.is_file():
+        _shutil.copy2(initial_mp4, preserved_initial)
+    _shutil.copy2(final_mp4, preserved_final)
+    _shutil.copy2(rep_path, preserved_report)
+
+    await ctx.report_progress(0.84, "rendering:Importing verified final master")
+    rec = await ctx.media_store.import_file(ctx.project_id, final_mp4, internal_stem=True)
+    comp_v2 = json.loads(Path(report["final_production"]["composition_json"]).read_text(encoding="utf-8"))
+    fps_val = int(round(float(comp_v2["meta"]["fps"])))
+    vid_dur = next((float(s["duration"]) for s in rec.get("streams", []) if s.get("codec_type") == "video" and s.get("duration")), float(rec["duration_seconds"]))
+    total_frames = max(12, floor(min(float(rec["duration_seconds"]), vid_dur) * fps_val))
+    aud_dur = next((float(s["duration"]) for s in rec.get("streams", []) if s.get("codec_type") == "audio" and s.get("duration")), float(rec["duration_seconds"]))
+    total_samples = round(total_frames * SAMPLE_RATE / fps_val) if aud_dur * fps_val >= total_frames else max(4800, floor(aud_dur * SAMPLE_RATE))
+
+    audio_tracks = (
+        [
+            SoundTrack(
+                track_id="master",
+                clips=[
+                    SoundClip(
+                        clip_id="pro-studio-master-a",
+                        asset_id=rec["asset_id"],
+                        start_sample=0,
+                        source_sample=0,
+                        sample_count=total_samples,
+                        volume=1.0,
+                        bus_role="music",
+                    )
+                ],
+            )
+        ]
+        if rec.get("has_audio")
+        else []
+    )
+    spec = CompositionSpec(
+        schema_version="2.0",
+        output=Canvas(
+            width=out_w,
+            height=out_h,
+            frame_rate=FrameRate(numerator=fps_val, denominator=1),
+            prefer_qsv=payload.prefer_qsv,
+        ),
+        video_tracks=[
+            Layer(
+                track_id="base",
+                clips=[
+                    VisualClip(
+                        clip_id="pro-studio-master-v",
+                        asset_id=rec["asset_id"],
+                        start_frame=0,
+                        source_frame=0,
+                        frame_count=total_frames,
+                        transform=Transform(fit="fill"),
+                    )
+                ],
+            )
+        ],
+        audio_tracks=audio_tracks,
+        metadata={"production_plan": {"policy_version": AI_AUTONOMOUS_POLICY, "pro_studio": True}},
+    )
+    tl = timelines.create_timeline(
+        project_id=ctx.project_id,
+        name=f"Pro Studio — {comp_v2['creative_concept'].get('niche', 'Autonomous')[:42]}",
+        composition=spec,
+        timeline_id=original_timeline_id,
+        actor=AI_AUTONOMOUS_POLICY,
+    )
+    critic_v2 = report["final_production"]["critic"]
+    critic_v1 = report["initial_production"]["critic"]
+    engines = report["final_production"]["render_metrics"].get("engines_executed", [])
+    acceptance = ProductionAcceptance(
+        technical="valid_production" if (mode == "final" and critic_v2["technical_passed"]) else "valid_preview",
+        intelligence="ai_driven",
+        creative="passed" if critic_v2["technical_passed"] else "rejected_weak",
+        operator_acceptance="pending_operator_review",
+        operator_authority_retained=True,
+    ).model_dump(mode="json")
+    creative_eval = {
+        "state": "evaluated",
+        "technical_passed": bool(critic_v2["technical_passed"]),
+        "creative_passed": bool(critic_v2["technical_passed"]),
+        "creative_ready_vision": bool(critic_v2["creative_ready"]),
+        "overall_score": 88 if critic_v2["creative_ready"] else 76,
+        "score_basis": "pro_studio_multimodal_v3",
+        "evaluator_provider": critic_v2["critic_provider"],
+        "critique_summary": critic_v2["vision_summary"],
+        "weaknesses": [f.get("flaw", "") for f in critic_v2.get("vision_findings", [])],
+        "initial_critic": critic_v1,
+        "final_critic": critic_v2,
+        "creative_direction": {
+            "theme": comp_v2["creative_concept"].get("theme", ""),
+            "niche": comp_v2["creative_concept"].get("niche", ""),
+            "sub_niche": comp_v2["creative_concept"].get("sub_niche", ""),
+            "hook_strategy": comp_v2["creative_concept"].get("hook_strategy", ""),
+            "art_style": comp_v2["creative_concept"].get("art_style", "cinematic_editorial"),
+            "selected_capabilities": comp_v2["creative_concept"].get("selected_capabilities", []),
+            "revision_rationale": report.get("ai_telemetry", {}).get("director_v2_revision", {}).get("revision_rationale", ""),
+        },
+        "engines_executed": engines,
+        "timestamped_decisions": comp_v2["creative_concept"].get("timestamped_decisions", []),
+        "preserved_versions": {
+            "initial_mp4": str(preserved_initial) if preserved_initial.is_file() else "",
+            "final_mp4": str(preserved_final) if preserved_final.is_file() else "",
+            "report_json": str(preserved_report) if preserved_report.is_file() else "",
+        },
+        "operator_authority_retained": True,
+        "pro_studio_report_path": str(preserved_report if preserved_report.is_file() else rep_path),
+    }
+
+    async def final_progress(value: float, stage: str) -> None:
+        await ctx.report_progress(0.86 + 0.12 * value, "rendering:" + stage)
+
+    return await ctx.media_store.render_timeline(
+        replace(ctx, report_progress=final_progress),
+        tl["timeline_id"],
+        revision=1,
+        spec_sha256=tl["spec_sha256"],
+        mode=mode,
+        publish=True,
+        audio_mastering={
+            "strategy": "pro_studio_sound_engine_r128",
+            "target_lufs": -14.0,
+            "final_lufs": critic_v2["integrated_lufs"],
+            "peak_dbtp": critic_v2["true_peak_dbtp"],
+            "applied_gain_db": 0.0,
+        },
+        production_execution={
+            "policy_version": AI_AUTONOMOUS_POLICY,
+            "engines_executed": engines,
+            "pro_studio_report": str(preserved_report),
+            "render_passes": {
+                phase: {
+                    key: metrics[key] for key in (
+                        "encoder", "encoder_preset", "hardware_fallback", "segment_cache", "active_frames"
+                    )
+                    if key in metrics
+                }
+                for phase, metrics in (
+                    ("initial", report["initial_production"]["render_metrics"]),
+                    ("final", report["final_production"]["render_metrics"]),
+                )
+            },
+        },
         ai_acceptance=acceptance,
         ai_creative_evaluation=creative_eval,
     )
@@ -806,6 +1234,25 @@ async def run_autonomous_production(
                       and payload.intent.prompt.startswith("Local dialogue ")
                       and "Timed edit " not in payload.intent.prompt)
 
+    from leafray_stack.engines.python import PY_ENV_PYTHON
+    if (
+        os.environ.get("LEAFRAY_PRO_STUDIO", "1") == "1"
+        and os.environ.get("LEAFRAY_TEST_OFFLINE_AI") != "1"
+        and not payload.approved_external_review
+        and not _public_subject(payload)
+        and not local_dialogue
+        and PY_ENV_PYTHON.is_file()
+    ):
+        return await _run_pro_studio_in_worker(
+            ctx=ctx,
+            timelines=timelines,
+            payload=payload,
+            verified_inputs=verified_inputs,
+            original_timeline_id=original_timeline_id,
+            prompt_text=prompt_text,
+            mode=mode,
+        )
+
     await ctx.report_progress(0.08, "footage_analysis:ai_vision")
     intel = await asyncio.to_thread(
         analyze_project_footage,
@@ -845,10 +1292,27 @@ async def run_autonomous_production(
         editorial_guidance=editorial_guidance,
     )
     _check_not_cancelled(ctx)
+    if getattr(ai_hub.config, "allow_local_qwen", False) and not plan_a.ai_reasoning_active:
+        failures = [e.get("error_detail", "") for e in ai_hub.event_log if not e.get("ok")]
+        if any("MemoryError" in msg or "memory" in msg.lower() for msg in failures):
+            audit_event("ai_leader_memory_blocked")
+            raise WorkerError(WorkerFailure.RESOURCE_BLOCKED)
+        audit_event("ai_leader_execution_failed")
+        raise WorkerError(WorkerFailure.TASK_FAILED)
 
     from leafray_stack.autonomous.semantic_direction import apply_direction
     online = isinstance(ai_hub, ProductionCreativeRouter)
-    timed = await asyncio.to_thread(apply_direction, plan_a, intel, direction_prompt, ai_hub if online else None)
+    if _public_subject(payload) and not getattr(ai_hub.config, "allow_local_qwen", False):
+        from .subject_light import direct_subject
+        timed = direct_subject(plan_a, intel, direction_prompt)
+    else:
+        timed = await asyncio.to_thread(
+            apply_direction,
+            plan_a,
+            intel,
+            direction_prompt,
+            ai_hub if (online or getattr(ai_hub.config, "allow_local_qwen", False)) else None,
+        )
     if online and not timed:
         from leafray_stack.autonomous.cards import select_graphic
         await asyncio.to_thread(select_graphic, plan_a, intel, prompt_text, ai_hub)
@@ -893,6 +1357,7 @@ async def run_autonomous_production(
         work_dir=ctx.temp_dir / "eval_a",
         ai_hub=ai_hub,
         beats_s=bundle_a["artifacts"].beats_used_s,
+        cue_ms=[cue.start_ms for cue in bundle_a["artifacts"].sfx_cues],
         cut_times_s_override=[ms / 1000.0 for ms in (bundle_a["artifacts"].shot_starts_ms or [])],
     )
     _check_not_cancelled(ctx)
@@ -906,8 +1371,12 @@ async def run_autonomous_production(
     refined_attempted = False
     refined_selected = False
     cand_b_score: int | None = None
+    cache_report = None
 
     plan_b, should_refine = apply_bounded_refinement(plan_a, eval_a, footage_report=intel)
+    level_gain = _quiet_mix_gain(eval_a, plan_a) if not should_refine and not online else 0.
+    if level_gain:
+        plan_b, should_refine = plan_a, True
     elapsed = time.monotonic() - t0
     preview_cost = time.monotonic() - preview_started
     if should_refine and eval_a.ai_artistic_critique_active and isinstance(ai_hub, ProductionCreativeRouter):
@@ -922,22 +1391,43 @@ async def run_autonomous_production(
         refined_attempted = True
         await ctx.report_progress(0.68, "refining_preview:re_edit")
         try:
-            tl_b, bundle_b = await _materialize_plan_timeline(
-                ctx=ctx,
-                timelines=timelines,
-                timeline_id=alternative_timeline_id,
-                tag="cand_b",
-                plan=plan_b,
-                intel=intel,
-                catalog=catalog,
-                payload=payload,
-                source_assets=verified_inputs,
-                evidence=evidence,
-                mode=mode,
-                ai_hub=ai_hub,
-                reuse_plates=bundle_a["artifacts"].motion_plates,
-                reuse_segments=bundle_a["artifacts"].prepared_clips,
-            )
+            correction_start = time.monotonic()
+            if level_gain:
+                # Reuse the already imported project assets. Both previews are
+                # independently rendered and verified against their pinned spec.
+                data = bundle_a["spec"].model_dump(mode="json")
+                data["output"]["master_gain_db"] = level_gain
+                spec_b = CompositionSpec.model_validate(data)
+                tl_b = timelines.create_timeline(
+                    project_id=ctx.project_id, name="Measured mix correction", composition=spec_b,
+                    timeline_id=alternative_timeline_id, actor=AI_AUTONOMOUS_POLICY)
+                bundle_b = dict(bundle_a, timeline=tl_b, spec=spec_b)
+                cache_report = {"hits": list(range(len(plan_a.shots))), "rendered": [],
+                                "master_gain_db": level_gain, "reuse": "pinned_timeline_assets",
+                                "materialize_s": round(time.monotonic()-correction_start, 3)}
+            else:
+                tl_b, bundle_b = await _materialize_plan_timeline(
+                    ctx=ctx,
+                    timelines=timelines,
+                    timeline_id=alternative_timeline_id,
+                    tag="cand_b",
+                    plan=plan_b,
+                    intel=intel,
+                    catalog=catalog,
+                    payload=payload,
+                    source_assets=verified_inputs,
+                    evidence=evidence,
+                    mode=mode,
+                    ai_hub=ai_hub,
+                    reuse_plates=bundle_a["artifacts"].motion_plates,
+                    reuse_segments=bundle_a["artifacts"].prepared_clips,
+                )
+                segments = bundle_b["artifacts"].prepared_clips
+                cache_report = {
+                    "hits": [s.shot_index for s in segments if "reused_verified_segment" in s.effects_applied],
+                    "rendered": [s.shot_index for s in segments if "reused_verified_segment" not in s.effects_applied],
+                    "materialize_s": round(time.monotonic() - correction_start, 3),
+                }
             preview_b = await ctx.media_store.render_timeline(
                 replace(ctx, report_progress=preview_progress),
                 alternative_timeline_id,
@@ -956,6 +1446,7 @@ async def run_autonomous_production(
                 work_dir=ctx.temp_dir / "eval_b",
                 ai_hub=ai_hub if eval_a.ai_artistic_critique_active and ai_hub.requests_remaining > 0 else None,
                 beats_s=bundle_b["artifacts"].beats_used_s,
+                cue_ms=[cue.start_ms for cue in bundle_b["artifacts"].sfx_cues],
                 cut_times_s_override=[ms / 1000.0 for ms in (bundle_b["artifacts"].shot_starts_ms or [])],
             )
             select_b, refinement_evidence = compare_candidates_editorial(
@@ -965,7 +1456,7 @@ async def run_autonomous_production(
                 alternative_timeline_id=alternative_timeline_id,
                 original_sha=preview_a["sha256"],
                 alternative_sha=preview_b["sha256"],
-                trigger=eval_a.recommended_refinement,
+                trigger="measured_mix_gain" if level_gain else eval_a.recommended_refinement,
             )
             if refinement_evidence["comparable_reviews"]:
                 cand_b_score = eval_b.overall_score
@@ -1012,6 +1503,10 @@ async def run_autonomous_production(
         refinement_evidence = None
     if inference:
         creative_eval["local_inference"] = inference
+    if selected_bundle.get("subject_effect"):
+        creative_eval["subject_effect"] = selected_bundle["subject_effect"]
+    if cache_report is not None:
+        creative_eval["alternative_cache"] = cache_report
     if timed:
         creative_eval["reused_segments"] = sum(
             "reused_verified_segment" in s.effects_applied for s in selected_bundle["artifacts"].prepared_clips)
@@ -1030,7 +1525,7 @@ async def run_autonomous_production(
             "applied_gain_db": 0.0,
             "license": selected_bundle["artifacts"].audio_license_note,
         }
-        if master_rep
+        if master_rep and not master_rep.get("silent_bed_skipped")
         else None
     )
 

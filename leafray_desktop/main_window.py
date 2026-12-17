@@ -55,7 +55,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, data_root: Path | None = None):
         super().__init__()
-        self.setWindowTitle("LeafRay")
+        self.setWindowTitle("LEAFRAY")
         self.resize(1360, 860)
         self.setMinimumSize(1024, 680)
         apply_windows_light_titlebar(self)
@@ -129,6 +129,7 @@ class MainWindow(QMainWindow):
         self._new_proj_btn.setIcon(svg_icon("plus", COLORS["ink_primary"], 14))
         self._new_proj_btn.setFixedSize(34, 34)
         self._new_proj_btn.setToolTip("New Project")
+        self._new_proj_btn.setAccessibleName("New Project")
         self._new_proj_btn.setStyleSheet("border-radius: 17px; padding: 0px;")
         self._new_proj_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._new_proj_btn.clicked.connect(self._open_new_project_dialog)
@@ -263,6 +264,7 @@ class MainWindow(QMainWindow):
         self._studio_view.retry_production_requested.connect(self._retry_last_production)
         self._studio_view.new_creation_requested.connect(self._coordinator.reset_to_idle)
         self._studio_view.export_artifact_requested.connect(self._export_artifact)
+        self._studio_view.request_improvements_requested.connect(self._request_creative_improvements)
         self._studio_view.prepare_delivery_requested.connect(self._prepare_delivery)
         self._studio_view.open_advanced_requested.connect(self._open_advanced_tab)
         self._studio_view.open_projects_requested.connect(lambda: self.navigate_to("projects"))
@@ -409,6 +411,12 @@ class MainWindow(QMainWindow):
     def _retry_last_production(self) -> None:
         intent = self._last_create_intent or self._studio_view.collect_intent()
         self._start_autonomous_production(intent, self._last_create_mode)
+
+    def _request_creative_improvements(self, notes: str) -> None:
+        intent = dict(self._last_create_intent or self._studio_view.collect_intent())
+        intent["improvement_notes"] = (notes or "Refine pacing, visual polish, and typography clarity.").strip()[:600]
+        self.show_toast("Starting AI-directed creative improvement pass...", "info")
+        self._start_autonomous_production(intent, "edit")
 
     # --- Startup & Project Lifecycle ---
 
@@ -717,10 +725,15 @@ class MainWindow(QMainWindow):
         )
 
     def _export_artifact(self, project_id: str, artifact_id: str, dest_path: str) -> None:
+        def _exported(res: dict[str, Any]) -> None:
+            exported = res["exported_path"]
+            self._studio_view.mark_exported_path(exported)
+            self.show_toast(f"Saved video to {exported}", "success")
+
         self._bridge.call_async(
             "artifact_export_copy",
             {"project_id": project_id, "artifact_id": artifact_id, "dest_path": dest_path},
-            lambda res: self.show_toast(f"Saved video to {res['exported_path']}", "success"),
+            _exported,
             lambda code, message: self.show_toast(
                 "Choose a new filename or output location." if code == "DENIED" else message, "error"
             ),

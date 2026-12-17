@@ -22,6 +22,9 @@ FONTS_DIR = STACK_ROOT / "engines" / "web" / "motion" / "editorial_callout" / "v
 SHADERS_DIR = STACK_ROOT / "engines" / "web" / "shaders"
 AUDIO_STRESS_DIR = Path(r"D:\LeafRayData\ag02\professional_stress_test\sources_extra\audio")
 AUDIO_CX01_DIR = Path(r"D:\LeafRayData\temp\cx01-camera-acceptance-20261209\sources")
+AUDIO_SCORES_DIR = Path(r"D:\LeafRayData\ag02\renders\scores")
+AUDIO_BM01_DIR = Path(r"D:\LeafRayData\production_evolution\benchmark_001\raw")
+AUDIO_BUNDLED_DIR = CREATIVE_ASSETS_ROOT / "audio"
 
 ALLOWLISTED_RESOURCE_HOSTS = frozenset({
     "commons.wikimedia.org",
@@ -86,7 +89,7 @@ _FONT_CATALOG_META: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "JetBrainsMono-Variable.ttf": ("JetBrains Mono", ("tech", "mono", "eyebrow", "telemetry", "minimal"), ("latin",)),
     "CormorantGaramond-SemiBold.ttf": ("Cormorant Garamond", ("fine-dining", "heritage", "serif", "luxury"), ("latin",)),
     "Syne-Variable.ttf": ("Syne", ("kinetic", "bold", "avant-garde", "motion"), ("latin",)),
-    "BarlowCondensed-SemiBold.ttf": ("Barlow Condensed", ("sports", "fitness", "punchy", "headline"), ("latin",)),
+    "BarlowCondensed-ExtraBoldItalic.ttf": ("Barlow Condensed", ("sports", "fitness", "punchy", "headline"), ("latin",)),
     "NotoSansDevanagari-Regular.ttf": ("Noto Sans Devanagari", ("hindi", "devanagari", "multilingual"), ("devanagari",)),
 }
 
@@ -162,6 +165,41 @@ class ResourceCatalog:
     def list_audio_beds(self) -> list[LicensedAudioResource]:
         candidates = [
             LicensedAudioResource(
+                resource_id="score_b_sports",
+                path=AUDIO_SCORES_DIR / "score_b_sports.wav",
+                kind="music",
+                mood_tags=("sports", "fitness", "athletic", "workout", "kettlebell", "power", "energetic", "kinetic", "punch", "dynamic"),
+                license="CC0-1.0 (LeafRay procedural studio score)",
+            ),
+            LicensedAudioResource(
+                resource_id="score_a_luxury",
+                path=AUDIO_SCORES_DIR / "score_a_luxury.wav",
+                kind="music",
+                mood_tags=("luxury", "editorial", "warm", "watch", "studio", "craft", "refined"),
+                license="CC0-1.0 (LeafRay procedural studio score)",
+            ),
+            LicensedAudioResource(
+                resource_id="score_c_kinetic_type",
+                path=AUDIO_SCORES_DIR / "score_c_kinetic_type.wav",
+                kind="music",
+                mood_tags=("kinetic", "typography", "tech", "fast", "brisk", "sharp", "product"),
+                license="CC0-1.0 (LeafRay procedural studio score)",
+            ),
+            LicensedAudioResource(
+                resource_id="score_d_restaurant",
+                path=AUDIO_SCORES_DIR / "score_d_restaurant.wav",
+                kind="music",
+                mood_tags=("restaurant", "cafe", "coffee", "food", "culinary", "espresso", "organic"),
+                license="CC0-1.0 (LeafRay procedural studio score)",
+            ),
+            LicensedAudioResource(
+                resource_id="score_e_documentary",
+                path=AUDIO_SCORES_DIR / "score_e_documentary.wav",
+                kind="music",
+                mood_tags=("documentary", "story", "dialogue", "interview", "calm", "narrative", "reflection"),
+                license="CC0-1.0 (LeafRay procedural studio score)",
+            ),
+            LicensedAudioResource(
                 resource_id="music_warm_sunset_acoustic",
                 path=AUDIO_STRESS_DIR / "warm_sunset_music_48k.wav",
                 kind="music",
@@ -170,7 +208,21 @@ class ResourceCatalog:
                 attribution_note="Music: Warm Sunset (CC BY 4.0)",
             ),
             LicensedAudioResource(
+                resource_id="ambience_warm_room_pad",
+                path=AUDIO_BUNDLED_DIR / "warm_ambient_600s.wav",
+                kind="ambience",
+                mood_tags=("warm", "ambient", "soft", "pad", "documentary", "editorial", "calm"),
+                license="CC0-1.0 (LeafRay bundled audio)",
+            ),
+            LicensedAudioResource(
                 resource_id="ambience_cafe_room_tone",
+                path=AUDIO_BM01_DIR / "cafe-room-tone.wav",
+                kind="ambience",
+                mood_tags=("cafe", "room", "ambient", "minimal", "quiet", "coffee"),
+                license="CC0 / Public Domain (verified benchmark_001)",
+            ),
+            LicensedAudioResource(
+                resource_id="ambience_cafe_room_tone_legacy",
                 path=AUDIO_CX01_DIR / "cafe-room-tone.wav",
                 kind="ambience",
                 mood_tags=("cafe", "room", "ambient", "minimal", "quiet", "coffee"),
@@ -206,6 +258,7 @@ class ResourceCatalog:
         mood_tags: list[str],
         prefer_music: bool = True,
         exclude_paths: set[str] | None = None,
+        preferred_id: str = "",
     ) -> LicensedAudioResource | None:
         avail = self.list_audio_beds()
         excluded = {str(Path(p).resolve()) for p in (exclude_paths or set())}
@@ -214,6 +267,10 @@ class ResourceCatalog:
             pool = avail
         if not pool:
             return None
+        if preferred_id:
+            for item in pool:
+                if item.resource_id == preferred_id:
+                    return item
         kw = {tok.lower().strip() for raw in mood_keywords_norm(mood_tags) for tok in raw.split()}
 
         def score(item: LicensedAudioResource) -> tuple[int, int]:
