@@ -335,7 +335,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   .end-card {
     width: 100%; height: 100%;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: radial-gradient(circle at 50% 44%, #24170e, #060505 74%);
+    background: radial-gradient(circle at 50% 46%, rgba(8, 7, 7, 0.46) 0%, rgba(6, 5, 5, 0.56) 58%, rgba(4, 4, 5, 0.65) 100%);
   }
   .end-monogram {
     width: 96px; height: 96px; border: 1.5px solid ${pal.accent};
@@ -992,7 +992,10 @@ window.__setFrame = function(frameIdx, t) {
       const env = ease.clamp(local / 0.5) * ease.clamp((dur - local) / 0.5);
       gl.useProgram(glProg);
       gl.uniform1f(uTimeLoc, t);
-      gl.uniform1f(uOpLoc, env * (activeShader.content?.intensity ?? 0.65));
+      const glIntensity = activeShader.type === 'end_card'
+        ? Math.min(0.28, activeShader.content?.intensity ?? 0.28)
+        : (activeShader.content?.intensity ?? 0.65);
+      gl.uniform1f(uOpLoc, env * glIntensity);
       gl.uniform3fv(uColLoc, accentRgb);
       gl.uniform1f(uRingsLoc, activeShader.content?.show_rings ? 1.0 : 0.0);
       gl.uniform1f(uModeLoc, activeShader.content?.style === 'kinetic_grid' ? 1.0 : 0.0);
@@ -1042,7 +1045,9 @@ window.__setFrame = function(frameIdx, t) {
     }
     const local = t - start;
     const dur = Math.max(0.05, end - start);
-    const inP = layer.type === 'end_card' ? ease.clamp(local / 0.30) : activeEaseFn(ease.clamp(local / 0.65));
+    const inP = layer.type === 'end_card'
+      ? ease.clamp(local / 0.28)
+      : (layer.type === 'monumental_behind' ? activeEaseFn(ease.clamp(local / 0.45)) : activeEaseFn(ease.clamp(local / 0.65)));
     const outP = layer.type === 'end_card' ? 1.0 : ease.clamp((dur - local) / 0.45);
     const alpha = Math.min(inP, outP);
     el.style.opacity = String(alpha);
@@ -1086,8 +1091,15 @@ window.__setFrame = function(frameIdx, t) {
     } else if (layer.type === 'monumental_behind') {
       _stateKey += '|mb:' + layer.id + ':' + frameIdx;
       const txt = el.querySelector('.monumental-text');
-      txt.style.transform = \`translateY(\${(1 - inP) * 60}px) scale(\${0.94 + 0.06 * inP + (local/dur)*0.03})\`;
-      txt.style.letterSpacing = (0.06 + (local / dur) * 0.05) + 'em';
+      const sub = el.querySelector('.monumental-sub');
+      const exitEase = 1.0 - outP;
+      txt.style.transform = \`translateY(\${((1 - inP) * 52 - exitEase * 26).toFixed(1)}px) scale(\${(0.94 + 0.06 * inP + (local / dur) * 0.025 - exitEase * 0.03).toFixed(4)})\`;
+      txt.style.letterSpacing = (0.06 + (local / dur) * 0.045) + 'em';
+      if (sub) {
+        const subIn = ease.clamp((local - 0.16) / 0.34);
+        sub.style.opacity = String(subIn * outP);
+        sub.style.transform = \`translateY(\${((1 - subIn) * 14).toFixed(1)}px)\`;
+      }
 
     } else if (layer.type === 'subject_callout') {
       _stateKey += '|sc:' + layer.id + ':' + frameIdx;
@@ -1234,11 +1246,11 @@ window.__setFrame = function(frameIdx, t) {
       const rule = el.querySelector('.end-rule');
       const brand = el.querySelector('.end-brand');
       const tag = el.querySelector('.end-tag');
-      const rp = ease.outExpo(ease.clamp((local - 0.18) / 0.85));
+      const rp = ease.outExpo(ease.clamp((local - 0.08) / 0.55));
       rule.style.width = Math.round(420 * rp) + 'px';
-      brand.style.letterSpacing = (0.14 + 0.09 * rp) + 'em';
-      brand.style.transform = \`scale(\${0.94 + 0.06 * rp})\`;
-      tag.style.opacity = String(ease.clamp((local - 0.35) / 0.6));
+      brand.style.letterSpacing = (0.14 + 0.08 * rp) + 'em';
+      brand.style.transform = \`scale(\${0.95 + 0.05 * rp})\`;
+      tag.style.opacity = String(ease.clamp((local - 0.18) / 0.40));
     } else if (layer.type === 'vector_math_diagram') {
       _stateKey += '|vm:' + layer.id + ':' + frameIdx;
       const drawP = activeEaseFn(ease.clamp((local - 0.1) / Math.max(0.6, dur * 0.55)));

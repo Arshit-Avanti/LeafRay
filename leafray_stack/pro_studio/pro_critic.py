@@ -21,6 +21,294 @@ from typing import Any, Optional
 
 from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg, resolve_ffprobe
 from .creative_knowledge import lint_composition_craft
+from .narrative_editor import count_causal_stage_regressions
+
+PRIMARY_TITLE_TYPES = frozenset({"kinetic_title", "monumental_behind", "end_card"})
+GLOBAL_NON_SHOT_BOUND_TYPES = frozenset({
+    "caption_track", "threejs_shader", "art_style_overlay", "ground_telemetry",
+    "webgl_fluid", "quarks_vfx", "spark_splat",
+})
+
+
+def _parse_hex_rgb(hex_color: str) -> tuple[float, float, float] | None:
+    s = str(hex_color or "").strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(ch * 2 for ch in s)
+    if len(s) != 6:
+        return None
+    try:
+        return int(s[0:2], 16) / 255.0, int(s[2:4], 16) / 255.0, int(s[4:6], 16) / 255.0
+    except ValueError:
+        return None
+
+
+def wcag_relative_luminance(hex_color: str) -> float:
+    """WCAG 2.1 relative luminance for an sRGB #RRGGBB hex string."""
+    rgb = _parse_hex_rgb(hex_color)
+    if rgb is None:
+        return 0.0
+
+    def _lin(c: float) -> float:
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (_lin(v) for v in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def wcag_contrast_ratio(fg_hex: str, bg_hex: str) -> float:
+    """WCAG 2.1 contrast ratio in [1.0, 21.0] between two hex colors."""
+    l1 = wcag_relative_luminance(fg_hex)
+    l2 = wcag_relative_luminance(bg_hex)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def check_wcag_aa_contrast(
+    comp: dict[str, Any],
+    bp: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Enforce WCAG AA contrast: >= 4.5:1 for small text and >= 3.0:1 for large text."""
+    issues: list[dict[str, Any]] = []
+    pal = (comp.get("design_system") or {}).get("palette") or {}
+    if not pal and bp:
+        pal = bp.get("palette") or {}
+
+    bg_primary = str(pal.get("surface") or pal.get("primary") or "#0c0a09")
+    ink = str(pal.get("ink") or "#f7f2ea")
+    accent = str(pal.get("accent") or "#d9a45b")
+
+    if _parse_hex_rgb(ink) and _parse_hex_rgb(bg_primary):
+        cr_ink = wcag_contrast_ratio(ink, bg_primary)
+        if cr_ink < 4.5:
+            issues.append({
+                "check": "wcag_aa_small_text_contrast",
+                "time_s": 0.0,
+                "severity": "fail",
+                "detail": f"Palette ink {ink} on {bg_primary} contrast {cr_ink:.2f}:1 < 4.5:1 WCAG AA.",
+            })
+
+    if _parse_hex_rgb(accent) and _parse_hex_rgb(bg_primary):
+        cr_acc = wcag_contrast_ratio(accent, bg_primary)
+        if cr_acc < 3.0:
+            issues.append({
+                "check": "wcag_aa_large_text_contrast",
+                "time_s": 0.0,
+                "severity": "fail",
+                "detail": f"Palette accent {accent} on {bg_primary} contrast {cr_acc:.2f}:1 < 3.0:1 WCAG AA.",
+            })
+
+    # Also validate raw blueprint palette if supplied before compiler normalization
+    if bp and isinstance(bp.get("palette"), dict):
+        bpal = bp["palette"]
+        b_bg = str(bpal.get("primary") or bg_primary)
+        b_ink = str(bpal.get("ink") or "")
+        b_acc = str(bpal.get("accent") or "")
+        if _parse_hex_rgb(b_ink) and _parse_hex_rgb(b_bg):
+            cr_bi = wcag_contrast_ratio(b_ink, b_bg)
+            if cr_bi < 4.5:
+                issues.append({
+                    "check": "wcag_aa_blueprint_ink_contrast",
+                    "time_s": 0.0,
+                    "severity": "fail",
+                    "detail": f"Blueprint ink {b_ink} on {b_bg} contrast {cr_bi:.2f}:1 < 4.5:1 WCAG AA.",
+                })
+        if _parse_hex_rgb(b_acc) and _parse_hex_rgb(b_bg):
+            cr_ba = wcag_contrast_ratio(b_acc, b_bg)
+            if cr_ba < 3.0:
+                issues.append({
+                    "check": "wcag_aa_blueprint_accent_contrast",
+                    "time_s": 0.0,
+                    "severity": "fail",
+                    "detail": f"Blueprint accent {b_acc} on {b_bg} contrast {cr_ba:.2f}:1 < 3.0:1 WCAG AA.",
+                })
+
+    for lyr in (comp.get("motion_graphics") or {}).get("layers", []):
+        content = lyr.get("content") or {}
+        fg = content.get("color") or content.get("text_color")
+        bg = content.get("bg_color") or bg_primary
+        if fg and _parse_hex_rgb(str(fg)) and _parse_hex_rgb(str(bg)):
+            font_sz = float(content.get("font_size", 18 if lyr.get("type") != "monumental_behind" else 220))
+            is_large = font_sz >= 24.0
+            min_cr = 3.0 if is_large else 4.5
+            cr = wcag_contrast_ratio(str(fg), str(bg))
+            if cr < min_cr:
+                issues.append({
+                    "check": "wcag_aa_layer_contrast",
+                    "time_s": round(float(lyr.get("start_s", 0.0)), 2),
+                    "severity": "fail",
+                    "detail": f"Layer '{lyr.get('id')}' contrast {cr:.2f}:1 < {min_cr:.1f}:1 ({'large' if is_large else 'small'} text).",
+                })
+    return issues
+
+
+def check_primary_title_overlaps(comp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Fail if any two primary titles overlap in time."""
+    issues: list[dict[str, Any]] = []
+    layers = (comp.get("motion_graphics") or {}).get("layers", [])
+    primaries = [l for l in layers if l.get("type") in PRIMARY_TITLE_TYPES]
+    for i in range(len(primaries)):
+        for j in range(i + 1, len(primaries)):
+            a, b = primaries[i], primaries[j]
+            ov = min(float(a["end_s"]), float(b["end_s"])) - max(float(a["start_s"]), float(b["start_s"]))
+            if ov > 0.05:
+                issues.append({
+                    "check": "primary_title_overlap",
+                    "time_s": round(max(float(a["start_s"]), float(b["start_s"])), 2),
+                    "severity": "fail",
+                    "detail": f"Primary titles '{a['id']}' and '{b['id']}' overlap by {ov:.2f}s.",
+                })
+    return issues
+
+
+def _find_owning_shot(layer: dict[str, Any], shots: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not shots:
+        return None
+    l_s = float(layer.get("start_s", 0.0))
+    l_e = float(layer.get("end_s", 0.0))
+    best_sh = None
+    best_ov = -1.0
+    for sh in shots:
+        sh_s = float(sh["timeline_start_s"])
+        sh_e = float(sh["timeline_end_s"])
+        ov = min(l_e, sh_e) - max(l_s, sh_s)
+        if ov > best_ov:
+            best_ov = ov
+            best_sh = sh
+    if best_ov > 0.0:
+        return best_sh
+    return min(shots, key=lambda sh: abs(float(sh["timeline_start_s"]) - l_s))
+
+
+def check_overlay_shot_bounds(comp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Fail if any non-bridge overlay bleeds past its owning shot's out-point."""
+    issues: list[dict[str, Any]] = []
+    shots = (comp.get("timeline") or {}).get("shots", [])
+    layers = (comp.get("motion_graphics") or {}).get("layers", [])
+    if not shots:
+        return issues
+
+    for lyr in layers:
+        ltype = str(lyr.get("type") or "")
+        if ltype in GLOBAL_NON_SHOT_BOUND_TYPES:
+            continue
+        content = lyr.get("content") or {}
+        if lyr.get("is_transition_bridge") or content.get("transition_bridge"):
+            continue
+        owner = _find_owning_shot(lyr, shots)
+        if owner is None:
+            continue
+        l_e = float(lyr.get("end_s", 0.0))
+        sh_e = float(owner["timeline_end_s"])
+        if l_e > sh_e + 1e-3:
+            issues.append({
+                "check": "overlay_bleeds_past_shot_out",
+                "time_s": round(sh_e, 2),
+                "severity": "fail",
+                "detail": f"Overlay '{lyr.get('id')}' ends at {l_e:.3f}s past owning shot '{owner.get('id')}' out-point {sh_e:.3f}s.",
+            })
+    return issues
+
+
+def check_causal_stage_order(
+    comp: dict[str, Any],
+    analyses: list[Any] | None = None,
+    user_prompt: str = "",
+) -> list[dict[str, Any]]:
+    """Fail if shots regress out of deterministic causal stage order (prep -> process -> reveal)."""
+    shots = (comp.get("timeline") or {}).get("shots", [])
+    lookup: dict[str, str] = {}
+    for a in (analyses or []):
+        path = getattr(a, "path", None) if not isinstance(a, dict) else a.get("path")
+        alias = getattr(a, "alias", None) if not isinstance(a, dict) else a.get("alias")
+        vs = getattr(a, "vision_summary", "") if not isinstance(a, dict) else a.get("vision_summary", "")
+        if path:
+            lookup[str(path)] = str(vs or "")
+        if alias:
+            lookup[str(alias)] = str(vs or "")
+
+    regs = count_causal_stage_regressions(shots, lookup, user_prompt=user_prompt)
+    if regs > 0:
+        return [{
+            "check": "causal_stage_regression",
+            "time_s": 0.0,
+            "severity": "fail",
+            "detail": f"Timeline contains {regs} causal stage order inversion(s) (reveal before prep/process).",
+        }]
+    return []
+
+
+def validate_revision_candidate(
+    initial_comp: dict[str, Any],
+    revised_comp: dict[str, Any],
+    *,
+    initial_bp: dict[str, Any] | None = None,
+    revised_bp: dict[str, Any] | None = None,
+    analyses: list[Any] | None = None,
+    user_prompt: str = "",
+) -> dict[str, Any]:
+    """Hard deterministic Critic Veto before accepting a Qwen Vision revised blueprint/composition."""
+    title_issues = check_primary_title_overlaps(revised_comp)
+    bleed_issues = check_overlay_shot_bounds(revised_comp)
+    contrast_issues = check_wcag_aa_contrast(revised_comp, bp=revised_bp)
+    causal_rev = check_causal_stage_order(revised_comp, analyses=analyses, user_prompt=user_prompt)
+    causal_init = check_causal_stage_order(initial_comp, analyses=analyses, user_prompt=user_prompt)
+
+    causal_regressed = bool(causal_rev) and (len(causal_rev) >= len(causal_init))
+    hard_issues = title_issues + bleed_issues + contrast_issues + (causal_rev if causal_regressed else [])
+    reasons = [it["detail"] for it in hard_issues]
+    return {
+        "accepted": len(hard_issues) == 0,
+        "rejected": len(hard_issues) > 0,
+        "reasons": reasons,
+        "checks": {
+            "primary_title_overlaps": title_issues,
+            "overlay_shot_bleeds": bleed_issues,
+            "wcag_aa_contrast": contrast_issues,
+            "causal_stage_order": causal_rev,
+        },
+    }
+
+
+def _score_critic_report(rep: CriticReport | None) -> tuple[int, int, int, float]:
+    """Higher tuple is better: (technical_passed, -fail_count, -warning_count, -flicker)."""
+    if rep is None:
+        return (1, 0, 0, 0.0)
+    fails = sum(1 for x in rep.objective_issues if x.get("severity") == "fail")
+    warns = sum(1 for x in rep.objective_issues if x.get("severity") != "fail")
+    return (1 if rep.technical_passed else 0, -fails, -warns, -float(rep.temporal_flicker_p90))
+
+
+def select_better_candidate(
+    initial_comp: dict[str, Any],
+    revised_comp: dict[str, Any],
+    *,
+    critic_v1: CriticReport | None = None,
+    critic_v2: CriticReport | None = None,
+    initial_bp: dict[str, Any] | None = None,
+    revised_bp: dict[str, Any] | None = None,
+    analyses: list[Any] | None = None,
+    user_prompt: str = "",
+) -> tuple[str, dict[str, Any]]:
+    """Retain the better candidate between initial and revised productions."""
+    veto = validate_revision_candidate(
+        initial_comp,
+        revised_comp,
+        initial_bp=initial_bp,
+        revised_bp=revised_bp,
+        analyses=analyses,
+        user_prompt=user_prompt,
+    )
+    if veto["rejected"]:
+        return "initial", veto
+
+    if critic_v1 is not None and critic_v2 is not None:
+        if _score_critic_report(critic_v2) < _score_critic_report(critic_v1):
+            veto["accepted"] = False
+            veto["rejected"] = True
+            veto["reasons"].append("Revised render scored lower on objective technical/craft metrics than initial render.")
+            return "initial", veto
+
+    return "revised", veto
 
 
 @dataclass
@@ -192,6 +480,9 @@ def _check_layer_overlaps(comp: dict[str, Any]) -> list[dict[str, Any]]:
                 "severity": "fail",
                 "detail": f"Shot '{sh['id']}' is {dur:.2f}s (<0.7s minimum).",
             })
+    issues.extend(check_primary_title_overlaps(comp))
+    issues.extend(check_overlay_shot_bounds(comp))
+    issues.extend(check_wcag_aa_contrast(comp))
     return issues
 
 

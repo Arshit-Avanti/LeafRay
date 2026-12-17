@@ -112,7 +112,7 @@
               "speed_profile": {
                 "type": "object",
                 "properties": {
-                  "mode": { "type": "string", "enum": ["constant", "ramp_slow_center", "ramp_punch_in", "ease_decel"] },
+                  "mode": { "type": "string", "enum": ["constant", "ramp_slow_center", "ramp_punch_in", "ease_decel", "ramp_action_effort"] },
                   "min_speed": { "type": "number" },
                   "max_speed": { "type": "number" }
                 }
