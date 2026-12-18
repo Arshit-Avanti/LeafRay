@@ -140,6 +140,15 @@ def erode_text_occlusion_mask(fg_mask: np.ndarray, erode_px: int = 2) -> np.ndar
     return cv2.erode(text_vis, kernel, iterations=px)
 
 
+def tighten_birefnet_alpha(alpha: np.ndarray, previous: Optional[np.ndarray] = None) -> np.ndarray:
+    """Make confident foreground opaque, close small holes, then smooth temporal edges."""
+    alpha = np.clip((alpha - 0.20) / 0.45, 0.0, 1.0)
+    alpha = cv2.morphologyEx(alpha, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    if previous is not None and previous.shape == alpha.shape:
+        alpha = 0.75 * alpha + 0.25 * previous
+    return alpha
+
+
 class OnnxMatteProvider:
     """Optional local ONNX matte provider (e.g. RVM / BiRefNet-lite) gated by 16 GiB RAM guard.
 
@@ -158,6 +167,10 @@ class OnnxMatteProvider:
         self.provider_name = "mediapipe_guided_filter"
         self._input_name = ""
         self._rec: list[np.ndarray] = []
+        self._previous_alpha: Optional[np.ndarray] = None
+        self._previous_gray: Optional[np.ndarray] = None
+        self._frames_since_inference = 0
+        self._remap_grid: Optional[tuple[np.ndarray, np.ndarray]] = None
         if self.model_path is None or not self.model_path.is_file():
             return
         if os.environ.get("LEAFRAY_ONNX_MATTE_AUTHORIZED", "1") != "1":
@@ -185,16 +198,44 @@ class OnnxMatteProvider:
     def is_available(self) -> bool:
         return self.session is not None
 
+    def _propagate_alpha(self, gray: np.ndarray, height: int, width: int) -> Optional[np.ndarray]:
+        if self._previous_gray is None or self._previous_alpha is None or self._previous_alpha.shape != (height, width):
+            return None
+        # Estimate backwards flow from the current frame to the previous matte.
+        flow = cv2.calcOpticalFlowFarneback(gray, self._previous_gray, None, 0.5, 2, 15, 2, 5, 1.1, 0)
+        small_h, small_w = gray.shape
+        flow = cv2.resize(flow, (width, height), interpolation=cv2.INTER_LINEAR)
+        if self._remap_grid is None or self._remap_grid[0].shape != (height, width):
+            self._remap_grid = np.meshgrid(np.arange(width, dtype=np.float32), np.arange(height, dtype=np.float32))
+        grid_x, grid_y = self._remap_grid
+        return cv2.remap(self._previous_alpha, grid_x + flow[..., 0] * (width / small_w),
+                         grid_y + flow[..., 1] * (height / small_h), cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_CONSTANT)
+
     def get_mask(self, bgr_u8: np.ndarray) -> Optional[np.ndarray]:
         if self.session is None:
             return None
         h, w = bgr_u8.shape[:2]
+        birefnet = "birefnet" in self.model_path.name.lower()
+        propagated = None
+        gray = None
+        if birefnet:
+            gray = cv2.resize(cv2.cvtColor(bgr_u8, cv2.COLOR_BGR2GRAY), (192, 192), interpolation=cv2.INTER_AREA)
+            if self._previous_gray is not None and float(cv2.absdiff(gray, self._previous_gray).mean()) < 30.0:
+                propagated = self._propagate_alpha(gray, h, w)
+            # A 1024px CPU inference is expensive. Re-anchor at most six frames apart;
+            # use motion-aligned alpha between keyframes and re-infer on scene changes.
+            if propagated is not None and self._frames_since_inference < 5:
+                self._frames_since_inference += 1
+                self._previous_gray = gray
+                self._previous_alpha = propagated
+                return propagated
         inp = self.session.get_inputs()[0]
         shape = inp.shape
         th = int(shape[2]) if len(shape) >= 4 and isinstance(shape[2], int) and shape[2] > 0 else 512
         tw = int(shape[3]) if len(shape) >= 4 and isinstance(shape[3], int) and shape[3] > 0 else 512
         rgb = cv2.cvtColor(cv2.resize(bgr_u8, (tw, th), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        if "birefnet" in self.model_path.name.lower():
+        if birefnet:
             mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
             std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
             rgb = (rgb - mean) / std
@@ -208,10 +249,19 @@ class OnnxMatteProvider:
         alpha = np.clip(alpha, 0.0, 1.0)
         if alpha.shape[:2] != (h, w):
             alpha = cv2.resize(alpha, (w, h), interpolation=cv2.INTER_LINEAR)
-        return refine_matte_guided_filter(alpha, bgr_u8, radius=5, eps=1e-3)
+        alpha = refine_matte_guided_filter(alpha, bgr_u8, radius=5, eps=1e-3)
+        if birefnet:
+            alpha = tighten_birefnet_alpha(alpha, propagated)
+            self._previous_alpha = alpha.copy()
+            self._previous_gray = gray
+            self._frames_since_inference = 0
+        return alpha
 
     def reset_temporal(self) -> None:
         self._rec.clear()
+        self._previous_alpha = None
+        self._previous_gray = None
+        self._frames_since_inference = 0
 
     def close(self) -> None:
         import gc

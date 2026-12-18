@@ -121,10 +121,14 @@ def _validate_with_jsonschema(comp_abs: Path) -> None:
 
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     comp = json.loads(comp_abs.read_text(encoding="utf-8"))
+    from .editorial_graphics import normalize_design_fonts
+    normalize_design_fonts(comp)
     jsonschema.validate(instance=comp, schema=schema)
 
 
 def validate_composition(comp: dict[str, Any]) -> None:
+    from .editorial_graphics import normalize_design_fonts
+    normalize_design_fonts(comp)
     for req in ("meta", "creative_concept", "design_system", "timeline", "color_grading", "audio_design"):
         if req not in comp:
             raise ValueError(f"Missing required composition section: {req}")
@@ -358,6 +362,50 @@ def apply_camera_transform(
     return out
 
 
+def car_speed_segments(duration: float, source_fps: float) -> list[tuple[float, float, float]]:
+    """Return source intervals with playback rates that preserve the shot duration."""
+    fast, fast_time, slow = (2.0, 0.45, 0.60) if source_fps >= 48 else (1.8, 0.35, 0.80)
+    slow_time = fast_time * (fast - 1.0) / (1.0 - slow)
+    if duration < fast_time + slow_time + 0.15:
+        return [(0.0, duration, 1.0)]
+    fast_end = fast * fast_time
+    slow_end = fast_end + slow * slow_time
+    return [(0.0, fast_end, fast), (fast_end, slow_end, slow), (slow_end, duration, 1.0)]
+
+
+def _prepare_car_retime(shot, temp_dir, base_dir):
+    profile = shot.get("speed_profile", {})
+    if profile.get("mode") != "car_piecewise":
+        return
+    start = float(shot["source_in_s"])
+    duration = float(shot["source_out_s"]) - start
+    fps = float(profile.get("source_fps") or 30.0)
+    pieces = car_speed_segments(duration, fps)
+    if len(pieces) == 1:
+        return
+    source = _resolve_path(shot["source_path"], base_dir)
+    keep_audio = bool(shot.get("audio_offset", {}).get("keep_source_audio"))
+    graph = [f"[0:v]fps={fps:g},split={len(pieces)}" + "".join(f"[vs{i}]" for i in range(len(pieces)))]
+    if keep_audio:
+        graph.append(f"[0:a]asplit={len(pieces)}" + "".join(f"[as{i}]" for i in range(len(pieces))))
+    for i, (lo, hi, rate) in enumerate(pieces):
+        graph.append(f"[vs{i}]trim=start={lo:.6f}:end={hi:.6f},setpts=(PTS-STARTPTS)/{rate:g},fps={fps:g}[v{i}]")
+        if keep_audio:
+            graph.append(f"[as{i}]atrim=start={lo:.6f}:end={hi:.6f},asetpts=PTS-STARTPTS,atempo={rate:g}[a{i}]")
+    labels = "".join(f"[v{i}]" + (f"[a{i}]" if keep_audio else "") for i in range(len(pieces)))
+    graph.append(labels + f"concat=n={len(pieces)}:v=1:a={int(keep_audio)}[vout]" + ("[aout]" if keep_audio else ""))
+    proxy = temp_dir / f"{shot['id']}_retime.mp4"
+    cmd = [resolve_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.6f}",
+           "-t", f"{duration:.6f}", "-i", str(source), "-filter_complex_threads", "2",
+           "-filter_complex", ";".join(graph), "-map", "[vout]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "15"]
+    if keep_audio:
+        cmd += ["-map", "[aout]", "-c:a", "aac", "-ar", "48000"]
+    subprocess.run([*cmd, str(proxy)], check=True, **SAFE_SUBPROCESS_KWARGS)
+    shot.update(source_path=str(proxy), source_in_s=0.0, source_out_s=duration, speed_profile={"mode": "constant"})
+    if keep_audio:
+        shot["audio_offset"].update(j_cut_lead_s=0.0, l_cut_trail_s=0.0)
+
+
 def _extract_shot_audio(source_path: str, src_in: float, src_out: float, out_wav: str,
                         base_dir: Optional[Path] = None, *, fade_in: float = 0, fade_out: float = 0) -> str:
     dur = max(0.05, src_out - src_in)
@@ -505,11 +553,20 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
     shots = comp["timeline"]["shots"]
     grader = CinematicGrader({**comp["color_grading"], "film_grain": 0}, repo_root=REPO_ROOT)
     matte = None
+    preview_matte_provider = "none"
     segmentation = (comp.get("vfx_compositing") or {}).get("segmentation") or {}
     if any(layer["type"] == "monumental_behind" for layer in layers) and segmentation.get("model_path"):
         model = _resolve_path(segmentation["model_path"], base_dir)
         if model.is_file():
-            matte = SubjectSegmenter(str(model), threshold=float(segmentation.get("threshold", 0.5)))
+            if comp["meta"].get("visual_archetype") == "car_spatial_vfx":
+                matte, preview_matte_provider = create_matte_segmenter(
+                    str(model), onnx_model_path=segmentation.get("onnx_model_path"),
+                    threshold=float(segmentation.get("threshold", 0.5)),
+                    temporal_alpha=float(segmentation.get("temporal_alpha", 0.75)),
+                )
+            else:
+                matte = SubjectSegmenter(str(model), threshold=float(segmentation.get("threshold", 0.5)))
+                preview_matte_provider = "mediapipe_guided_filter"
             resources.callback(matte.close)
 
     def read_at(time_s, *, graded=True):
@@ -573,6 +630,7 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
                         masks.append(m_f32 > 0.5)
             stab = evaluate_matte_stability(matte_scores, min_confidence=0.62, min_temporal_iou=0.78)
             stable = bool(stab["stable"]) and len(masks) == 3
+            result["matte_provider"] = preview_matte_provider
             result["matte_stable"] = stable
             result["matte_confidence"] = stab["matte_confidence"]
             result["matte_temporal_iou"] = stab["matte_temporal_iou"]
@@ -594,7 +652,7 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
                                                   surface_dark=tokens["surface_dark"])
                 fb_content = {
                     "align": "right" if "right" in zone else "left",
-                    "lines": [str(content.get("text") or "FOCUS").upper()],
+                    "lines": [str(content.get("text") or "").upper()],
                     "subtitle": str(content.get("subtext") or ""),
                     "accent_line": 0,
                     "font_size": 76 if portrait else 92,
@@ -656,7 +714,7 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
                 accent = tokens["accent"] if wcag_contrast_ratio(tokens["accent"], tokens["surface_dark"]) >= 4.5 else ink_lifted
                 is_footage_hold = kind == "end_card" and (tokens.get("endCard") or {}).get("plateMode") == "footage_hold"
                 contrast.update(ink=ink_lifted, accent=accent, scrim=tokens["surface_dark"],
-                                scrim_alpha=0 if is_footage_hold else 1,
+                                scrim_alpha=0,
                                 ratio=round(wcag_contrast_ratio(ink_lifted, tokens["surface_dark"]), 4),
                                 mode="footage_hold" if is_footage_hold else "pill")
                 content = {**content, "editorial_box": rect, "local_contrast": contrast}
@@ -734,26 +792,36 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             if not source.is_relative_to(Path(r"D:\LeafRayData").resolve()) or not source.is_file():
                 raise ValueError("Meme asset must be a local LeafRayData file")
     shots = comp["timeline"]["shots"]
+    for shot in shots:
+        _prepare_car_retime(shot, tmp_dir, base_dir)
     vfx_cfg = comp.get("vfx_compositing", {})
     vfx_enabled = bool(vfx_cfg.get("enabled", False))
     comp.setdefault("motion_graphics", {"engine": "chromium_gsap_three", "layers": []})
     graphics_enabled = comp.get("motion_graphics", {}).get("engine", "chromium_gsap_three") != "none"
     mg_layers = comp.get("motion_graphics", {}).get("layers", []) if graphics_enabled else []
+    car_mode = meta.get("visual_archetype") == "car_spatial_vfx"
     if meta.get("template_id"):
         prohibited = [l["type"] for l in mg_layers
-                      if not template_allows_overlay(meta["template_id"], l["type"], meta["production_type"])]
+                      if not template_allows_overlay(meta["template_id"], l["type"], meta["production_type"])
+                      and not (car_mode and l["type"] == "subject_callout" and (l.get("content") or {}).get("track_mode") == "object")]
         if prohibited:
             raise ValueError(f"Template prohibits overlay types: {prohibited}")
         if not template_allows_overlay(meta["template_id"], "ground_telemetry", meta["production_type"]):
             if any((shot.get("body_fx") or {}).get("primary") == "joint_callout_leader" for shot in shots):
                 raise ValueError("Template prohibits joint telemetry")
-    required_closing = (
+    from .editorial_graphics import sanitize_overlay_layers, sanitize_overlay_text
+    mg_layers = sanitize_overlay_layers(mg_layers)
+    if choices.end_card_mode == "off":
+        mg_layers = [layer for layer in mg_layers if layer["type"] != "end_card"]
+    required_closing = (not car_mode and choices.end_card_mode != "off" and bool(sanitize_overlay_text(comp["creative_concept"].get("brand_or_subject"))) and (
         meta["production_type"] == "commercial" or meta.get("template_id") in
         ("commercial-ads", "restaurant-food", "personal-branding")
-    )
+    ))
     if required_closing:
         graphics_enabled = True
         mg_layers = ensure_closing_card(mg_layers, comp["creative_concept"], duration_s, fps)
+        required_closing = bool(mg_layers and mg_layers[-1]["type"] == "end_card")
+    comp["motion_graphics"]["layers"] = mg_layers
     design = comp.get("design_system", {})
     if meme_inserts:
         design = {**design, "meme_inserts": [insert.to_dict() for insert in meme_inserts]}
@@ -782,7 +850,8 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         issues = editorial_overlay_issues(comp)
         if issues:
             raise ValueError("Pro Studio copy/overlay gate: " + "; ".join(issue["detail"] for issue in issues))
-        mg_layers, diagnostics = _prepare_editorial_overlays(comp, mg_layers, src_cache, base_dir, resources, bar_height)
+        with ExitStack() as preview_resources:
+            mg_layers, diagnostics = _prepare_editorial_overlays(comp, mg_layers, src_cache, base_dir, preview_resources, bar_height)
         comp["motion_graphics"]["layers"] = mg_layers
         lint_report = lint_scene(comp, design["tokens"], mutate=True)
         mg_layers = comp["motion_graphics"]["layers"]
@@ -1166,6 +1235,8 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
 
     effective_grade = dict(comp["color_grading"])
     if post_filtergraph:
+        if effective_grade.get("preset") == "car_night_cinema" and "blend=all_mode=screen" in post_filtergraph:
+            effective_grade["preset"] = "cinematic"
         effective_grade["film_grain"] = 0.0
         effective_grade["vignette_strength"] = 0.0
     grader = CinematicGrader(effective_grade, repo_root=REPO_ROOT)
@@ -1788,6 +1859,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
 
     master_wav = str(tmp_dir / "master_audio.wav")
     audio_config = dict(comp["audio_design"])
+    audio_config.update(template_id=meta.get("template_id", ""), production_type=meta.get("production_type", ""))
     if "creative_choices" in comp or audio_events:
         audio_config["creative_choices"] = choices.to_dict()
         audio_config["audio_events"] = [event.to_dict() for event in audio_events]
@@ -1805,7 +1877,9 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 raise ValueError("Custom music must be a local LeafRayData file")
         if choices.sfx_pack == "off":
             audio_config["sfx_cues"] = []
-    render_master_audio(audio_config, duration_s, dialogue_tracks, master_wav)
+    audio_mix_report = {}
+    render_master_audio(audio_config, duration_s, dialogue_tracks, master_wav, mix_report=audio_mix_report)
+    (tmp_dir / "audio_mix_report.json").write_text(json.dumps(audio_mix_report, indent=2), encoding="utf-8")
     engines_executed.append("sound_engine_r128")
 
     # 6. Final mux (H.264 + AAC 192kbps + faststart)
@@ -1870,6 +1944,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         "vfx_body_report": str(vfx_report_path),
         "rendered_pixel_checks": pixel_checks,
         "closing_output_check": closing_output_check,
+        "audio_mix": audio_mix_report,
         "composition": str(comp_abs),
         "output_mp4": str(out_mp4),
         "resolution": f"{w}x{h}",

@@ -18,6 +18,8 @@ class CreativeChoices:
     music_bed_mode: Literal["auto_cc0", "off", "custom"] = "auto_cc0"
     custom_music_path: Optional[str] = None
     allow_non_commercial_memes: bool = False
+    original_audio_pct: Optional[int] = None
+    end_card_mode: Literal["auto", "off", "on"] = "auto"
 
     def __post_init__(self):
         for name, hint in get_type_hints(type(self)).items():
@@ -30,6 +32,8 @@ class CreativeChoices:
             raise ValueError("Invalid custom_music_path")
         if self.music_bed_mode == "custom" and not self.custom_music_path:
             raise ValueError("Custom music requires a path")
+        if self.original_audio_pct is not None and (type(self.original_audio_pct) is not int or not 0 <= self.original_audio_pct <= 100):
+            raise ValueError("Invalid original_audio_pct")
         if type(self.allow_non_commercial_memes) is not bool:
             raise ValueError("Invalid allow_non_commercial_memes")
 

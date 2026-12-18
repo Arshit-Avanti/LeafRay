@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -52,7 +53,7 @@ from .creative_knowledge import (
     summarize_capabilities_for_director,
 )
 from .creative_contracts import CreativeChoices
-from .editorial_graphics import template_allows_overlay, ensure_closing_card, copy_glossary, design_tokens, enforce_copy, ground_chapter_copy, lint_scene, schedule_kinetic_layers, validate_copy
+from .editorial_graphics import template_allows_overlay, ensure_closing_card, copy_glossary, design_tokens, enforce_copy, ground_chapter_copy, lint_scene, schedule_kinetic_layers, validate_copy, sanitize_overlay_text
 from .grader import compute_shot_lab_correction, select_sequence_wb_anchor
 from .math_motion import build_parametric_svg_spec
 from .narrative_editor import (
@@ -322,7 +323,7 @@ def _research_niche_guidance(user_prompt: str, analyses: list[SourceAnalysis]) -
     data = json.loads(niche_file.read_text(encoding="utf-8"))
     hay = (user_prompt + " " + " ".join(a.vision_summary + " " + a.transcript_text for a in analyses)).lower()
     domain_hints = {
-        "food & culinary": ("coffee", "espresso", "latte", "crema", "barista", "roast", "cafe", "recipe", "pastry", "culinary"),
+        "food & culinary": ("food", "drink", "beverage", "roast", "cafe", "recipe", "pastry", "culinary"),
         "restaurants": ("restaurant", "dining", "kitchen", "chef", "cafe", "bistro"),
         "fitness": ("kettlebell", "squat", "workout", "gym", "lift", "barbell", "training"),
         "sports": ("athlete", "sports", "sprint", "match", "vfx", "lockout"),
@@ -344,7 +345,7 @@ def _research_niche_guidance(user_prompt: str, analyses: list[SourceAnalysis]) -
         if score > 0:
             matched.append((score, n))
     matched.sort(key=lambda x: x[0], reverse=True)
-    picked = matched[0][1] if matched else (data.get("niches") or [{}])[0]
+    picked = matched[0][1] if matched else {}
     return {
         "niche": picked.get("niche"),
         "sub_niches": picked.get("sub_niches", []),
@@ -367,12 +368,8 @@ def _blueprint_schema(
     compact: bool = True,
 ) -> dict[str, Any]:
     lut_enum = available_luts + ["none"] if available_luts else ["none"]
-    sfx_enum = (
-        ["none", "sub_impact", "riser", "whoosh", "espresso_steam", "espresso_pour", "punch_snap", "soft_chime", "ui_tick", "thud", "airy", "puff", "hiss"]
-        if is_coffee
-        else ["none", "sub_impact", "riser", "whoosh", "punch_snap", "soft_chime", "ui_tick", "thud", "motor", "airy", "bang", "puff", "rumble", "beep", "rattle", "hiss"]
-    )
-    sfx_enum = list(dict.fromkeys(sfx_enum))
+    sfx_enum = ["none", "sub_impact", "riser", "whoosh", "punch_snap", "soft_chime", "ui_tick",
+                "thud", "motor", "airy", "bang", "puff", "rumble", "beep", "rattle", "hiss", "steam", "liquid_pour"]
 
     grade_props: dict[str, Any] = {
         "preset": {"type": "string", "maxLength": 28},
@@ -709,7 +706,7 @@ def _request_valid_beat_sheet(prompt, beat_schema, aliases, schema, *, fallback,
     return fallback(), {"beat_sheet_fallback": True, "beat_sheet_retry_count": 1, "beat_sheet_error": error[:400]}
 
 
-def _scout_beat_sheet(clips, ranked, guidance, *, has_dialogue, has_human, is_coffee):
+def _scout_beat_sheet(clips, ranked, guidance, *, has_dialogue, has_human, is_coffee=False):
     """Build the same compiler contract from ranked, bounded source windows."""
     shots = []
     for clip in clips[:5]:
@@ -730,8 +727,8 @@ def _scout_beat_sheet(clips, ranked, guidance, *, has_dialogue, has_human, is_co
         raise ValueError("Director requires usable video footage")
     shots[0]["role"], shots[-1]["role"] = "prep", "reveal"
     duration = sum(max(1.2, shot["source_out_s"] - shot["source_in_s"]) for shot in shots)
-    title = "ESPRESSO" if is_coffee else "SEQUENCE"
-    label = ground_chapter_copy(title, vision_summary=clips[0].vision_summary, role="prep", shot_idx=0)
+    title = str(guidance.get("project_title") or "").strip()
+    label = sanitize_overlay_text(title) or ""
     graphics = [
         {"type": "kinetic_title", "start_s": 0.0, "end_s": min(2.2, duration / 2),
          "zone": "top_left", "kicker": "", "headline": label[:32], "subtext": "", "metric": ""},
@@ -741,11 +738,11 @@ def _scout_beat_sheet(clips, ranked, guidance, *, has_dialogue, has_human, is_co
     bpm = next((c.beat_grid.get("bpm") for c in clips if c.beat_grid and c.beat_grid.get("bpm")), 100)
     return {"production_type": "dialogue_short" if has_dialogue else "vfx_cinematic" if has_human else "commercial",
             "brand_or_subject": title, "theme": str(guidance.get("niche") or "Editorial sequence")[:44],
-            "tagline": "", "monogram": title[:2], "art_style": "swiss_minimalist_coffee" if is_coffee else "cinematic_editorial",
+            "tagline": "", "monogram": title[:2], "art_style": "cinematic_editorial",
             "motion_ease": "softLand", "selected_capabilities": ["gsap_seek_safe_timeline", "cinetic_film_grammar"],
             "palette": {"primary": "#0c0a09", "secondary": "#241914", "accent": "#e0a964"},
             "color_grade": {"preset": "cinematic", "exposure_ev": 0.0, "contrast": 1.1, "saturation": 1.02,
-                            "temperature": 0.08 if is_coffee else 0, "halation_strength": 0.08, "lut_filename": "none"},
+                            "temperature": 0, "halation_strength": 0.08, "lut_filename": "none"},
             "audio": {"music_style": "minimal_ambient", "bpm": max(70, min(150, float(bpm))), "music_gain_db": -14},
             "shots": shots, "graphics": graphics}
 
@@ -840,7 +837,7 @@ def _clean_metric(val: str, fallback: str) -> str:
 
 
 def _clean_copy(val: str) -> str:
-    return str(val or "").strip().replace("_", " ")
+    return sanitize_overlay_text(str(val or "").strip().replace("_", " ")) or ""
 
 
 _FITNESS_ACTION_RE = re.compile(
@@ -1229,6 +1226,7 @@ def _ground_chapter_copy(
     owner_shot: dict[str, Any] | None,
     by_path: dict[str, Any],
     shot_idx: int = 0,
+    brief: str = "",
 ) -> str:
     """Ground in-shot chapter labels in the actual visual action of the owning shot."""
     if owner_shot is None:
@@ -1236,7 +1234,51 @@ def _ground_chapter_copy(
     src = by_path.get(owner_shot.get("source_path", ""))
     vis = str(getattr(src, "vision_summary", "") or "")
     role = str(owner_shot.get("role") or "")
-    return ground_chapter_copy(label, vision_summary=vis, role=role, shot_idx=shot_idx)
+    return ground_chapter_copy(label, vision_summary=vis, role=role, shot_idx=shot_idx, brief=brief)
+
+
+def _car_pacing_shots(blueprint, sources, beat_grid=None):
+    """Lay five narrative beats across continuous source footage without repeating windows."""
+    if not sources:
+        return blueprint["shots"]
+    by_alias = {source.alias: source for source in sources}
+    order = list(dict.fromkeys([shot["clip"] for shot in blueprint["shots"] if shot["clip"] in by_alias] + list(by_alias)))
+    available = sum(by_alias[alias].duration_s for alias in order)
+    total = min(15.0, available)
+    # Keep the selected clips in narrative order and share the duration budget
+    # proportionally, so a long hero take does not crowd out all detail shots.
+    limits = {alias: by_alias[alias].duration_s * total / max(available, 0.01) for alias in order}
+    if total < 8.0:
+        return blueprint["shots"]
+    blueprint_roles = ("hook", "reveal", "beat_drop", "dynamic_pass", "outro")
+    fractions = (0.15, 0.30, 0.10, 0.35, 0.10)
+    grid = beat_grid or next((source.beat_grid for source in sources if source.beat_grid), {})
+    downbeats = list(grid.get("downbeats") or (grid.get("beats") or [])[::4])
+    target_drop = total * 0.45
+    nearest = min(downbeats, key=lambda beat: abs(float(beat) - target_drop), default=target_drop)
+    shift = (float(nearest) - target_drop) / total
+    if abs(shift) <= 0.08:
+        fractions = (0.15, 0.30 + shift, 0.10, 0.35 - shift, 0.10)
+    shot_rows = []
+    clip_idx = 0
+    source_cursor = 0.0
+    for role, fraction in zip(blueprint_roles, fractions):
+        remaining = total * fraction
+        while remaining > 0.01 and clip_idx < len(order):
+            source = by_alias[order[clip_idx]]
+            limit = limits[source.alias]
+            span = min(remaining, limit - source_cursor)
+            if span >= 0.8:
+                shot_rows.append({"clip": source.alias, "role": role, "source_in_s": source_cursor,
+                                  "source_out_s": source_cursor + span, "speed_mode": "constant",
+                                  "zoom_end": 1.0, "track_mode": "none", "transition_in": "cut",
+                                  "audio_mode": "bed_only", "sfx_at_start": "none"})
+            remaining -= span
+            source_cursor += span
+            if source_cursor >= limit - 0.01:
+                source_cursor = 0.0
+                clip_idx += 1
+    return shot_rows or blueprint["shots"]
 
 
 def _compile_blueprint_to_composition(
@@ -1256,10 +1298,53 @@ def _compile_blueprint_to_composition(
     creative_choices: dict[str, Any] | CreativeChoices | None = None,
     visual_archetype: str = "auto",
 ) -> dict[str, Any]:
+    visual_context = " ".join(str(source.vision_summary or "") + " " + " ".join(map(str, source.vision_subjects or []))
+                              for source in analyses if source.kind == "video")
+    if user_prompt.strip() and visual_context.strip():
+        bp = json.loads(json.dumps(bp))
+        for key in ("brand_or_subject", "tagline"):
+            bp[key] = ground_chapter_copy(bp.get(key, ""), vision_summary=visual_context, brief=user_prompt)
+        for graphic in bp["graphics"]:
+            if graphic.get("type") in ("kinetic_title", "monumental_behind", "chapter_badge", "subject_callout", "end_card"):
+                for key in ("headline", "kicker", "subtext"):
+                    graphic[key] = ground_chapter_copy(graphic.get(key, ""), vision_summary=visual_context, brief=user_prompt)
+    car_mode = visual_archetype == "car_spatial_vfx"
+    choices_for_audio = creative_choices if isinstance(creative_choices, CreativeChoices) else CreativeChoices(**(creative_choices or {}))
+    if car_mode:
+        bp = json.loads(json.dumps(bp))
+        bp["vfx"].update(enable_segmentation=True, enable_ground_plane=False, enable_pose_tracking=False,
+                         volumetric_shafts=0.0, atmospheric_particles=0.0)
+        bp["letterbox_ratio"] = 1.78
+        bp["color_grade"].update(preset="cinematic", temperature=-0.10, contrast=1.15,
+                                 saturation=0.98, halation_strength=0.0, film_grain=0.03)
+        # The raw action preset ends on footage unless a brand or call to action is explicitly requested.
+        card_requested = choices_for_audio.end_card_mode == "on" or (
+            choices_for_audio.end_card_mode == "auto" and bool(re.search(r"\b(?:brand|CTA|end card|call to action)\b", user_prompt, re.I)))
+        if not card_requested:
+            bp["graphics"] = [g for g in bp["graphics"] if g.get("type") != "end_card"]
+        elif not any(g.get("type") == "end_card" for g in bp["graphics"]):
+            bp["graphics"].append({"type": "end_card", "start_s": 0, "end_s": 2, "zone": "center", "kicker": "", "headline": "", "subtext": "", "metric": ""})
+        title = sanitize_overlay_text(bp.get("brand_or_subject"))
+        if title and not any(g.get("type") == "monumental_behind" for g in bp["graphics"]):
+            duration = sum(float(sh["source_out_s"]) - float(sh["source_in_s"]) for sh in bp["shots"])
+            bp["graphics"].append({"type": "monumental_behind", "start_s": duration * 0.15,
+                                   "end_s": duration * 0.45, "zone": "center", "kicker": "",
+                                   "headline": title, "subtext": "", "metric": ""})
     by_alias = {a.alias: a for a in analyses if a.kind == "video"}
     video_clips = list(by_alias.values())
     by_path = {a.path: a for a in video_clips}
     audio_assets = [a for a in analyses if a.kind == "audio"]
+    if car_mode:
+        bp["shots"] = _car_pacing_shots(bp, video_clips, next((asset.beat_grid for asset in audio_assets if asset.beat_grid), None))
+        anchor_source = next((src for src in video_clips if src.pivot_source == "object" and len(src.pivot_track) >= 3), None)
+        bp["vfx"]["enable_object_tracking"] = bool(anchor_source and any(g.get("type") == "subject_callout" for g in bp["graphics"]))
+        if bp["vfx"]["enable_object_tracking"]:
+            anchor = anchor_source.pivot_track[0]
+            bp["vfx"].update(obj_init_x=float(anchor.get("x", .5)), obj_init_y=float(anchor.get("y", .5)))
+        else:
+            bp["graphics"] = [g for g in bp["graphics"] if g.get("type") != "subject_callout"]
+    if choices_for_audio.end_card_mode == "off":
+        bp = {**bp, "graphics": [g for g in bp["graphics"] if g.get("type") != "end_card"]}
     ranked = _shortlist_moments(analyses, user_prompt, width, height, template_id)
     is_dialogue = bp["production_type"] == "dialogue_short"
 
@@ -1364,7 +1449,7 @@ def _compile_blueprint_to_composition(
         cursor_s = tl_end
 
     # Upgrade 1a: Enforce deterministic causal story ordering across all non-dialogue timelines
-    if not is_dialogue and len(shots_out) >= 2:
+    if not car_mode and not is_dialogue and len(shots_out) >= 2:
         clip_stage_lookup = {a.path: a.vision_summary for a in video_clips}
         shots_out, causal_reordered = enforce_causal_shot_order(
             shots_out, clip_stage_lookup, user_prompt=user_prompt, max_cold_open_s=1.2
@@ -1373,7 +1458,7 @@ def _compile_blueprint_to_composition(
             cursor_s = _recompute_shot_timeline(shots_out)
 
     # Commercial craft pacing & clip-coverage guard (3+ clips): prevent sluggish 12s uncut dumps or skipped macro clips
-    if not is_dialogue and bp["production_type"] == "commercial" and len(video_clips) >= 3:
+    if not car_mode and not is_dialogue and bp["production_type"] == "commercial" and len(video_clips) >= 3:
         used_paths = {s["source_path"] for s in shots_out}
         missing_clips = [a for a in video_clips if a.path not in used_paths]
         for miss in missing_clips:
@@ -1499,7 +1584,7 @@ def _compile_blueprint_to_composition(
         total_dur = round(max(2.5, cursor_s), 3)
 
     # Upgrade 1a: Enforce deterministic causal story ordering across all non-dialogue timelines
-    if not is_dialogue and len(shots_out) >= 2:
+    if not car_mode and not is_dialogue and len(shots_out) >= 2:
         clip_stage_lookup = {a.path: a.vision_summary for a in video_clips}
         shots_out, causal_reordered = enforce_causal_shot_order(
             shots_out, clip_stage_lookup, user_prompt=user_prompt, max_cold_open_s=1.2
@@ -1511,7 +1596,7 @@ def _compile_blueprint_to_composition(
     edge_trimmed = False
     for sh in shots_out:
         s_src = by_path.get(sh["source_path"])
-        if s_src and (ranked.get(s_src.alias) or s_src.transcript_words):
+        if car_mode or (s_src and (ranked.get(s_src.alias) or s_src.transcript_words)):
             continue
         new_in, new_out, trim_meta = trim_blurry_shot_edges(
             sh["source_path"],
@@ -1530,11 +1615,11 @@ def _compile_blueprint_to_composition(
         total_dur = _recompute_shot_timeline(shots_out)
 
     # Apply scored windows after legacy rough-cut pacing and before overlays/captions.
-    selection = _apply_moment_selection(shots_out, video_clips, ranked, user_prompt, is_dialogue)
+    selection = [] if car_mode else _apply_moment_selection(shots_out, video_clips, ranked, user_prompt, is_dialogue)
     if any(row.get("adjusted") for row in selection):
         total_dur = _recompute_shot_timeline(shots_out)
 
-    if not is_dialogue and bp["production_type"] == "commercial" and len(shots_out) >= 3:
+    if not car_mode and not is_dialogue and bp["production_type"] == "commercial" and len(shots_out) >= 3:
         first = shots_out[0]
         if not first.get("audio_offset", {}).get("keep_source_audio"):
             first["source_out_s"] = min(first["source_out_s"], first["source_in_s"] + 1.75)
@@ -1542,7 +1627,7 @@ def _compile_blueprint_to_composition(
 
     # Upgrade 2: Dynamic camera motion & J/L audio overlap discipline for shots > 3.5s
     prompt_and_vis = " ".join([user_prompt, str(bp.get("niche") or ""), *(a.vision_summary for a in video_clips)])
-    is_fitness_action = (bp["production_type"] == "vfx_cinematic") or bool(_FITNESS_ACTION_RE.search(prompt_and_vis))
+    is_fitness_action = not car_mode and ((bp["production_type"] == "vfx_cinematic") or bool(_FITNESS_ACTION_RE.search(prompt_and_vis)))
     emph_tokens = {str(w).strip(".,!?").lower() for w in (bp.get("caption_emphasis_words") or []) if str(w).strip()}
     for idx, sh in enumerate(shots_out):
         tl_dur = float(sh["timeline_end_s"]) - float(sh["timeline_start_s"])
@@ -1625,12 +1710,15 @@ def _compile_blueprint_to_composition(
         production_type=bp["production_type"],
         beat_grid=merged_beat_grid,
     )
+    if car_mode:
+        for shot in shots_out:
+            shot["transition_in"] = {"type": "cut", "duration_s": 0.0}
     for idx_s in range(1, len(shots_out)):
         if (shots_out[idx_s].get("camera") or {}).get("move_type") == "scale_through_cut":
             shots_out[idx_s - 1].setdefault("camera", {})["scale_through_exit"] = True
             shots_out[idx_s].setdefault("camera", {})["scale_through_enter"] = True
     total_dur = _recompute_shot_timeline(shots_out)
-    if beat_timestamps and not is_dialogue:
+    if beat_timestamps and not is_dialogue and not car_mode:
         shots_out, _ = snap_cuts_to_transients(
             shots_out, beat_timestamps, max_snap_s=0.18, min_shot_dur_s=0.8,
             clip_durations={a.path: a.duration_s for a in video_clips},
@@ -1720,7 +1808,7 @@ def _compile_blueprint_to_composition(
 
         # Restrained body FX (max 1 primary + 1 atmospheric per shot)
         has_human = bool(s_src and s_src.human_fraction >= 0.25) or bool(vfx_cfg.get("enable_segmentation")) or bool(vfx_cfg.get("enable_pose_tracking"))
-        if has_human and (bp["production_type"] == "vfx_cinematic" or is_fitness_action):
+        if not car_mode and has_human and (bp["production_type"] == "vfx_cinematic" or is_fitness_action):
             if any(k in role_l for k in ("climax", "lockout", "peak")):
                 cand_primary = "ghost_motion_trail" if float(peak_win.get("peak_velocity", 0.0)) > 0.45 else "key_light_rim_wrap"
             elif any(k in role_l for k in ("drive", "process", "squat")):
@@ -1825,12 +1913,12 @@ def _compile_blueprint_to_composition(
             else:
                 content["bottom_px"] = 120
         elif gtype == "monumental_behind":
-            txt = _clean_copy(g["headline"] or "MOMENTUM").upper()
+            txt = _clean_copy(g["headline"]).upper()
             content = {
                 "text": txt,
                 "subtext": _clean_copy(g["subtext"] or g["kicker"]),
-                "font_size": 280 if len(txt) <= 10 else 220,
-                "bottom_pad_px": 250,
+                "font_size": min(280, max(48, int(width * (768/1080 if height > width else 0.86) / max(1, len(txt) * 0.74)))),
+                "bottom_pad_px": round(height * 672/1920) if height > width else 250,
             }
         elif gtype == "subject_callout":
             owner = _find_best_owning_shot(g_start, g_end, shots_out)
@@ -1855,7 +1943,7 @@ def _compile_blueprint_to_composition(
             anchor = ch_tok.get("anchor", "bottom-left")
             zone = "bottom_left" if "bottom" in anchor else ("top_left" if "left" in zone else "top_right")
             grounded_label = _ground_chapter_copy(
-                _clean_copy(g["headline"] or g["kicker"]), owner, by_path, owner_idx,
+                _clean_copy(g["headline"] or g["kicker"]), owner, by_path, owner_idx, user_prompt,
             )
             content = {
                 "align": anchor,
@@ -1957,11 +2045,13 @@ def _compile_blueprint_to_composition(
             "z_layer": z_layer,
             "content": {**content, "preferred_zone": zone},
         })
-        timestamped_decisions.append({
-            "time_s": round(g_start, 2),
-            "decision": f"Graphic '{gtype}' ({g['headline'] or g['kicker']})",
-            "why": g.get("why") or f"{zone} emphasis for '{g['headline'] or g['kicker']}'",
-        })
+        graphic_copy = _clean_copy(g.get("headline") or g.get("kicker"))
+        if graphic_copy:
+            timestamped_decisions.append({
+                "time_s": round(g_start, 2),
+                "decision": f"Graphic '{gtype}' ({graphic_copy})",
+                "why": _clean_copy(g.get("why")) or f"{zone} emphasis for '{graphic_copy}'",
+            })
 
     if re.search(r"\bchapter[ _-]+badge\b", user_prompt, re.IGNORECASE) and not any(
         layer["type"] == "chapter_badge" for layer in layers_out
@@ -1974,7 +2064,7 @@ def _compile_blueprint_to_composition(
             owner_idx = shots_out.index(owner) if owner in shots_out else 0
             ch_tok = tokens.get("inShotChapter") or {}
             opening.update(type="chapter_badge", content={
-                "label": _ground_chapter_copy(raw_lbl, owner, by_path, owner_idx),
+                "label": _ground_chapter_copy(raw_lbl, owner, by_path, owner_idx, user_prompt),
                 "code": "01",
                 "preferred_zone": "bottom_left" if "bottom" in str(ch_tok.get("anchor", "bottom-left")) else content.get("preferred_zone", "bottom_left"),
                 "align": ch_tok.get("anchor", "bottom-left"),
@@ -2004,7 +2094,7 @@ def _compile_blueprint_to_composition(
         })
 
     # Ensure commercial / brand edits always land with a crisp closing end_card
-    if not any(l.get("type") == "end_card" for l in layers_out) and (
+    if not car_mode and choices_for_audio.end_card_mode != "off" and not any(l.get("type") == "end_card" for l in layers_out) and (
         bp["production_type"] == "commercial" or template_id in ("commercial-ads", "restaurant-food", "personal-branding")
     ):
         ec_len = 1.50
@@ -2016,7 +2106,7 @@ def _compile_blueprint_to_composition(
             "end_s": round(total_dur, 3),
             "z_layer": "foreground_overlay",
             "content": {
-                "brand": _clean_copy(bp.get("brand_or_subject") or "LEAFRAY"),
+                "brand": _clean_copy(bp.get("brand_or_subject") or ""),
                 "tagline": _clean_copy(bp.get("tagline") or ""),
                 "intensity": 0.85,
                 "show_rings": False,
@@ -2078,6 +2168,12 @@ def _compile_blueprint_to_composition(
         "lut_intensity": float(cg.get("lut_intensity", 0.42)) if lut_file else 0.0,
     }
 
+    pct = choices_for_audio.original_audio_pct
+    if pct is not None:
+        for shot in shots_out:
+            src = by_path.get(shot["source_path"])
+            shot["audio_offset"]["keep_source_audio"] = bool(pct and src and src.has_audio)
+            shot["audio_offset"]["source_audio_gain_db"] = 40.0 * math.log10(pct / 100.0) if pct else -120.0
     # Build audio config
     au = bp["audio"]
     raw_bpm = float(au["bpm"])
@@ -2087,7 +2183,7 @@ def _compile_blueprint_to_composition(
     root_hz = float(au.get("root_hz", 110.0))
 
     # Upgrade 1c: 22 kHz mono spectral-flux onset envelope on music bed + +/-180 ms cut snapping
-    if (len(shots_out) >= 2 and music_style != "none"
+    if (not car_mode and len(shots_out) >= 2 and music_style != "none"
             and not any(ranked.values()) and not any(a.transcript_words for a in video_clips)):
         try:
             from .sound_engine import SR as SOUND_SR, synth_music_bed
@@ -2171,7 +2267,7 @@ def _compile_blueprint_to_composition(
         "segmentation": {
             "model_path": str(MODELS_DIR / "selfie_segmenter.tflite"),
             "threshold": float(vfx_cfg.get("seg_threshold", 0.52)),
-            "temporal_alpha": 0.72,
+            "temporal_alpha": 0.75,
             "edge_feather_px": 7,
         } if needs_seg else None,
         "pose_tracking": {
@@ -2209,13 +2305,16 @@ def _compile_blueprint_to_composition(
     copy_issues = validate_copy(layers_out, glossary)
     enforce_copy(layers_out, glossary)
     layers_out = [layer for layer in layers_out
-                  if template_allows_overlay(template_id, layer["type"], bp["production_type"])]
+                  if template_allows_overlay(template_id, layer["type"], bp["production_type"])
+                  or (car_mode and layer["type"] == "subject_callout" and vfx_cfg["enable_object_tracking"])]
     if not template_allows_overlay(template_id, "ground_telemetry", bp["production_type"]):
         for shot in shots_out:
             if (shot.get("body_fx") or {}).get("primary") == "joint_callout_leader":
                 shot["body_fx"]["primary"] = "none"
     layers_out = _enforce_graphics_discipline(layers_out, shots_out, total_dur, analyses)
     layers_out = _enforce_short_shot_widget_cap(layers_out, shots_out)
+    from .editorial_graphics import sanitize_overlay_layers
+    layers_out = sanitize_overlay_layers(layers_out)
     if beat_timestamps:
         for layer in layers_out:
             if layer["type"] in ("kinetic_title", "chapter_badge", "emphasis_card"):
@@ -2225,13 +2324,17 @@ def _compile_blueprint_to_composition(
                 if owner and abs(beat - start) <= 0.15 and owner["timeline_start_s"] <= beat < layer["end_s"]:
                     layer["start_s"] = beat
     layers_out, timing_rejects = schedule_kinetic_layers(layers_out, shots_out, float(bp["fps"]))
-    if bp["production_type"] == "commercial" or template_id in ("commercial-ads", "restaurant-food", "personal-branding"):
+    if not car_mode and choices_for_audio.end_card_mode != "off" and (bp["production_type"] == "commercial" or template_id in ("commercial-ads", "restaurant-food", "personal-branding")):
         layers_out = ensure_closing_card(layers_out, bp, total_dur, float(bp["fps"]))
-        closing = layers_out[-1]
-        for layer in layers_out[:-1]:
-            if layer["end_s"] > closing["start_s"] and layer["start_s"] < closing["start_s"]:
-                layer["end_s"] = closing["start_s"]
-        layers_out = [layer for layer in layers_out if layer is closing or layer["start_s"] < closing["start_s"]]
+        if layers_out and layers_out[-1]["type"] == "end_card":
+            closing = layers_out[-1]
+            for layer in layers_out[:-1]:
+                if layer["end_s"] > closing["start_s"] and layer["start_s"] < closing["start_s"]:
+                    layer["end_s"] = closing["start_s"]
+            layers_out = [layer for layer in layers_out if layer is closing or layer["start_s"] < closing["start_s"]]
+    if os.environ.get("LEAFRAY_BOLLYWOOD_SOUNDS") == "1":
+        audio_cfg["bollywood_sounds"] = True
+    audio_cfg["user_prompt"] = user_prompt
     creative_fields = {}
     if creative_choices is not None:
         choices = creative_choices if isinstance(creative_choices, CreativeChoices) else CreativeChoices(**creative_choices)
@@ -2244,8 +2347,10 @@ def _compile_blueprint_to_composition(
             if find_spec("leafray_stack.pro_studio.meme_engine") is not None:
                 from .meme_engine import plan_memes_with_report
 
+                bollywood_requested = os.environ.get("LEAFRAY_BOLLYWOOD_SOUNDS") == "1"
                 plan = plan_memes_with_report(
                     choices, timeline_duration_s=total_dur, shots=shots_out, analyses=analyses,
+                    user_prompt=user_prompt, bollywood_sounds=True if bollywood_requested else None,
                     transcript_words=[word for analysis in video_clips for word in analysis.transcript_words],
                     audio_peaks_s=beat_timestamps, template_id=template_id, production_type=bp["production_type"],
                 )
@@ -2261,7 +2366,7 @@ def _compile_blueprint_to_composition(
             "title": f"{bp['brand_or_subject']} — {bp['theme'][:60]}",
             "production_type": bp["production_type"],
             "template_id": template_id,
-            "visual_archetype": tokens.get("archetype_id", "swiss_minimalist_coffee"),
+            "visual_archetype": tokens.get("archetype_id", "swiss_minimalist_editorial"),
             "version": version,
             "width": width,
             "height": height,
@@ -2305,7 +2410,7 @@ def _compile_blueprint_to_composition(
                 "glass_blur_px": 0,
                 "glass_opacity": 0.85,
                 "specular_intensity": 0.0,
-                "letterbox_ratio": float(bp["letterbox_ratio"]) if width >= height else 0.0,
+                "letterbox_ratio": float(bp["letterbox_ratio"]) if width >= height and not car_mode else 0.0,
                 "motion_ease": tokens.get("easing", bp.get("motion_ease", "softLand")),
                 "art_style": bp.get("art_style", "cinematic_editorial"),
             },
@@ -2320,6 +2425,23 @@ def _compile_blueprint_to_composition(
         "color_grading": color_cfg,
         "audio_design": audio_cfg,
     }
+    if car_mode:
+        color_cfg["preset"] = "car_night_cinema"
+        downbeats = list((merged_beat_grid or {}).get("downbeats") or beat_timestamps[::4])
+        if not downbeats:
+            beat_step = 240.0 / max(70.0, bpm_val)
+            downbeats = [i * beat_step for i in range(int(total_dur / beat_step) + 1)]
+        for shot in shots_out:
+            start, end = shot["timeline_start_s"], shot["timeline_end_s"]
+            src = by_path.get(shot["source_path"])
+            if src and shot["role"] in ("hook", "beat_drop", "dynamic_pass") and end - start >= 2.0 and shot["source_out_s"] - shot["source_in_s"] >= 2.0:
+                shot["speed_profile"] = {"mode": "car_piecewise", "source_fps": float(src.fps or 30.0)}
+            cam = shot["camera"]
+            cam.update(move_type="breathing_push", start_scale=1.0, end_scale=1.0, peak_punch_scale=0.0, emphasis_punch_scale=0.0,
+                       punch_in_on_flow=False, scale_through_enter=False, scale_through_exit=False, radial_blur_strength=0.0,
+                       start_x=0.0, end_x=0.0, handheld_amp=0.0, shake_intensity=0.0,
+                       max_zoom_cap=max(1.07, float(cam.get("max_zoom_cap") or 1.07)),
+                       spatial_impact=True, impact_times_local_s=[round(t-start, 3) for t in downbeats if start <= t < end])
     lint_scene(compiled_comp, compiled_comp["design_system"]["tokens"], mutate=True)
     return compiled_comp
 
@@ -2328,7 +2450,7 @@ def _generate_ai_blueprint(
     analyses: list[SourceAnalysis],
     guidance: dict[str, Any],
     user_prompt: str,
-    *, width: int = 1920, height: int = 1080, template_id: str = "",
+    *, width: int = 1920, height: int = 1080, template_id: str = "", visual_archetype: str = "auto",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     video_clips = [a for a in analyses if a.kind == "video"]
     aliases = [c.alias for c in video_clips]
@@ -2355,7 +2477,6 @@ def _generate_ai_blueprint(
 
     has_dialogue = any(len(c.transcript_words) >= 8 for c in video_clips)
     has_human = any(c.human_fraction >= 0.45 for c in video_clips) and ("vfx" in user_prompt.lower() or "athlete" in user_prompt.lower() or "mask" in user_prompt.lower())
-    is_coffee = any(k in user_prompt.lower() for k in ("cafe", "coffee", "espresso", "latte"))
     dialogue_rule = (
         "CRITICAL DIALOGUE RULE: This footage has spoken narration! Set production_type='dialogue_short', dialogue_captions_enabled=true, "
         "use audio_mode='keep_dialogue' (or 'j_cut'/'l_cut'), and choose representative `candidate_windows` in chronological order. The compiler preserves the full clean dialogue narrative. "
@@ -2369,16 +2490,21 @@ def _generate_ai_blueprint(
             if has_human
             else
             "PACING & CRAFT RULES (COMMERCIAL): NEVER dump raw full-length 8-12s clips back-to-back with all 'cut' edits! "
-            "Trim tight 2.7-4.4s crisp hero windows (`source_in_s`..`source_out_s`) so total edit runs ~13-17s in natural craft story order: start with sharp tactile prep/craft (`[prep]` tamp or `[process]` barista at machine), peak on the golden crema extraction macro, and save the sharpest in-focus ceramic cup reveal (`source_in_s >= 2.2` if a reveal clip opens out-of-focus) for the finale before `end_card`! "
+            "Trim tight 2.7-4.4s crisp hero windows (`source_in_s`..`source_out_s`) so total edit runs ~13-17s in natural craft story order: start with sharp tactile setup or process, peak on the strongest visual action, and save the sharpest in-focus reveal (`source_in_s >= 2.2` if a reveal clip opens out-of-focus) for the finale before `end_card`! "
             "Use mostly clean hard cuts (70-80% backbone) and reserve motivated transitions (`fade_from_black`, `whip_pan_blur`, `directional_luma_wipe`, `film_halation_glow`, `cross_dissolve`) strictly for act changes, mood shifts, or beat drops, with motivated `sfx_at_start`, and spread 3-4 varied graphics cleanly (`kinetic_title`, `glass_card`, `end_card` last 2.2s). Keep enable_segmentation=false for products."
         )
     )
+
+    if visual_archetype == "car_spatial_vfx":
+        dialogue_rule = ("CAR / ACTION SPATIAL VFX: Use continuous hero footage across hook (15%), build and reveal (30%), "
+                         "beat drop (10%), dynamic passes (35%), and clean outro (10%). Keep the strongest take continuous. "
+                         "Choose one short subject-specific headline for monumental_behind, grounded in the brief and scout. "
+                         "Avoid repeated titles, grids and default end cards. Include clean tracked callouts only for reliable anchors.")
 
     schema = _blueprint_schema(
         aliases,
         guidance.get("available_luts", []),
         max_shots=7 if has_dialogue else 5,
-        is_coffee=is_coffee,
         include_vfx=has_human,
         compact=True,
     )
@@ -2398,7 +2524,7 @@ def _generate_ai_blueprint(
         f"Use candidate_windows in/out. Role targets: {json.dumps(ROLE_DURATION_S, separators=(',', ':'))}.\n"
         "Scales: contrast 1.08..1.24, saturation 1.00..1.16, zoom_end 1.06..1.16, temperature -0.22..+0.22, bpm 88..136, music_gain_db -14..-8.\n"
         "Concise natural copy (2-5 words, <=4 graphics). Never use 'POWER', 'none', 'Daily Roised', or underscores.\n"
-        "CHAPTER COPY GROUNDING: Match every chapter_badge/title strictly to the visual action of its owning shot (e.g. '01 — ESPRESSO PREP' or '01 — EXTRACTION' on portafilter/brewing shots; NEVER label a prep/extraction shot 'LATTE ART' before milk is poured).\n"
+        "CHAPTER COPY GROUNDING: Match every chapter/title strictly to its owning shot and the brief. Omit uncertain copy.\n"
         f"Brief: {user_prompt}\n"
         f"Niche: {json.dumps(niche_brief, separators=(',', ':'))}\n"
         f"Clips: {json.dumps(clip_summaries, separators=(',', ':'))}\n"
@@ -2412,7 +2538,7 @@ def _generate_ai_blueprint(
         prompt, beat_schema, aliases, schema,
         max_tokens=1024 if has_dialogue else 896,
         fallback=lambda: _scout_beat_sheet(video_clips, ranked, guidance, has_dialogue=has_dialogue,
-                                           has_human=has_human, is_coffee=is_coffee),
+                                           has_human=has_human),
     )
     expanded = _expand_compact_blueprint(
         decoded,
@@ -2625,7 +2751,7 @@ def run_pro_studio_workflow(
     t_s2 = time.monotonic()
     if str(llm_backend or "").strip().lower() == "openvino_genai":
         os.environ["LEAFRAY_LLM_BACKEND"] = "openvino_genai"
-    bp_v1, dir_stats = _generate_ai_blueprint(analyses, guidance, user_prompt, width=width, height=height, template_id=template_id)
+    bp_v1, dir_stats = _generate_ai_blueprint(analyses, guidance, user_prompt, width=width, height=height, template_id=template_id, visual_archetype=visual_archetype)
     director_v1_s = round(time.monotonic() - t_s2, 2)
     bp_v1_path = out_dir / f"{benchmark_id}_blueprint_v1.json"
     bp_v1_path.write_text(json.dumps(bp_v1, indent=2), encoding="utf-8")

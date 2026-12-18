@@ -232,11 +232,11 @@ def classify_causal_stage(
         return None
 
     def _from_vision_text() -> int | None:
-        if any(k in vs for k in ("final_reveal", "finished", "latte art", "completed", "payoff", "reveal")):
+        if any(k in vs for k in ("final_reveal", "finished", "completed", "payoff", "reveal")):
             return 3
         if any(k in vs for k in ("climax", "lockout", "overhead", "peak")):
             return 2
-        if any(k in vs for k in ("process", "pour", "extraction", "machine", "crema", "drive", "work")):
+        if any(k in vs for k in ("process", "pour", "extraction", "machine", "drive", "work")):
             return 1
         if any(k in vs for k in ("prep", "setup", "tamp", "grind", "approach", "raw")):
             return 0

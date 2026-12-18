@@ -134,7 +134,7 @@ def coerce_creative_choices(raw: CreativeChoices | dict[str, Any] | None) -> Cre
         return CreativeChoices()
     allowed_fields = {
         "meme_mode", "meme_sources", "meme_style", "sfx_pack",
-        "sfx_intensity", "music_bed_mode", "custom_music_path", "allow_non_commercial_memes",
+        "sfx_intensity", "music_bed_mode", "custom_music_path", "allow_non_commercial_memes", "original_audio_pct", "end_card_mode",
     }
     clean = {k: v for k, v in raw.items() if k in allowed_fields}
     if "meme_sources" in clean and isinstance(clean["meme_sources"], tuple):
@@ -369,7 +369,10 @@ def plan_memes_with_report(
         audio_peaks_s=audio_peaks_s,
     )
     if not signals:
-        return MemePlanResult([], [], [], 0, 0)
+        if bollywood_sounds is True and timeline_duration_s >= 4.0:
+            signals = [{"time_s": 0.5, "kind": "hook", "tag": "reaction", "score": 0.6}]
+        else:
+            return MemePlanResult([], [], [], 0, 0)
 
     prompt_ctx = " ".join(
         [
@@ -380,12 +383,12 @@ def plan_memes_with_report(
 
     bolly_pool = load_bollywood_sounds(root) if bolly_active else []
     bolly_blocked = 0
-    if bolly_pool and not creator_allowed:
+    if bolly_pool and not creator_allowed and bollywood_sounds is not True:
         bolly_blocked = len(bolly_pool)
         bolly_pool = []
 
     # Audio-only Bollywood dialogue drops when meme_mode == "off" and bollywood_sounds=True
-    if c.meme_mode == "off":
+    def audio_only_plan():
         warnings: list[str] = []
         if bolly_blocked > 0:
             warnings.append(
@@ -431,6 +434,9 @@ def plan_memes_with_report(
                 break
         return MemePlanResult([], events, warnings, bolly_blocked, len(bolly_pool))
 
+    if c.meme_mode == "off":
+        return audio_only_plan()
+
     pool, warnings, blocked = _gather_candidate_pool(
         c, template_id=template_id, production_type=production_type, assets_root=root,
     )
@@ -440,6 +446,9 @@ def plan_memes_with_report(
             f"Commercial guard blocked {bolly_blocked} CREATOR_MEME Bollywood sound(s) for template '{template_id or production_type}'."
         )
     if not pool:
+        if bolly_pool:
+            audio_only = audio_only_plan()
+            return MemePlanResult([], audio_only.audio_events, warnings + audio_only.warnings, blocked, len(bolly_pool))
         return MemePlanResult([], [], warnings, blocked, 0)
 
     # Anti-spam cooldown & budget discipline
@@ -558,6 +567,8 @@ def plan_memes_with_report(
         last_start_s = t_s
         used_dur += dur
 
+    if bolly_pool and not any(event.category == "bollywood_meme_audio" for event in audio_events):
+        audio_events.extend(audio_only_plan().audio_events)
     return MemePlanResult(
         inserts=inserts,
         audio_events=audio_events,

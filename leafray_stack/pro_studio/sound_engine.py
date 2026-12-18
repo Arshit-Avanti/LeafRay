@@ -3,7 +3,7 @@
 Supports:
 - Rich BPM-locked harmonic musical beds (luxury_pulse, cinematic_percussion, warm_documentary, minimal_ambient)
 - Verified real external audio beds / room tone (e.g. cafe-room-tone.wav, CC0 scores)
-- Studio SFX synthesis (sub_impact, riser, whoosh, espresso_steam, espresso_pour, punch_snap, soft_chime, ui_tick)
+- Studio SFX synthesis (sub_impact, riser, whoosh, steam, liquid_pour, punch_snap, soft_chime, ui_tick)
 - Dialogue HPF + presence EQ + soft-knee vocal leveling
 - Envelope-following sidechain ducking under dialogue
 - EBU R128 loudness & true-peak mastering via pinned FFmpeg
@@ -305,14 +305,14 @@ def synth_sfx(sfx_type: str, duration_s: float = 0.8, *, velocity: float = 1.0) 
         sig = body + air
         return np.column_stack([sig * (1.0 - pan), sig * pan])
 
-    elif sfx_type == "espresso_steam":
+    elif sfx_type in ("steam", "espresso_steam"):
         env = np.minimum(t / 0.15, 1.0) * np.minimum((duration_s - t) / 0.35, 1.0)
         noise = rng.normal(0, 1, n)
         hiss = bandpass(noise, 2400.0, 9500.0) * env * 0.28
         rumble = lowpass(noise, 280.0) * env * 0.22
         return np.column_stack([hiss + rumble, hiss * 0.95 + rumble])
 
-    elif sfx_type == "espresso_pour":
+    elif sfx_type in ("liquid_pour", "espresso_pour"):
         env = np.minimum(t / 0.25, 1.0) * np.minimum((duration_s - t) / 0.4, 1.0)
         noise = rng.normal(0, 1, n)
         liquid = bandpass(noise, 450.0, 2200.0) * (0.7 + 0.3 * np.sin(2 * np.pi * 6.5 * t)) * env * 0.24
@@ -738,7 +738,7 @@ def _place_on_sample_grid(dst: np.ndarray, clip: np.ndarray, start_s: float) -> 
         dst[s0:s1] += clip[: s1 - s0]
 
 
-def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: list[dict], out_wav_path: str) -> str:
+def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: list[dict], out_wav_path: str, *, mix_report: dict | None = None) -> str:
     ffmpeg = resolve_ffmpeg()
     n = int(round(duration_s * SR))
     tmp_dir = os.path.dirname(os.path.abspath(out_wav_path))
@@ -878,29 +878,33 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
             assets_root=audio_cfg.get("assets_root"),
         )
         raw_events = [e.to_dict() for e in built]
-        if bolly_flag or choices.meme_style == "indian_desi":
-            from .meme_engine import plan_memes_with_report
+    if (bolly_flag or choices.meme_style == "indian_desi") and not any(ev.get("category") == "bollywood_meme_audio" for ev in raw_events):
+        from .meme_engine import plan_memes_with_report
 
-            mres = plan_memes_with_report(
-                choices,
-                timeline_duration_s=duration_s,
-                shots=audio_cfg.get("shots"),
-                user_prompt=str(audio_cfg.get("user_prompt") or ""),
-                template_id=str(audio_cfg.get("template_id") or ""),
-                production_type=str(audio_cfg.get("production_type") or ""),
-                bollywood_sounds=bool(bolly_flag) if bolly_flag is not None else None,
-                assets_root=audio_cfg.get("assets_root"),
-            )
-            for bev in mres.audio_events:
-                if bev.category == "bollywood_meme_audio":
-                    raw_events.append(bev.to_dict())
+        mres = plan_memes_with_report(
+            choices,
+            timeline_duration_s=duration_s,
+            shots=audio_cfg.get("shots"),
+            user_prompt=str(audio_cfg.get("user_prompt") or ""),
+            template_id=str(audio_cfg.get("template_id") or ""),
+            production_type=str(audio_cfg.get("production_type") or ""),
+            bollywood_sounds=bool(bolly_flag) if bolly_flag is not None else None,
+            assets_root=audio_cfg.get("assets_root"),
+        )
+        for bev in mres.audio_events:
+            if bev.category == "bollywood_meme_audio":
+                raw_events.append(bev.to_dict())
 
     bollywood_intervals: list[tuple[float, float]] = []
+    bollywood_mixed = []
     for ev in raw_events:
         aid = str(ev.get("asset_id") or "")
         if not aid:
             continue
+        is_bolly = str(ev.get("category") or "") == "bollywood_meme_audio"
         loaded = load_sfx_audio(aid, assets_root=audio_cfg.get("assets_root"), target_sr=SR)
+        if loaded is None and is_bolly:
+            continue
         if loaded is not None:
             clip_sig, _ = loaded
         else:
@@ -911,7 +915,6 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
             fout = min(int(0.025 * SR), len(clip_sig) // 3)
             if fout > 1:
                 clip_sig[-fout:] *= np.linspace(1.0, 0.0, fout)[:, None]
-        is_bolly = str(ev.get("category") or "") == "bollywood_meme_audio"
         ev_start = float(ev.get("time_sec", 0.0))
         clip_dur = len(clip_sig) / float(SR)
         if is_bolly and has_dialogue:
@@ -920,6 +923,7 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
         if is_bolly:
             _place_on_sample_grid(sfx_dry, clip_sig, ev_start)
             bollywood_intervals.append((ev_start, min(duration_s, ev_start + clip_dur)))
+            bollywood_mixed.append({"asset_id": aid, "start_s": ev_start, "duration_s": clip_dur, "peak": float(np.max(np.abs(clip_sig)))})
         else:
             target_buf = sfx_duckable if ev.get("duck_dialogue", True) else sfx_dry
             _place_on_sample_grid(target_buf, clip_sig, ev_start)
@@ -998,4 +1002,7 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
     finally:
         if os.path.exists(raw_wav):
             os.remove(raw_wav)
+    if mix_report is not None:
+        mix_report.update(sample_rate=SR, bollywood_events=bollywood_mixed, bollywood_event_count=len(bollywood_mixed),
+                          music_duck_db=float(dlg_cfg.get("bollywood_ducking_db", -14.0)), target_lufs=target_lufs)
     return out_wav_path

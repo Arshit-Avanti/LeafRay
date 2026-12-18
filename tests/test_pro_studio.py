@@ -107,6 +107,76 @@ class ProStudioUnitTests(unittest.TestCase):
         self.assertEqual(result, bp)
         self.assertTrue(stats["revision_json_fallback"])
 
+    def test_overlay_sanitizer_and_font_matrix(self):
+        from jsonschema import Draft202012Validator
+        from leafray_stack.pro_studio.editorial_graphics import (
+            sanitize_overlay_text, design_tokens, load_studio_archetypes, normalize_design_fonts, MONO_FONTS,
+        )
+        for invalid in ("}, {", "BONE / }, {", '["broken"]', '"name": "value"', "null", "undefined", "NaN", "", "!a"):
+            self.assertIsNone(sanitize_overlay_text(invalid))
+        self.assertEqual(sanitize_overlay_text("GT3 RS"), "GT3 RS")
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))["properties"]["design_system"]["properties"]["tokens"]
+        for archetype in load_studio_archetypes()["archetypes"]:
+            tokens = design_tokens({}, "", "Inter", "linear", visual_archetype=archetype)
+            comp = {"design_system": {"tokens": tokens}}
+            tokens["mono_font"] = "Inter"
+            normalize_design_fonts(comp)
+            self.assertIn(tokens["mono_font"], MONO_FONTS)
+            Draft202012Validator(schema).validate(tokens)
+
+    def test_registered_fonts_and_portrait_safe_regions(self):
+        from jsonschema import Draft202012Validator
+        from leafray_stack.pro_studio.editorial_graphics import design_tokens, overlay_regions
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))["properties"]["design_system"]["properties"]["tokens"]
+        manifest = json.loads(Path(r"D:\LeafRayData\assets\fonts\font_manifest.json").read_text(encoding="utf-8"))
+        tokens = design_tokens({}, "", "Inter", "linear")
+        for family in manifest["families"]:
+            Draft202012Validator(schema).validate({**tokens, "display_font": family, "body_font": family})
+        for x1, y1, x2, y2 in overlay_regions(1080, 1920).values():
+            self.assertGreaterEqual(x1 * 1080, 120)
+            self.assertGreaterEqual(y1 * 1920, 288)
+            self.assertGreaterEqual((1 - x2) * 1080, 192 - 0.001)
+            self.assertGreaterEqual((1 - y2) * 1920, 672 - 0.001)
+
+    def test_car_spatial_pacing_retime_impact_and_matte(self):
+        from leafray_stack.pro_studio.composition_engine import car_speed_segments
+        from leafray_stack.pro_studio.camera_rig import compute_camera_state
+        from leafray_stack.pro_studio.vfx_effects import tighten_birefnet_alpha
+        from leafray_stack.pro_studio.pro_director import _car_pacing_shots
+        source = SourceAnalysis("c0", "action.mp4", "video", 15, 1920, 1080, 60, True)
+        shots = _car_pacing_shots({"shots": [{"clip": "c0"}]}, [source])
+        self.assertEqual([s["role"] for s in shots], ["hook", "reveal", "beat_drop", "dynamic_pass", "outro"])
+        np.testing.assert_allclose([s["source_out_s"] - s["source_in_s"] for s in shots], [2.25, 4.5, 1.5, 5.25, 1.5])
+        synced = _car_pacing_shots({"shots": [{"clip": "c0"}]}, [source], {"downbeats": [0, 2.4, 4.8, 7.2]})
+        self.assertAlmostEqual(synced[2]["source_in_s"], 7.2)
+        detail = SourceAnalysis("c1", "detail.mp4", "video", 10, 1920, 1080, 30, False)
+        multiple = _car_pacing_shots({"shots": [{"clip": "c1"}, {"clip": "c0"}]}, [source, detail])
+        self.assertEqual({shot["clip"] for shot in multiple}, {"c0", "c1"})
+        for previous, following in zip(multiple, multiple[1:]):
+            if previous["clip"] == following["clip"]:
+                self.assertLessEqual(previous["source_out_s"], following["source_in_s"])
+        for fps, expected_slow in ((25, 0.8), (60, 0.6)):
+            segments = car_speed_segments(5.0, fps)
+            self.assertEqual(segments[1][2], expected_slow)
+            self.assertAlmostEqual(sum((hi-lo)/rate for lo, hi, rate in segments), 5.0)
+        cam = {"spatial_impact": True, "impact_times_local_s": [1.0], "max_zoom_cap": 1.07}
+        state = compute_camera_state(cam, .2, 1.11, 1.11, frame_w=1080, frame_h=1920)
+        self.assertAlmostEqual(state["scale"], 1.07)
+        self.assertLessEqual(abs(state["tx"]), 14.0)
+        self.assertAlmostEqual(compute_camera_state(cam, .3, 1.3, 1.3, frame_w=1080, frame_h=1920)["scale"], 1.0)
+        mask = np.full((7, 7), .8, dtype=np.float32)
+        mask[3, 3] = 0.0
+        tightened = tighten_birefnet_alpha(mask, np.zeros_like(mask))
+        self.assertAlmostEqual(float(tightened[3, 3]), .75)
+        from leafray_stack.pro_studio.grader import CinematicGrader
+        grade = CinematicGrader({"preset": "car_night_cinema"})
+        image = np.zeros((80, 80, 3), dtype=np.uint8)
+        image[38:42, 38:42] = 250
+        bloomed = grade.finish_frame(image)
+        self.assertGreater(int(bloomed[35, 40, 0]), int(image[35, 40, 0]))
+        self.assertEqual(int(bloomed[0, 0, 0]), 0)
+
+
     def test_schema_file_present_and_valid_json(self):
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         self.assertEqual(schema["type"], "object")

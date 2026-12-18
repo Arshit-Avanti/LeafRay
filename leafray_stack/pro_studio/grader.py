@@ -341,6 +341,12 @@ class CinematicGrader:
         h, w = bgr_u8.shape[:2]
         out = bgr_u8
 
+        if cfg.get("preset") == "car_night_cinema":
+            luminance = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+            bright = np.where(luminance > 0.85, luminance, 0.0)
+            glow = cv2.GaussianBlur(bright, (0, 0), 14.0) * 0.35
+            out = np.clip(out.astype(np.float32) + (255.0 - out) * glow[..., None], 0, 255).astype(np.uint8)
+
         # 8. Anamorphic Warm Halation on bright speculars (quarter-res blur + C++ saturate add)
         halation = float(cfg.get("halation_strength", 0.0))
         if halation > 0.01:

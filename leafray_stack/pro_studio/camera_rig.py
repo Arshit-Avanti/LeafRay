@@ -475,13 +475,21 @@ def compute_camera_state(
         dt = local_t - it
         if 0.0 <= dt <= 0.45:
             trauma += math.exp(-dt * 9.5) * max(0.35, shake_i or 0.5)
-    if shake_i > 0.001 or (trauma > 0.001 and move_type != "impact_micro_dolly"):
+    if not cam.get("spatial_impact") and (shake_i > 0.001 or (trauma > 0.001 and move_type != "impact_micro_dolly")):
         tx += shake_i * frame_w * 0.008 * math.sin(time_s * 6.2) + trauma * frame_w * 0.012 * math.sin(time_s * 46.0)
         ty += shake_i * frame_h * 0.008 * math.cos(time_s * 5.1) + trauma * frame_h * 0.012 * math.cos(time_s * 51.0)
         rot += shake_i * 0.35 * math.sin(time_s * 4.2) + trauma * 0.9 * math.sin(time_s * 39.0)
         margin = max(abs(tx) / max(1, frame_w), abs(ty) / max(1, frame_h)) * 2.1 + abs(math.radians(rot)) * 0.6
         scale = max(scale, 1.0 + margin + 0.005)
 
+    if cam.get("spatial_impact"):
+        elapsed = min((local_t - t for t in impacts if 0 <= local_t - t <= 0.22), default=None)
+        if elapsed is not None:
+            pulse = math.sin(math.pi * elapsed / 0.22)
+            scale += 0.07 * pulse
+            decay = math.exp(-elapsed * 18.0) * pulse
+            tx += 14.0 * decay * math.sin(elapsed * 67.0)
+            ty += 14.0 * decay * math.cos(elapsed * 61.0)
     scale = max(1.0, min(cap, scale))
     return {"scale": scale, "tx": tx, "ty": ty, "rot": rot, "radial_blur": radial_blur, "cap": cap}
 

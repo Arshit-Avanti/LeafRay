@@ -70,7 +70,7 @@ MOTION_DESIGN_LAWS: dict[str, Any] = {
 # 4. Studio Archetypes (design_tokens.json) + Visual & Art Styles
 ART_MOTION_STYLES: dict[str, dict[str, str]] = {
     "quiet_editorial_a24": {"look": "Cormorant Garamond + IBM Plex Mono, bare bottom-left chapter, 84% negative space, A24 cadence", "source": "design_tokens.json"},
-    "swiss_minimalist_coffee": {"look": "Inter Medium + Space Mono, 12-col Swiss grid, 1px hairline rule, warm paper & matte espresso", "source": "design_tokens.json"},
+    "swiss_minimalist_editorial": {"look": "Inter Medium + Space Mono, 12-col Swiss grid, 1px hairline rule, warm paper & matte charcoal", "source": "design_tokens.json"},
     "high_contrast_luxury_aesop": {"look": "Marcellus + Work Sans Light, 86% negative space, apothecary umber & warm parchment", "source": "design_tokens.json"},
     "punchy_kinetic_reels": {"look": "Archivo ExtraBold + Inter Medium, tight baseline clip-mask snap, matte carbon & vermilion", "source": "design_tokens.json"},
     "cinematic_editorial": {"look": "Filmic S-curve, clean serif/sans contrast, subtle halation, restrained typography", "source": "pro_studio + cinetic"},

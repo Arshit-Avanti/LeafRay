@@ -14,10 +14,12 @@ SfxIntensityChoice = Literal["low", "medium", "high"]
 MusicBedModeChoice = Literal["auto_cc0", "off", "custom"]
 VisualArchetypeChoice = Literal[
     "auto",
-    "swiss_minimalist_coffee",
+    "swiss_minimalist_coffee",  # legacy saved project ID
+    "swiss_minimalist_editorial",
     "quiet_editorial_a24",
     "high_contrast_luxury_aesop",
     "punchy_kinetic_reels",
+    "car_spatial_vfx",
 ]
 
 ShortLabel = Annotated[str, Field(min_length=1, max_length=120)]
@@ -39,6 +41,8 @@ class CreativeChoicesModel(StrictTemplateModel):
     music_bed_mode: MusicBedModeChoice = "auto_cc0"
     custom_music_path: str | None = Field(default=None, max_length=1024)
     allow_non_commercial_memes: bool = False
+    original_audio_pct: int | None = Field(default=None, ge=0, le=100)
+    end_card_mode: Literal["auto", "off", "on"] = "auto"
 
     @model_validator(mode="after")
     def validate_custom_music(self):

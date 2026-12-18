@@ -141,12 +141,12 @@ class StudioArchetypeAndLinterTests(unittest.TestCase):
         archetypes = data["archetypes"]
         self.assertEqual(
             set(archetypes.keys()),
-            {"quiet_editorial_a24", "swiss_minimalist_coffee", "high_contrast_luxury_aesop", "punchy_kinetic_reels"},
+            {"quiet_editorial_a24", "swiss_minimalist_editorial", "high_contrast_luxury_aesop", "punchy_kinetic_reels", "car_spatial_vfx"},
         )
         for tpl, arch_id in (
             ("cinematic", "quiet_editorial_a24"),
             ("documentary", "quiet_editorial_a24"),
-            ("restaurant-food", "swiss_minimalist_coffee"),
+            ("restaurant-food", "swiss_minimalist_editorial"),
             ("commercial-ads", "high_contrast_luxury_aesop"),
             ("high-energy-motion", "punchy_kinetic_reels"),
         ):
@@ -223,33 +223,11 @@ class StudioArchetypeAndLinterTests(unittest.TestCase):
     def test_shot_grounded_chapter_copy(self):
         from leafray_stack.pro_studio.editorial_graphics import ground_chapter_copy
 
-        self.assertEqual(
-            ground_chapter_copy(
-                "LATTE ART",
-                vision_summary="Close-up of barista tamping espresso grounds in a portafilter.",
-                role="prep",
-                shot_idx=0,
-            ),
-            "ESPRESSO PREP",
-        )
-        self.assertEqual(
-            ground_chapter_copy(
-                "LATTE ART",
-                vision_summary="Close-up espresso extraction streaming from bottomless portafilter.",
-                role="process",
-                shot_idx=1,
-            ),
-            "EXTRACTION",
-        )
-        self.assertEqual(
-            ground_chapter_copy(
-                "LATTE ART",
-                vision_summary="Steamed milk poured into espresso creating rosetta latte art.",
-                role="reveal",
-                shot_idx=2,
-            ),
-            "LATTE ART",
-        )
+        self.assertEqual(ground_chapter_copy("LATTE ART", vision_summary="Athlete performs overhead press"), "")
+        self.assertEqual(ground_chapter_copy("OVERHEAD PRESS", vision_summary="Athlete performs overhead press"), "OVERHEAD PRESS")
+        self.assertEqual(ground_chapter_copy("IRON", vision_summary="Athlete performs overhead press", brief="IRON workout"), "IRON")
+        self.assertEqual(ground_chapter_copy("GT3 RS", vision_summary="Car on track", brief="GT3 RS edit"), "GT3 RS")
+        self.assertEqual(ground_chapter_copy("M4", vision_summary="Vehicle on road", brief="BMW M4"), "M4")
 
     def test_ui_visual_archetype_ipc_and_shortcut(self):
         TEMP_BASE.mkdir(parents=True, exist_ok=True)
@@ -272,18 +250,18 @@ try:
     bridge.start()
     win = MainWindow(data_root=root)
     sv = win._studio_view
-    sv._visual_archetype_combo.setCurrentIndex(sv._visual_archetype_combo.findData("quiet_editorial_a24"))
+    sv._visual_archetype_combo.setCurrentIndex(sv._visual_archetype_combo.findData("car_spatial_vfx"))
     sv._sfx_pack_combo.setCurrentIndex(sv._sfx_pack_combo.findData("editorial"))
     intent = sv.collect_intent()
-    assert intent["visual_archetype"] == "quiet_editorial_a24"
+    assert intent["visual_archetype"] == "car_spatial_vfx"
     validated = CreativeIntent.model_validate(intent)
-    assert validated.visual_archetype == "quiet_editorial_a24"
+    assert validated.visual_archetype == "car_spatial_vfx"
     bridge.call_sync("project_create", {"project_id": "arch-ipc", "name": "Arch Test"})
     bridge.call_sync("project_save_brief", {"project_id": "arch-ipc", "intent": intent})
     loaded = bridge.call_sync("project_get", {"project_id": "arch-ipc"})["creative_intent"]
-    assert loaded["visual_archetype"] == "quiet_editorial_a24"
+    assert loaded["visual_archetype"] == "car_spatial_vfx"
     sv.load_project_state("arch-ipc", "Arch Test", loaded, [])
-    assert sv.collect_intent()["visual_archetype"] == "quiet_editorial_a24"
+    assert sv.collect_intent()["visual_archetype"] == "car_spatial_vfx"
     win._poll_timer.stop()
     win._toast_timer.stop()
     win._bridge.stop()
@@ -327,7 +305,7 @@ finally:
                 check=True, timeout=30,
             )
             pal = {"primary": "#141312", "secondary": "#E5DDD2", "accent": "#3C6E71", "surface": "#141312", "ink": "#F4F0EA"}
-            tok = design_tokens(pal, "coffee", "", "softLand", template_id="restaurant-food", visual_archetype="swiss_minimalist_coffee")
+            tok = design_tokens(pal, "coffee", "", "softLand", template_id="restaurant-food", visual_archetype="swiss_minimalist_editorial")
             shot = {
                 "id": "s0", "role": "prep", "source_path": str(clip),
                 "source_in_s": 0.0, "source_out_s": 3.5,

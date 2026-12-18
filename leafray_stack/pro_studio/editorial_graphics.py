@@ -86,6 +86,8 @@ def resolve_studio_archetype(
     data = load_studio_archetypes()
     archetypes = data.get("archetypes", {})
     req = str(visual_archetype or "auto").strip()
+    if req == "swiss_minimalist_coffee":
+        req = "swiss_minimalist_editorial"  # legacy saved project ID
     if req in archetypes:
         return archetypes[req]
     mapping = data.get("templateDefaultMapping", {})
@@ -98,12 +100,12 @@ def resolve_studio_archetype(
         cand = "quiet_editorial_a24"
     elif any(k in hint for k in ("sport", "fitness", "vfx_cinematic", "action", "reel", "short", "kinetic", "hype")):
         cand = "punchy_kinetic_reels"
-    elif any(k in hint for k in ("coffee", "espresso", "latte", "cafe", "food", "restaurant", "craft", "bakery", "roast")):
-        cand = "swiss_minimalist_coffee"
+    elif any(k in hint for k in ("cafe", "food", "restaurant", "craft", "bakery", "roast", "beverage")):
+        cand = "swiss_minimalist_editorial"
     elif any(k in hint for k in ("luxury", "aesop", "boutique", "fashion", "perfume", "commercial", "skincare")):
         cand = "high_contrast_luxury_aesop"
     else:
-        cand = mapping.get(template_id, "swiss_minimalist_coffee")
+        cand = mapping.get(template_id, "swiss_minimalist_editorial")
     return archetypes.get(cand) or next(iter(archetypes.values()))
 
 
@@ -147,7 +149,7 @@ COPY_FIELDS = {
 }
 LATIN_WORD = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]+(?:['’][A-Za-zÀ-ÖØ-öø-ÿ]+)*")
 CORRECTIONS = {"roised": "roasted", "rissing": "rising"}
-DOMAIN_WORDS = set("leafray crema microfoam pourover speciality diaeresis telemetry kinematic sil ofl rpm bpm lufs kg ft lb lbs fps px ui sfx gsap qwen vfx ss ml oz ms".split())
+DOMAIN_WORDS = set("leafray speciality diaeresis telemetry kinematic sil ofl rpm bpm lufs kg ft lb lbs fps px ui sfx gsap qwen vfx ss ml oz ms".split())
 
 
 @lru_cache(maxsize=1)
@@ -178,6 +180,44 @@ def _copy_values(content):
             for item in value:
                 if isinstance(item, dict):
                     yield from _copy_values(item)
+
+
+def sanitize_overlay_text(text: str) -> str | None:
+    if not isinstance(text, str) or re.search(r'[{}\[\]]|"\s*[:,]|\b(?:null|undefined|nan)\b', text, re.I):
+        return None
+    clean = text.strip()
+    return clean if sum(ch.isalnum() for ch in clean) >= 2 else None
+
+
+def sanitize_overlay_layers(layers):
+    primary_fields = {"kinetic_title": "lines", "chapter_badge": "label", "end_card": "brand",
+                      "monumental_behind": "text", "subject_callout": "label"}
+    text_types = {"lower_third", "emphasis_card"}
+    kept = []
+    for layer in layers:
+        populated = False
+        for parent, key, value in _copy_values(layer.get("content", {})):
+            if isinstance(value, list):
+                parent[key] = [clean for part in value if (clean := sanitize_overlay_text(part))]
+            else:
+                parent[key] = sanitize_overlay_text(value) or ""
+            populated |= bool(parent[key])
+        kind = layer.get("type")
+        if kind in primary_fields and not layer.get("content", {}).get(primary_fields[kind]):
+            continue
+        if populated or kind not in text_types:
+            kept.append(layer)
+    heroes = [layer for layer in kept if layer.get("type") == "monumental_behind"]
+    for layer in list(kept):
+        if layer.get("type") not in {"kinetic_title", "chapter_badge", "subject_callout"}:
+            continue
+        content = layer.get("content", {})
+        label = content.get("label") or " ".join(content.get("lines") or [])
+        if label and any(label.casefold().strip() == str(hero.get("content", {}).get("text", "")).casefold().strip()
+                         and float(layer["start_s"]) < float(hero["end_s"])
+                         and float(hero["start_s"]) < float(layer["end_s"]) for hero in heroes):
+            kept.remove(layer)
+    return kept
 
 
 def _copy_issues(key, value, allowed):
@@ -217,8 +257,8 @@ def enforce_copy(layers, glossary):
     for layer in layers:
         for parent, key, value in list(_copy_values(layer.get("content", {}))):
             def repair(part):
-                if not isinstance(part, str):
-                    return part
+                if sanitize_overlay_text(part) is None:
+                    return ""
                 def correction(match):
                     word = match.group()
                     fixed = CORRECTIONS.get(word.lower(), word)
@@ -228,12 +268,27 @@ def enforce_copy(layers, glossary):
                 while len(" ".join(words)) > 76:
                     words.pop()
                 clean = " ".join(words)
-                return clean if not _copy_issues(key, clean, glossary) else ""
+                return clean if sanitize_overlay_text(clean) and not _copy_issues(key, clean, glossary) else ""
 
             if isinstance(value, list):
                 parent[key] = [clean for part in value[:2 if key == "lines" else 6] if (clean := repair(part))]
             else:
                 parent[key] = repair(value)
+
+
+REGISTERED_FONTS = {"Inter", "Work Sans", "Archivo", "Marcellus", "Cormorant Garamond", "IBM Plex Mono", "Space Mono", "JetBrains Mono", "Instrument Serif", "Syne", "Barlow Condensed"}
+MONO_FONTS = {"IBM Plex Mono", "Space Mono", "JetBrains Mono"}
+
+
+def normalize_design_fonts(composition):
+    design = composition.get("design_system", {})
+    for slot in ("tokens", "typography"):
+        fonts = design.get(slot, {})
+        for key, valid, default in (("display_font", REGISTERED_FONTS, "Inter"),
+                                    ("body_font", REGISTERED_FONTS, "Inter"),
+                                    ("mono_font", MONO_FONTS, "Space Mono")):
+            if key in fonts and fonts[key] not in valid:
+                fonts[key] = default
 
 
 def design_tokens(palette, family, requested_display, easing, *, template_id="", visual_archetype="auto", prompt=""):
@@ -259,8 +314,8 @@ def design_tokens(palette, family, requested_display, easing, *, template_id="",
     display_font = brand_mark.get("fontFamily") or "Inter"
     sub_font = subline.get("fontFamily") or "Space Mono"
     return {
-        "archetype_id": arch.get("id", "swiss_minimalist_coffee"),
-        "archetype_label": arch.get("label", "Swiss Minimalist Packaging / Specialty Coffee"),
+        "archetype_id": arch.get("id", "swiss_minimalist_editorial"),
+        "archetype_label": arch.get("label", "Swiss Minimalist Editorial"),
         "primary": primary,
         "accent": accent,
         "surface_dark": surface_dark,
@@ -416,18 +471,21 @@ def lint_scene(scene_spec: dict, tokens: dict | None = None, *, mutate: bool = T
     sm = tok.get("safeMargins") or {}
     min_x = max(0.065, float(sm.get("marginXPct", 6.5)) / 100.0)
     min_y = max(0.075, float(sm.get("marginYPct", 7.5)) / 100.0)
+    meta = spec.get("meta", {})
+    portrait = meta.get("height", 1080) > meta.get("width", 1920)
+    left, top, right, bottom = (120/1080, 288/1920, 192/1080, 672/1920) if portrait else (min_x, min_y, min_x, min_y)
     for lyr in layers:
         c = lyr.get("content", {})
         lid = str(lyr.get("id") or lyr.get("type"))
         box = c.get("editorial_box")
         if isinstance(box, list) and len(box) == 4 and lyr.get("type") not in ("end_card", "monumental_behind"):
             x1, y1, x2, y2 = [float(v) for v in box]
-            nx1, ny1 = max(min_x, x1), max(min_y, y1)
-            nx2, ny2 = min(1.0 - min_x, x2), min(1.0 - min_y, y2)
+            nx1, ny1 = min(1-right-0.05, max(left, x1)), min(1-bottom-0.04, max(top, y1))
+            nx2, ny2 = min(1.0 - right, x2), min(1.0 - bottom, y2)
             if nx2 <= nx1 + 0.05:
-                nx2 = min(1.0 - min_x, nx1 + 0.22)
+                nx2 = min(1.0 - right, nx1 + 0.22)
             if ny2 <= ny1 + 0.04:
-                ny2 = min(1.0 - min_y, ny1 + 0.12)
+                ny2 = min(1.0 - bottom, ny1 + 0.12)
             if [nx1, ny1, nx2, ny2] != [x1, y1, x2, y2]:
                 c["editorial_box"] = [round(nx1, 4), round(ny1, 4), round(nx2, 4), round(ny2, 4)]
                 record("safe-margins", lid, f"Clamped editorial_box inside safe margins ({min_x:.3f}, {min_y:.3f}).")
@@ -440,12 +498,10 @@ def lint_scene(scene_spec: dict, tokens: dict | None = None, *, mutate: bool = T
         typo.get("mono_font") or tok.get("mono_font"),
     ]) if f]
     if len(fams) > 2:
-        keep = fams[:2]
-        if tok.get("mono_font") not in keep:
-            tok["mono_font"] = keep[1]
-        if typo.get("mono_font") and typo["mono_font"] not in keep:
-            typo["mono_font"] = keep[1]
-        record("max-frame-density", "design_tokens", f"Clamped font families {fams} -> max 2 ({keep}).")
+        display_family = typo.get("display_font") or tok.get("display_font") or "Inter"
+        tok["body_font"] = display_family
+        typo["body_font"] = display_family
+        record("max-frame-density", "design_tokens", "Unified display and body families.")
     neg_pct = float(sm.get("minNegativeSpacePct", 72))
     if neg_pct < 70:
         sm["minNegativeSpacePct"] = 70
@@ -528,6 +584,7 @@ def lint_scene(scene_spec: dict, tokens: dict | None = None, *, mutate: bool = T
         record("filmic-finish-guard", "design_tokens", "Appended post-composite noise + gradfun filtergraph.")
 
     design["tokens"] = tok
+    normalize_design_fonts(spec)
     if pal:
         design["palette"] = pal
     return {
@@ -543,26 +600,16 @@ def ground_chapter_copy(
     vision_summary: str = "",
     role: str = "",
     shot_idx: int = 0,
+    brief: str = "",
 ) -> str:
-    """Ground in-shot chapter labels in the actual visual action of the owning shot."""
-    raw = str(label or "").strip()
-    vis = str(vision_summary or "").lower()
-    r = str(role or "").lower()
-    low = raw.lower()
-    premature_pour = any(tok in low for tok in ("latte", "milk", "microfoam", "foam", "final cup", "serve"))
-    vis_is_pour = any(tok in vis for tok in ("latte", "milk", "pitcher", "microfoam", "finished cup", "mug"))
-    vis_is_prep_extract = any(tok in vis for tok in ("portafilter", "tamp", "espresso", "extract", "machine", "grinder", "beans", "brew"))
-    if (premature_pour and not vis_is_pour and (vis_is_prep_extract or r in ("prep", "process", "hook") or shot_idx == 0)) or not raw:
-        if "tamp" in vis or r == "prep":
-            return "ESPRESSO PREP"
-        if "grind" in vis or "bean" in vis:
-            return "FRESH GRIND"
-        if any(k in vis for k in ("portafilter", "espresso", "extract", "machine", "brew", "crema")):
-            return "EXTRACTION"
-        if vis_is_pour or r in ("reveal", "climax"):
-            return "LATTE ART"
-        return raw or "OPENING"
-    return raw
+    """Only retain chapter wording grounded in the scout or the user brief."""
+    clean = sanitize_overlay_text(label)
+    if not clean:
+        return ""
+    ignored = {"the", "and", "of", "to", "in", "for", "or", "is", "on", "an", "with"}
+    context_words = {word.casefold() for word in re.findall(r"[^\W_]+", f"{vision_summary} {brief}") if len(word) >= 2} - ignored
+    label_words = {word.casefold() for word in re.findall(r"[^\W_]+", clean) if len(word) >= 2} - ignored
+    return clean if not context_words or context_words & label_words else ""
 
 
 def kinetic_timing(word_count, available_frames, fps, *, line_count=1, extra_word_frames=0):
@@ -590,7 +637,9 @@ def ensure_closing_card(layers, concept, duration_s, fps):
     if existing is None:
         existing = {"id": "required_brand_end_card", "type": "end_card", "content": {}}
     content = dict(existing.get("content") or {})
-    brand = content.get("brand") or concept.get("brand_or_subject") or "LEAFRAY"
+    brand = sanitize_overlay_text(content.get("brand") or concept.get("brand_or_subject")) or ""
+    if not brand:
+        return [layer for layer in layers if layer["type"] != "end_card"]
     content.update(brand=brand, monogram=content.get("monogram") or "".join(
         word[0] for word in str(brand).split()[:2]), tagline=content.get("tagline") or "")
     content.pop("timing", None)
@@ -672,7 +721,7 @@ def schedule_kinetic_layers(layers, shots, fps):
 
 def overlay_regions(width, height, *, vertical_inset=0.0):
     portrait = height > width
-    x1, y1, x2, y2 = (0.065, 0.10, 0.83, 0.79) if portrait else (0.065, 0.075, 0.935, 0.925)
+    x1, y1, x2, y2 = (120/1080, 288/1920, 1-192/1080, 1-672/1920) if portrait else (0.065, 0.075, 0.935, 0.925)
     y1, y2 = max(y1, vertical_inset), min(y2, 1 - vertical_inset)
     if y2 - y1 < 0.18:
         return {}
@@ -793,10 +842,10 @@ def editorial_fallback_plate(layer, design, width, height, concept):
              if end_card else [content.get("label"), content.get("headline"), *(content.get("lines") or []),
                                content.get("name"), content.get("title"), content.get("metric"),
                                content.get("desc"), content.get("subtitle"), content.get("text")])
-    lines = [str(line).strip() for line in lines if line and str(line).strip()]
-    if not lines:
-        lines = [concept.get("brand_or_subject") or "LEAFRAY"]
+    lines = [clean for line in lines if (clean := sanitize_overlay_text(line))]
     image = Image.new("RGBA", (width, height), dark_bg if (end_card and not transparent_ec) else (0, 0, 0, 0))
+    if not lines:
+        return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGBA2BGRA)
     draw = ImageDraw.Draw(image)
     bm = tokens.get("brandMark") or {}
     req_family = str(bm.get("fontFamily") or tokens.get("display_font") or "Inter")
@@ -820,13 +869,15 @@ def editorial_fallback_plate(layer, design, width, height, concept):
     if end_card:
         x, y = (width - card_width) // 2, (height - card_height) // 2
     else:
-        margin_x = max(pad, int(width * 0.065))
-        margin_y = max(pad, int(height * 0.075))
+        portrait = height > width
+        margin_x = max(pad, int(width * (120/1080 if portrait else 0.065)))
+        margin_y = max(pad, int(height * (288/1920 if portrait else 0.075)))
+        right = int(width * (192/1080 if portrait else 0.065))
+        bottom = int(height * (672/1920 if portrait else 0.075))
         box = content.get("editorial_box", [0.075, 0.08, 0.5, 0.4])
-        x = min(width - card_width - margin_x, max(margin_x, int(box[0] * width)))
-        y = min(height - card_height - margin_y, max(margin_y, int(box[1] * height)))
-        # Clean linear dark scrim + 1px Swiss hairline rule (no rounded pill boxes)
-        draw.rectangle((x, y, x + card_width, y + card_height), fill=(20, 19, 18, 128))
+        x = max(margin_x, min(width - card_width - right, int(box[0] * width)))
+        y = max(margin_y, min(height - card_height - bottom, int(box[1] * height)))
+        # Bare typography with a fine editorial rule.
         draw.line((x + pad, y + card_height - 2, x + card_width - pad, y + card_height - 2),
                   fill=ink_fg, width=1)
     for i, line in enumerate(lines):

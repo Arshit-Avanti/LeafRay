@@ -7,14 +7,14 @@
   "templateDefaultMapping": {
     "cinematic": "quiet_editorial_a24",
     "documentary": "quiet_editorial_a24",
-    "restaurant-food": "swiss_minimalist_coffee",
+    "restaurant-food": "swiss_minimalist_editorial",
     "commercial-ads": "high_contrast_luxury_aesop",
     "personal-branding": "high_contrast_luxury_aesop",
     "high-energy-motion": "punchy_kinetic_reels",
     "viral-shorts": "punchy_kinetic_reels",
-    "podcast": "swiss_minimalist_coffee",
-    "educational": "swiss_minimalist_coffee",
-    "ai-auto-director": "swiss_minimalist_coffee"
+    "podcast": "swiss_minimalist_editorial",
+    "educational": "swiss_minimalist_editorial",
+    "ai-auto-director": "swiss_minimalist_editorial"
   },
   "archetypes": {
     "quiet_editorial_a24": {
@@ -97,10 +97,10 @@
       },
       "ffmpegFiltergraph": "eq=brightness=0.015:contrast=0.98:saturation=0.94,vignette=angle=PI/5:mode=forward,noise=c0s=5:c1s=2:c2s=2:allf=t+u,gradfun=strength=1.2:radius=16"
     },
-    "swiss_minimalist_coffee": {
-      "id": "swiss_minimalist_coffee",
-      "label": "Swiss Minimalist Packaging / Specialty Coffee",
-      "uiLabel": "Swiss Minimalist Coffee",
+    "swiss_minimalist_editorial": {
+      "id": "swiss_minimalist_editorial",
+      "label": "Swiss Minimalist Editorial",
+      "uiLabel": "Swiss Minimalist Editorial",
       "description": "Inter Medium + Space Mono, 12-column Swiss grid, 1px hairline rule chapter marker, left-col-2 end card.",
       "maxFontFamilies": 2,
       "brandMark": {
@@ -123,7 +123,7 @@
         "fontFamily": "Space Mono",
         "fontWeight": 400,
         "fontSizePx": 18,
-        "letterSpacingEm": 0.10,
+        "letterSpacingEm": 0.1,
         "textTransform": "uppercase",
         "anchor": "bottom-left",
         "xPx": 144,
@@ -238,7 +238,7 @@
           "durationMs": 1400
         },
         "endCard": {
-          "trackingFromEm": 0.20,
+          "trackingFromEm": 0.2,
           "trackingToEm": 0.16,
           "sublineDelayMs": 360
         },
@@ -335,6 +335,84 @@
         }
       },
       "ffmpegFiltergraph": "eq=contrast=1.03:saturation=1.02,vignette=angle=PI/7:mode=forward,noise=c0s=2:c1s=1:c2s=1:allf=t+u,gradfun=strength=0.9:radius=16"
+    },
+    "car_spatial_vfx": {
+      "id": "car_spatial_vfx",
+      "label": "Car Edit / Spatial VFX",
+      "uiLabel": "Car Edit / Spatial VFX",
+      "description": "Bold spatial typography, cool asphalt midtones and clean action framing.",
+      "maxFontFamilies": 2,
+      "brandMark": {
+        "fontFamily": "Archivo",
+        "fontWeight": 800,
+        "fontSizePx": 96,
+        "letterSpacingEm": -0.03,
+        "lineHeight": 0.96,
+        "textTransform": "uppercase"
+      },
+      "subline": {
+        "fontFamily": "IBM Plex Mono",
+        "fontWeight": 500,
+        "fontSizePx": 22,
+        "letterSpacingEm": 0.06,
+        "textTransform": "uppercase",
+        "scaleRatio": 4.36
+      },
+      "inShotChapter": {
+        "fontFamily": "Archivo",
+        "fontWeight": 700,
+        "fontSizePx": 32,
+        "letterSpacingEm": -0.01,
+        "textTransform": "uppercase",
+        "anchor": "bottom-left",
+        "xPx": 125,
+        "yPx": 965,
+        "containerStyle": "none",
+        "hairlineRuleColor": "rgba(245,243,238,0.55)",
+        "scrim": "none",
+        "maxLines": 1
+      },
+      "safeMargins": {
+        "marginXPct": 6.5,
+        "marginYPct": 7.5,
+        "marginXPx": 125,
+        "marginYPx": 81,
+        "minNegativeSpacePct": 72
+      },
+      "palette": {
+        "matteBlack": "#14171A",
+        "warmPaperWhite": "#F4F4F0",
+        "graphiteSecondary": "#A6A39D",
+        "accent": "#B7D8F0"
+      },
+      "motion": {
+        "durationMs": 1200,
+        "easing": "cubic-bezier(0.19, 1.0, 0.22, 1.0)",
+        "inShot": {
+          "clipWipeUp": true,
+          "risePx": 28,
+          "durationMs": 650
+        },
+        "endCard": {
+          "scaleFrom": 1.04,
+          "scaleTo": 1.0,
+          "sublineDelayMs": 140
+        },
+        "exitFadeMs": 120
+      },
+      "endCard": {
+        "alignment": "optical-center",
+        "offsetY": -10,
+        "gapPx": 20,
+        "plateMode": "footage_hold",
+        "allowMattePlate": true,
+        "footageHoldTreatment": {
+          "exposureEv": -1.2,
+          "saturation": 0.92,
+          "gaussianBlurPx": 0.0
+        }
+      },
+      "ffmpegFiltergraph": "eq=contrast=1.04:saturation=0.96,format=gbrp,split=2[clean][specular];[specular]format=gray,lut=y='if(gt(val,217),val,0)',gblur=sigma=14,format=gbrp[glow];[clean][glow]blend=all_mode=screen:all_opacity=0.35,format=yuv420p,noise=c0s=2:c1s=1:c2s=1:allf=t+u,gradfun=strength=0.9:radius=16"
     }
   }
 }

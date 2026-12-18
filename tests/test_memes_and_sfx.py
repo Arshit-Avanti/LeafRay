@@ -296,7 +296,7 @@ class MemeEngineContractTests(unittest.TestCase):
         for idx in range(1, len(res.audio_events)):
             self.assertGreaterEqual(res.audio_events[idx].time_sec - res.audio_events[idx - 1].time_sec, 6.0)
 
-        # 2. Commercial template blocks CREATOR_MEME Bollywood audio unless allow_non_commercial_memes=True
+        # 2. Explicit dialogue selection works even on a commercial template.
         blocked_res = plan_memes_with_report(
             choices_ind,
             timeline_duration_s=24.0,
@@ -305,8 +305,8 @@ class MemeEngineContractTests(unittest.TestCase):
             template_id="commercial-ads",
             bollywood_sounds=True,
         )
-        self.assertEqual(blocked_res.audio_events, [])
-        self.assertGreater(blocked_res.blocked_creator_memes, 0)
+        self.assertGreaterEqual(len(blocked_res.audio_events), 1)
+        self.assertEqual(blocked_res.blocked_creator_memes, 0)
 
         allowed_comm = CreativeChoices(
             meme_mode="off", meme_style="indian_desi", allow_non_commercial_memes=True,
@@ -530,6 +530,8 @@ try:
     sv._sfx_pack_combo.setCurrentIndex(sv._sfx_pack_combo.findData("creator_meme"))
     sv._sfx_intensity_combo.setCurrentIndex(sv._sfx_intensity_combo.findData("high"))
     sv._music_bed_combo.setCurrentIndex(sv._music_bed_combo.findData("off"))
+    sv._original_audio_combo.setCurrentIndex(sv._original_audio_combo.findData(60))
+    sv._end_card_combo.setCurrentIndex(sv._end_card_combo.findData("off"))
 
     intent_dict = sv.collect_intent()
     validated = CreativeIntent.model_validate(intent_dict)
@@ -541,6 +543,8 @@ try:
     assert cc.sfx_pack == "creator_meme"
     assert cc.sfx_intensity == "high"
     assert cc.music_bed_mode == "off"
+    assert cc.original_audio_pct == 60
+    assert cc.end_card_mode == "off"
     assert validated.bollywood_sounds is True
     assert "Bollywood" in sv._meme_style_combo.currentText()
 
@@ -554,6 +558,8 @@ try:
     assert loaded["creative_choices"]["sfx_intensity"] == "high"
     assert loaded["creative_choices"]["music_bed_mode"] == "off"
     assert loaded["creative_choices"]["allow_non_commercial_memes"] is True
+    assert loaded["creative_choices"]["original_audio_pct"] == 60
+    assert loaded["creative_choices"]["end_card_mode"] == "off"
     assert loaded["bollywood_sounds"] is True
 
     # Reload into StudioView & verify UI controls match

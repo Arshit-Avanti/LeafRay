@@ -69,8 +69,8 @@
             "shadow": { "type": "string" },
             "grid_px": { "type": "number", "minimum": 4, "maximum": 32 },
             "easing": { "type": "string" },
-            "display_font": { "enum": ["Cormorant Garamond", "Inter", "Marcellus", "Archivo", "Instrument Serif", "Syne", "Barlow Condensed"] },
-            "body_font": { "enum": ["IBM Plex Mono", "Space Mono", "Work Sans", "Inter", "Cormorant Garamond", "Marcellus", "Archivo", "JetBrains Mono"] },
+            "display_font": { "enum": ["Cormorant Garamond", "Inter", "Marcellus", "Archivo", "Instrument Serif", "Syne", "Barlow Condensed", "Work Sans", "IBM Plex Mono", "Space Mono", "JetBrains Mono"] },
+            "body_font": { "enum": ["IBM Plex Mono", "Space Mono", "Work Sans", "Inter", "Cormorant Garamond", "Marcellus", "Archivo", "JetBrains Mono", "Instrument Serif", "Syne", "Barlow Condensed"] },
             "mono_font": { "enum": ["IBM Plex Mono", "Space Mono", "JetBrains Mono"] },
             "script_fallback": { "const": "Noto Sans Devanagari" },
             "numeric_variant": { "const": "tabular-nums" }
@@ -133,7 +133,7 @@
               "speed_profile": {
                 "type": "object",
                 "properties": {
-                  "mode": { "type": "string", "enum": ["constant", "ramp_slow_center", "ramp_punch_in", "ease_decel", "ramp_action_effort", "ramp_climax_slowmo"] },
+                  "mode": { "type": "string", "enum": ["constant", "ramp_slow_center", "ramp_punch_in", "ease_decel", "ramp_action_effort", "ramp_climax_slowmo", "car_piecewise"] },
                   "min_speed": { "type": "number" },
                   "max_speed": { "type": "number" }
                 }
@@ -439,7 +439,7 @@
             "type": "object",
             "required": ["type", "time_s", "gain_db"],
             "properties": {
-              "type": { "type": "string", "enum": ["sub_impact", "riser", "whoosh", "espresso_steam", "espresso_pour", "punch_snap", "soft_chime", "ui_tick", "room_tone", "thud", "motor", "airy", "bang", "puff", "rumble", "beep", "rattle", "hiss"] },
+              "type": { "type": "string", "enum": ["sub_impact", "riser", "whoosh", "espresso_steam", "espresso_pour", "steam", "liquid_pour", "punch_snap", "soft_chime", "ui_tick", "room_tone", "thud", "motor", "airy", "bang", "puff", "rumble", "beep", "rattle", "hiss"] },
               "time_s": { "type": "number" },
               "peak_time_s": { "type": "number" },
               "align_peak": { "type": "boolean" },

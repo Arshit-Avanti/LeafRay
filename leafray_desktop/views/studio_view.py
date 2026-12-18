@@ -223,10 +223,11 @@ class UnifiedStudioView(QWidget):
         arch_lbl.setObjectName("CaptionText")
         self._visual_archetype_combo = QComboBox()
         self._visual_archetype_combo.addItem("Auto (Template Default)", "auto")
-        self._visual_archetype_combo.addItem("Swiss Minimalist Coffee", "swiss_minimalist_coffee")
+        self._visual_archetype_combo.addItem("Swiss Minimalist Editorial", "swiss_minimalist_editorial")
         self._visual_archetype_combo.addItem("Quiet Editorial A24", "quiet_editorial_a24")
         self._visual_archetype_combo.addItem("High-Contrast Luxury", "high_contrast_luxury_aesop")
         self._visual_archetype_combo.addItem("Punchy Kinetic Reels", "punchy_kinetic_reels")
+        self._visual_archetype_combo.addItem("Car Edit / Spatial VFX", "car_spatial_vfx")
         self._visual_archetype_combo.setToolTip(
             "Select the 1920x1080 human-directed typography, margin, and color-finishing studio archetype."
         )
@@ -311,6 +312,17 @@ class UnifiedStudioView(QWidget):
         am_grid.addWidget(self._music_bed_combo, 2, 1)
         am_grid.addWidget(QLabel("Custom Track"), 2, 2)
         am_grid.addLayout(custom_row, 2, 3)
+        self._original_audio_combo = QComboBox()
+        self._original_audio_combo.addItem("Auto", None)
+        for pct in range(101):
+            self._original_audio_combo.addItem(f"{pct}%", pct)
+        am_grid.addWidget(QLabel("Original Audio"), 3, 0)
+        am_grid.addWidget(self._original_audio_combo, 3, 1)
+        self._end_card_combo = QComboBox()
+        for label, key in (("Auto", "auto"), ("Off", "off"), ("On", "on")):
+            self._end_card_combo.addItem(label, key)
+        am_grid.addWidget(QLabel("End Card"), 3, 2)
+        am_grid.addWidget(self._end_card_combo, 3, 3)
         am.addLayout(am_grid)
 
         src_row = QHBoxLayout()
@@ -355,6 +367,8 @@ class UnifiedStudioView(QWidget):
             self._sfx_pack_combo.currentIndexChanged,
             self._sfx_intensity_combo.currentIndexChanged,
             self._music_bed_combo.currentIndexChanged,
+            self._original_audio_combo.currentIndexChanged,
+            self._end_card_combo.currentIndexChanged,
         ):
             w_sig.connect(self._on_audio_meme_changed)
         self._meme_style_combo.currentIndexChanged.connect(self._on_meme_style_changed)
@@ -889,7 +903,8 @@ class UnifiedStudioView(QWidget):
                 self._bollywood_sounds_chk.setChecked(bool(intent.get("bollywood_sounds", False)))
                 self._bollywood_sounds_chk.blockSignals(False)
                 self._visual_archetype_combo.blockSignals(True)
-                va_idx = self._visual_archetype_combo.findData(intent.get("visual_archetype", "auto"))
+                va_value = intent.get("visual_archetype", "auto")
+                va_idx = self._visual_archetype_combo.findData("swiss_minimalist_editorial" if va_value == "swiss_minimalist_coffee" else va_value)
                 self._visual_archetype_combo.setCurrentIndex(va_idx if va_idx >= 0 else 0)
                 self._visual_archetype_combo.blockSignals(False)
                 self._on_audio_meme_changed()
@@ -1008,7 +1023,14 @@ class UnifiedStudioView(QWidget):
             "off": "Raw Audio",
             "custom": "Custom Track",
         }.get(choices["music_bed_mode"], "Auto CC0 Bed")
-        bolly_lbl = " · Bollywood Audio" if self._bollywood_sounds_chk.isChecked() else ""
+        bolly_lbl = ""
+        if self._bollywood_sounds_chk.isChecked():
+            cache = Path(r"D:\LeafRayData\assets\bollywood_memes_cache\audio")
+            bolly_lbl = " · Bollywood Audio" if any(cache.glob("*.wav")) else " · Bollywood audio cache empty"
+        elif choices["meme_mode"] != "off" and not choices["allow_non_commercial_memes"] and self._selected_template_id in (
+            "commercial-ads", "restaurant-food", "educational", "documentary", "personal-branding"
+        ):
+            bolly_lbl = " · Creator assets restricted by commercial guard"
         self._audio_meme_badge.set_status(f"{meme_lbl} · {sfx_lbl} · {bed_lbl}{bolly_lbl}", "sky")
         self.creative_choices_changed.emit({
             **choices,
@@ -1037,6 +1059,8 @@ class UnifiedStudioView(QWidget):
             "music_bed_mode": bed_mode,
             "custom_music_path": custom_path if bed_mode == "custom" else None,
             "allow_non_commercial_memes": self._allow_non_commercial_memes_chk.isChecked(),
+            "original_audio_pct": self._original_audio_combo.currentData(),
+            "end_card_mode": self._end_card_combo.currentData(),
         }
 
     def set_creative_choices(self, choices: dict[str, Any]) -> None:
@@ -1048,6 +1072,8 @@ class UnifiedStudioView(QWidget):
             self._sfx_pack_combo,
             self._sfx_intensity_combo,
             self._music_bed_combo,
+            self._original_audio_combo,
+            self._end_card_combo,
             self._meme_src_builtin_chk,
             self._meme_src_public_chk,
             self._meme_src_vault_chk,
@@ -1065,6 +1091,8 @@ class UnifiedStudioView(QWidget):
                 (self._sfx_pack_combo, "sfx_pack"),
                 (self._sfx_intensity_combo, "sfx_intensity"),
                 (self._music_bed_combo, "music_bed_mode"),
+                (self._original_audio_combo, "original_audio_pct"),
+                (self._end_card_combo, "end_card_mode"),
             ):
                 idx = combo.findData(choices.get(key))
                 if idx >= 0:
@@ -1079,7 +1107,8 @@ class UnifiedStudioView(QWidget):
             if "bollywood_sounds" in choices:
                 self._bollywood_sounds_chk.setChecked(bool(choices.get("bollywood_sounds", False)))
             if "visual_archetype" in choices:
-                va_idx = self._visual_archetype_combo.findData(choices.get("visual_archetype"))
+                va_value = choices.get("visual_archetype")
+                va_idx = self._visual_archetype_combo.findData("swiss_minimalist_editorial" if va_value == "swiss_minimalist_coffee" else va_value)
                 if va_idx >= 0:
                     self._visual_archetype_combo.setCurrentIndex(va_idx)
         finally:

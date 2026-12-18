@@ -392,17 +392,19 @@ function lintScene(sceneSpec, designTokens = null, { mutate = true } = {}) {
   const sm = tok.safeMargins || {};
   const minX = Math.max(0.065, Number(sm.marginXPct ?? 6.5) / 100.0);
   const minY = Math.max(0.075, Number(sm.marginYPct ?? 7.5) / 100.0);
+  const portrait = Number(spec.meta?.height || 1080) > Number(spec.meta?.width || 1920);
+  const [left, top, right, bottom] = portrait ? [120/1080, 288/1920, 192/1080, 672/1920] : [minX, minY, minX, minY];
   for (const lyr of layers) {
     const c = lyr.content || {};
     const box = c.editorial_box;
     if (Array.isArray(box) && box.length === 4 && lyr.type !== 'end_card' && lyr.type !== 'monumental_behind') {
       const [x1, y1, x2, y2] = box.map(Number);
-      const nx1 = Math.max(minX, x1);
-      const ny1 = Math.max(minY, y1);
-      let nx2 = Math.min(1.0 - minX, x2);
-      let ny2 = Math.min(1.0 - minY, y2);
-      if (nx2 <= nx1 + 0.05) nx2 = Math.min(1.0 - minX, nx1 + 0.22);
-      if (ny2 <= ny1 + 0.04) ny2 = Math.min(1.0 - minY, ny1 + 0.12);
+      const nx1 = Math.min(1-right-0.05, Math.max(left, x1));
+      const ny1 = Math.min(1-bottom-0.04, Math.max(top, y1));
+      let nx2 = Math.min(1.0 - right, x2);
+      let ny2 = Math.min(1.0 - bottom, y2);
+      if (nx2 <= nx1 + 0.05) nx2 = Math.min(1.0 - right, nx1 + 0.22);
+      if (ny2 <= ny1 + 0.04) ny2 = Math.min(1.0 - bottom, ny1 + 0.12);
       if (nx1 !== x1 || ny1 !== y1 || nx2 !== x2 || ny2 !== y2) {
         c.editorial_box = [Number(nx1.toFixed(4)), Number(ny1.toFixed(4)), Number(nx2.toFixed(4)), Number(ny2.toFixed(4))];
         rec('safe-margins', String(lyr.id || lyr.type), `Clamped editorial_box inside safe margins (${minX.toFixed(3)}, ${minY.toFixed(3)}).`);
@@ -418,10 +420,14 @@ function lintScene(sceneSpec, designTokens = null, { mutate = true } = {}) {
     typo.mono_font || tok.mono_font,
   ].filter(Boolean))];
   if (fams.length > 2) {
-    const keep = fams.slice(0, 2);
-    if (tok.mono_font && !keep.includes(tok.mono_font)) tok.mono_font = keep[1];
-    if (typo.mono_font && !keep.includes(typo.mono_font)) typo.mono_font = keep[1];
-    rec('max-frame-density', 'design_tokens', `Clamped font families ${fams.join(',')} -> max 2 (${keep.join(',')}).`);
+    const displayFamily = typo.display_font || tok.display_font || "Inter";
+    tok.body_font = displayFamily;
+    typo.body_font = displayFamily;
+    rec('max-frame-density', 'design_tokens', 'Unified display and body families.');
+  }
+  const monoFonts = new Set(['IBM Plex Mono', 'Space Mono', 'JetBrains Mono']);
+  for (const fonts of [tok, typo]) {
+    if (fonts.mono_font && !monoFonts.has(fonts.mono_font)) fonts.mono_font = 'Space Mono';
   }
   if (Number(sm.minNegativeSpacePct ?? 72) < 70) {
     sm.minNegativeSpacePct = 70;
@@ -519,7 +525,23 @@ function lintScene(sceneSpec, designTokens = null, { mutate = true } = {}) {
   };
 }
 
+const OVERLAY_COPY_KEYS = new Set(['headline', 'brand', 'tagline', 'monogram', 'eyebrow', 'kicker', 'subtitle', 'subtext', 'detail', 'desc', 'title', 'label', 'caption', 'footnote', 'metric', 'static_value', 'text', 'name', 'role', 'code', 'value_text', 'lines', 'emphasis_words']);
+function cleanOverlayText(value) {
+  if (typeof value !== 'string' || /[{}\[\]]|"\s*[:,]|\b(?:null|undefined|nan)\b/i.test(value)) return '';
+  return (value.match(/[\p{L}\p{N}]/gu) || []).length >= 2 ? value.trim() : '';
+}
+function sanitizeOverlayContent(content) {
+  for (const [key, value] of Object.entries(content || {})) {
+    if (OVERLAY_COPY_KEYS.has(key)) {
+      content[key] = Array.isArray(value) ? value.map(cleanOverlayText).filter(Boolean) : cleanOverlayText(value);
+    } else if (['bars', 'nodes', 'points'].includes(key) && Array.isArray(value)) {
+      value.forEach(sanitizeOverlayContent);
+    }
+  }
+}
+
 function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
+  for (const layer of comp.motion_graphics?.layers || []) sanitizeOverlayContent(layer.content);
   lintScene(comp, comp.design_system?.tokens, { mutate: true });
   const { meta, design_system, motion_graphics } = comp;
   const token = design_system.tokens || {};
@@ -585,9 +607,9 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
     display: flex; flex-direction: column; justify-content: center;
     padding: ${Math.round((sm.marginYPx ?? 86) * sy)}px ${Math.round((sm.marginXPx ?? 144) * sx)}px;
   }
-  .kinetic-hero.align-center { align-items: center; text-align: center; background: linear-gradient(0deg, rgba(20,19,18,0.38) 0%, rgba(20,19,18,0.16) 50%, rgba(20,19,18,0.0) 100%); }
-  .kinetic-hero.align-left { align-items: flex-start; text-align: left; background: linear-gradient(90deg, rgba(20,19,18,0.44) 0%, rgba(20,19,18,0.18) 45%, rgba(20,19,18,0.0) 72%); }
-  .kinetic-hero.align-right { align-items: flex-end; text-align: right; background: linear-gradient(270deg, rgba(20,19,18,0.44) 0%, rgba(20,19,18,0.18) 45%, rgba(20,19,18,0.0) 72%); }
+  .kinetic-hero.align-center { align-items: center; text-align: center; background: transparent; }
+  .kinetic-hero.align-left { align-items: flex-start; text-align: left; background: transparent; }
+  .kinetic-hero.align-right { align-items: flex-end; text-align: right; background: transparent; }
   .eyebrow {
     font-family: '${sl.fontFamily || typo.mono_font || 'Space Mono'}', '${scriptFallback}', monospace;
     font-size: ${Math.round((sl.fontSizePx || 17) * sMin)}px; font-weight: ${sl.fontWeight || 400};
@@ -678,7 +700,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   /* In-Shot Chapter Marker (Bare Editorial Type + Optional 1px Swiss Hairline + Bottom Scrim) */
   .chapter-scrim {
     position: absolute; left: 0; right: 0; bottom: 0; height: 34%; pointer-events: none;
-    background: ${ch.scrim || 'linear-gradient(0deg, rgba(20,19,18,0.36) 0%, rgba(20,19,18,0.0) 28%)'};
+    background: transparent;
   }
   .chapter-editorial {
     position: absolute; display: inline-flex; flex-direction: column; gap: 8px;
@@ -1540,11 +1562,7 @@ const domLayers = LAYERS.map(layer => {
     if (layer.type === 'chapter_badge') { box.style.flexWrap = 'nowrap'; box.style.overflowWrap = 'normal'; }
     box.style.color = contrast.ink;
     box.style.setProperty('--local-accent', contrast.accent);
-    box.style.background = (layer.type === 'chapter_badge')
-      ? 'transparent'
-      : (contrast.scrim_alpha
-          ? contrast.scrim + Math.round(Math.min(0.45, contrast.scrim_alpha) * 255).toString(16).padStart(2, '0')
-          : 'transparent');
+    box.style.background = 'transparent';
     for (const copyEl of box.querySelectorAll('div, span')) {
       copyEl.style.color = '';
     }
