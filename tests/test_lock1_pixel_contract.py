@@ -56,7 +56,10 @@ class LockOneTests(unittest.TestCase):
         plate = tmp_path / "plate.mov"
         source.write_text(json.dumps(comp), encoding="utf-8")
         subprocess.run([_resolve_node_exe(), str(WEB_RENDERER), str(source), "leafray_foreground", str(plate)],
-                       env={**os.environ, "LEAFRAY_FFMPEG_EXE": resolve_ffmpeg()}, check=True, timeout=180)
+                       env={**os.environ, "LEAFRAY_FFMPEG_EXE": resolve_ffmpeg(),
+                            "LEAFRAY_BROWSER_PROFILE_DIR": str(tmp_path / "stale_profile"),
+                            "LEAFRAY_RUNTIME_TMP": str(tmp_path / "stale_runtime")},
+                       check=True, timeout=180)
         reader = AlphaMovReader(str(plate), 1920, 1080, [18, 54, 71])
         try:
             for end in (False, True, True):

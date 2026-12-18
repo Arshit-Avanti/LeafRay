@@ -79,6 +79,21 @@ function resolveBrowserExecutable() {
   throw new Error('No supported Edge/Chromium browser found.');
 }
 
+function resolveLocalChromiumFallback() {
+  const shellRoot = 'D:\\LeafRayData\\temp\\pkg_cache\\hyperframes\\chrome\\chrome-headless-shell';
+  if (fs.existsSync(shellRoot)) {
+    const versions = fs.readdirSync(shellRoot, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && /^win64-[0-9.]+$/.test(entry.name))
+      .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
+    for (const version of versions) {
+      const exe = path.join(shellRoot, version.name, 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
+      if (fs.existsSync(exe)) return exe;
+    }
+  }
+  const chrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+  return fs.existsSync(chrome) ? chrome : null;
+}
+
 function resolveFfmpegExecutable() {
   const wingetFfmpeg = process.env.LOCALAPPDATA
     ? path.join(
@@ -1735,7 +1750,14 @@ async function main() {
   const { server, baseUrl } = await startLocalAssetServer();
   const exePath = resolveBrowserExecutable();
   const ffmpegExe = resolveFfmpegExecutable();
-  const browserProfile = prepareBrowserProfile('puppeteer-');
+  // A prior worker can leave inherited paths scoped to another job. Isolate
+  // the profile, crashpad, cache and environment home of each renderer batch.
+  const profileParent = path.resolve('D:\\LeafRayData\\temp\\browser_profile');
+  fs.mkdirSync(profileParent, { recursive: true });
+  const batchProfileRoot = fs.mkdtempSync(path.join(profileParent, 'pro-render-'));
+  process.env.LEAFRAY_BROWSER_PROFILE_DIR = batchProfileRoot;
+  process.env.LEAFRAY_RUNTIME_TMP = path.join(batchProfileRoot, 'runtime_tmp');
+  let browserProfile = prepareBrowserProfile('puppeteer-');
 
   let browser;
   try {
@@ -1743,10 +1765,10 @@ async function main() {
       '--no-sandbox',
       '--disable-setuid-sandbox',
       '--enable-webgl',
+      ...(process.env.LEAFRAY_BROWSER_DIAGNOSTICS === '1' ? ['--enable-logging=stderr', '--v=1'] : []),
       '--ignore-gpu-blocklist',
       '--disable-dev-shm-usage',
       '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
-      ...browserProfile.profileArgs,
     ];
     if (process.platform === 'win32') {
       launchArgs.push('--use-gl=angle', '--use-angle=d3d11');
@@ -1754,13 +1776,33 @@ async function main() {
       launchArgs.push('--use-gl=angle', '--use-angle=swiftshader');
     }
 
-    browser = await puppeteer.launch({
-      executablePath: exePath,
-      headless: 'new',
+    const fallbackExecutable = process.platform === 'win32' && exePath.toLowerCase().endsWith('msedge.exe')
+      ? resolveLocalChromiumFallback() : null;
+    const launchBatch = (executablePath, timeout) => puppeteer.launch({
+      executablePath,
+      headless: executablePath.toLowerCase().endsWith('chrome-headless-shell.exe') ? 'shell' : 'new',
+      dumpio: process.env.LEAFRAY_BROWSER_DIAGNOSTICS === '1',
+      timeout,
+      pipe: true,
       userDataDir: browserProfile.userDataDir,
       env: browserProfile.browserEnv,
-      args: launchArgs,
+      args: [...launchArgs, ...browserProfile.profileArgs],
     });
+    try {
+      browser = await launchBatch(exePath, fallbackExecutable ? 15000 : 30000);
+    } catch (error) {
+      if (!fallbackExecutable) throw error;
+      // Edge can refuse remote debugging before creating a usable session,
+      // including on machines with failing Windows known-folder resolution.
+      // Recover with one local Chromium batch; never restart Edge repeatedly.
+      console.warn('Edge session unavailable; attempting installed Chromium:', error.message);
+      browserProfile.cleanup();
+      process.env.LEAFRAY_BROWSER_PROFILE_DIR = path.join(batchProfileRoot, 'chromium');
+      process.env.LEAFRAY_RUNTIME_TMP = path.join(batchProfileRoot, 'chromium_runtime');
+      browserProfile = prepareBrowserProfile('chrome-');
+      browser = await launchBatch(fallbackExecutable, 30000);
+      console.log('Browser fallback: local Chromium');
+    }
 
     for (const p of passes) {
       await renderSinglePass({
@@ -1778,6 +1820,17 @@ async function main() {
     if (browser) await browser.close();
     server.close();
     browserProfile.cleanup();
+    // Remove only the unique directory created by this render batch.
+    try {
+      const resolved = fs.realpathSync(batchProfileRoot);
+      const parent = fs.realpathSync(profileParent);
+      if (path.dirname(resolved).toLowerCase() === parent.toLowerCase()
+          && path.basename(resolved).startsWith('pro-render-')) {
+        fs.rmSync(resolved, { recursive: true, force: true });
+      }
+    } catch {
+      // Browser-owned files can briefly remain locked on Windows.
+    }
   }
 }
 

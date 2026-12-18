@@ -918,6 +918,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     browser_passes = []
     graphics_paths = {}
     browser_launches = 0
+    browser_fallback = False
     pixel_checks = [check for info in hits.values() for check in info.get("rendered_pixel_checks", [])]
     fallback_layers = {}
     closing_reference = None
@@ -994,6 +995,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 env=env, capture_output=True, text=True, timeout=600, **SAFE_SUBPROCESS_KWARGS
             )
             browser_launches = 1
+            browser_fallback = "Browser fallback: local Chromium" in proc.stdout
             for job in batch_jobs:
                 if proc.returncode != 0:
                     pass_layers = [layer for layer in mg_layers if layer["z_layer"] == job["z_layer"]]
@@ -1800,6 +1802,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             "browser_passes_started": browser_passes,
         },
         "browser_launches": browser_launches,
+        "browser_fallback": browser_fallback,
         "matte_frames_skipped": max(0, len(misses) - len(matte_frames)),
         "python_peak_rss_mb": peak_rss_mb,
         "size_mb": round(out_mp4.stat().st_size / 1e6, 2),
