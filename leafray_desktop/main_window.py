@@ -219,11 +219,14 @@ class MainWindow(QMainWindow):
         # Views Stack
         self._stack = QStackedWidget()
         self._studio_view = UnifiedStudioView(self._thumb_cache)
+        saved_llm = str(self._settings.value("llm_backend", "llama_cpp") or "llama_cpp")
+        self._studio_view.set_llm_backend(saved_llm)
         self._projects_view = ProjectsView()
         self._brands_view = BrandsView()
         self._activity_view = ActivityView()
         self._settings_view = SettingsView()
         self._settings_view.set_reduced_motion(self._reduced_motion)
+        self._settings_view.set_llm_backend(saved_llm)
         self._advanced_view = AdvancedWorkspaceView(self._thumb_cache)
 
         # Contextual & backward-compatible attribute aliases preserving every workspace hook
@@ -264,6 +267,7 @@ class MainWindow(QMainWindow):
         self._studio_view.retry_production_requested.connect(self._retry_last_production)
         self._studio_view.new_creation_requested.connect(self._coordinator.reset_to_idle)
         self._studio_view.export_artifact_requested.connect(self._export_artifact)
+        self._studio_view.export_nle_requested.connect(self._export_nle_timeline)
         self._studio_view.request_improvements_requested.connect(self._request_creative_improvements)
         self._studio_view.prepare_delivery_requested.connect(self._prepare_delivery)
         self._studio_view.open_advanced_requested.connect(self._open_advanced_tab)
@@ -309,9 +313,11 @@ class MainWindow(QMainWindow):
         self._queue_view.cancel_job_requested.connect(self._cancel_job)
         self._outputs_view.preview_artifact_requested.connect(self._preview_artifact)
         self._outputs_view.export_artifact_requested.connect(self._export_artifact)
+        self._outputs_view.export_nle_requested.connect(self._export_nle_timeline)
 
         self._settings_view.reduced_motion_changed.connect(self._set_reduced_motion)
         self._settings_view.operating_mode_changed.connect(self._studio_view.set_operating_mode)
+        self._settings_view.llm_backend_changed.connect(self._set_llm_backend)
         self._settings_view.open_manual_tools_requested.connect(lambda: self.navigate_to("advanced"))
 
     def _setup_shortcuts(self) -> None:
@@ -324,6 +330,11 @@ class MainWindow(QMainWindow):
         self._reduced_motion = enabled
         self._settings.setValue("reduced_motion", enabled)
         CollapsibleSection.reduced_motion = enabled
+
+    def _set_llm_backend(self, backend: str) -> None:
+        clean = "openvino_genai" if backend == "openvino_genai" else "llama_cpp"
+        self._settings.setValue("llm_backend", clean)
+        self._studio_view.set_llm_backend(clean)
 
     def show_toast(self, message: str, kind: str = "info") -> None:
         bg, fg, border = {
@@ -734,6 +745,16 @@ class MainWindow(QMainWindow):
             "artifact_export_copy",
             {"project_id": project_id, "artifact_id": artifact_id, "dest_path": dest_path},
             _exported,
+            lambda code, message: self.show_toast(
+                "Choose a new filename or output location." if code == "DENIED" else message, "error"
+            ),
+        )
+
+    def _export_nle_timeline(self, project_id: str, artifact_id: str, dest_path: str, fmt: str) -> None:
+        self._bridge.call_async(
+            "artifact_export_nle",
+            {"project_id": project_id, "artifact_id": artifact_id, "dest_path": dest_path, "fmt": fmt},
+            lambda res: self.show_toast(f"Exported NLE timeline ({res['fmt'].upper()}) to {res['exported_path']}", "success"),
             lambda code, message: self.show_toast(
                 "Choose a new filename or output location." if code == "DENIED" else message, "error"
             ),

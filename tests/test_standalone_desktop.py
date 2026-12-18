@@ -198,3 +198,155 @@ class StudioProcessTests(unittest.IsolatedAsyncioTestCase):
         finally:
             if child is not None:
                 child.Close()
+
+
+class PhaseDDesktopActivationTests(unittest.TestCase):
+    def test_phase_d_desktop_ipc_engine_health_ui_and_nle_export(self):
+        """Launch desktop-serve worker over Named Pipe IPC, inspect Pro Engines, UI widgets, NLE export, & LEAFRAY.lnk."""
+        code = """
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import traceback
+import xml.etree.ElementTree as ET
+from PySide6.QtWidgets import QApplication
+from leafray_desktop.bridge import WorkerBridge
+from leafray_desktop.main_window import MainWindow
+from leafray_stack.engines.python import resolve_ffmpeg
+from leafray_worker.errors import WorkerError
+from leafray_worker.templates import CreativeIntent
+
+root, report = map(Path, sys.argv[1:])
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+app = QApplication([])
+bridge = WorkerBridge(root)
+try:
+    health = bridge.start()
+    pe = health.get("pro_engines") or {}
+    assert pe.get("llama_cpp", {}).get("status") == "active", pe
+    assert pe.get("kokoro_onnx", {}).get("status") == "active", pe
+    assert pe.get("birefnet", {}).get("status") == "active", pe
+    assert pe.get("depth_anything_v2", {}).get("status") == "active", pe
+    assert pe.get("deepfilternet", {}).get("status") == "active", pe
+    assert pe.get("faster_whisper", {}).get("status") == "active", pe
+    assert pe.get("openvino_genai", {}).get("status") == "partial", pe
+    assert pe.get("whisperx", {}).get("status") == "blocked", pe
+
+    win = MainWindow(data_root=root)
+    win._settings_view.update_health(health, bridge.worker_pid)
+    win._studio_view._voiceover_edit.setText("Handcrafted morning roast.")
+    win._studio_view._denoise_chk.setChecked(True)
+    win._studio_view._depth_chk.setChecked(True)
+    intent_dict = win._studio_view.collect_intent()
+    validated = CreativeIntent.model_validate(intent_dict)
+    assert validated.voiceover_text == "Handcrafted morning roast."
+    assert validated.denoise_dialogue is True
+    assert validated.enable_depth_parallax is True
+    assert validated.llm_backend in ("llama_cpp", "openvino_genai")
+    win._poll_timer.stop()
+    win._toast_timer.stop()
+    win._bridge.stop()
+    win.close()
+
+    # Create a tiny valid clip and test timeline render -> NLE XML/EDL IPC export
+    sample_mp4 = root / "sample.mp4"
+    sample_mp4.parent.mkdir(parents=True, exist_ok=True)
+    ff = resolve_ffmpeg()
+    subprocess.run(
+        [ff, "-y", "-f", "lavfi", "-i", "color=c=0x1e293b:s=320x180:r=24:d=1",
+         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(sample_mp4)],
+        check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    bridge.call_sync("project_create", {"project_id": "phase-d-ipc", "name": "Phase D IPC"})
+    imp = bridge.call_sync("media_import", {"project_id": "phase-d-ipc", "source_path": str(sample_mp4)})
+    asset_id = imp["asset"]["asset_id"]
+    tl_res = bridge.call_sync("timeline_create", {
+        "project_id": "phase-d-ipc",
+        "name": "Phase D Seq",
+        "aspect_ratio": "16:9",
+    })
+    tl = tl_res["timeline"]
+    tl2 = bridge.call_sync("timeline_add_clip", {
+        "project_id": "phase-d-ipc",
+        "timeline_id": tl["timeline_id"],
+        "expected_revision": tl["revision"],
+        "asset_id": asset_id,
+        "in_ms": 0,
+        "out_ms": 900,
+    })["timeline"]
+    rjob = bridge.call_sync("timeline_render", {
+        "project_id": "phase-d-ipc",
+        "timeline_id": tl["timeline_id"],
+        "mode": "preview",
+        "revision": tl2["revision"],
+    })["job"]
+    import time
+    for _ in range(80):
+        cur = bridge.call_sync("job_get", {"project_id": "phase-d-ipc", "job_id": rjob["job_id"]})["job"]
+        if cur["status"] == "succeeded":
+            break
+        if cur["status"] in ("failed", "cancelled"):
+            raise AssertionError(f"Render job failed: {cur}")
+        time.sleep(0.2)
+    else:
+        raise AssertionError("Render job timed out")
+    art_id = cur["result"]["artifact_id"]
+    (root / "exports_test").mkdir(parents=True, exist_ok=True)
+    xml_out = root / "exports_test" / "out.xml"
+    edl_out = root / "exports_test" / "out.edl"
+    res_xml = bridge.call_sync("artifact_export_nle", {
+        "project_id": "phase-d-ipc", "artifact_id": art_id, "dest_path": str(xml_out), "fmt": "xml",
+    })
+    res_edl = bridge.call_sync("artifact_export_nle", {
+        "project_id": "phase-d-ipc", "artifact_id": art_id, "dest_path": str(edl_out), "fmt": "edl",
+    })
+    ET.parse(res_xml["exported_path"])
+    assert "TITLE:" in Path(res_edl["exported_path"]).read_text(encoding="utf-8")
+    try:
+        bridge.call_sync("artifact_export_nle", {
+            "project_id": "phase-d-ipc", "artifact_id": art_id, "dest_path": str(xml_out), "fmt": "xml",
+        })
+    except WorkerError as exc:
+        assert exc.failure.name == "DENIED"
+    else:
+        raise AssertionError("Duplicate NLE export path must be denied")
+    report.write_text("ok", encoding="utf-8")
+except Exception:
+    report.write_text(traceback.format_exc(), encoding="utf-8")
+finally:
+    bridge.stop()
+"""
+        stage_py = Path(r"D:\LeafRayData\temp\stage00c\.venv\Scripts\python.exe")
+        runner = stage_py if stage_py.is_file() else Path(sys.executable)
+        with tempfile.TemporaryDirectory(dir=r"D:\LeafRayData\temp") as temp:
+            scratch = Path(temp)
+            report = scratch / "phase_d.txt"
+            proc = subprocess.run(
+                [str(runner), "-E", "-s", "-B", "-c", code, str(scratch / "data"), str(report)],
+                cwd=REPO_ROOT, env={**explorer_env(scratch), "QT_QPA_PLATFORM": "offscreen"},
+                capture_output=True, text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            rep_txt = report.read_text(encoding="utf-8") if report.is_file() else ""
+            self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr}\nreport={rep_txt}")
+            self.assertEqual(rep_txt, "ok")
+
+        # Verify desktop shortcut C:\Users\Arshit Anand\OneDrive\Desktop\LEAFRAY.lnk
+        lnk_path = Path(r"C:\Users\Arshit Anand\OneDrive\Desktop\LEAFRAY.lnk")
+        if lnk_path.is_file():
+            ps = (
+                "$ws = New-Object -ComObject WScript.Shell; "
+                f"$l = $ws.CreateShortcut('{lnk_path}'); "
+                "Write-Output ($l.TargetPath + '|' + $l.Arguments + '|' + $l.WorkingDirectory + '|' + $l.IconLocation)"
+            )
+            out = subprocess.check_output(
+                ["powershell", "-NoProfile", "-Command", ps],
+                text=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
+            ).strip()
+            target, args, workdir, icon = out.split("|")
+            self.assertEqual(target.lower(), r"d:\leafraydata\temp\stage00c\.venv\scripts\pythonw.exe")
+            self.assertEqual(args, r"-E -s -B -m leafray_desktop --data-root D:\LeafRayData")
+            self.assertEqual(workdir.lower(), r"d:\leafray")
+            self.assertEqual(icon.lower(), r"d:\leafray\leafray_desktop\assets\leafray.ico,0")

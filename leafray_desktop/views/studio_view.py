@@ -52,6 +52,7 @@ class UnifiedStudioView(QWidget):
     new_creation_requested = Signal()
     prepare_delivery_requested = Signal(str, str)
     export_artifact_requested = Signal(str, str, str)  # project_id, artifact_id, dest_path
+    export_nle_requested = Signal(str, str, str, str)  # project_id, artifact_id, dest_path, fmt ("xml"|"edl")
     request_improvements_requested = Signal(str)  # improvement notes
     open_advanced_requested = Signal(str)  # tab key ("media"|"analysis"|"timeline"|"styles")
     open_projects_requested = Signal()
@@ -62,6 +63,7 @@ class UnifiedStudioView(QWidget):
         self._aspect = "9:16"
         self._mode = "edit"
         self._operating_mode = "autonomous"
+        self._llm_backend = "llama_cpp"
         self._templates: list[dict[str, Any]] = []
         self._niches: dict[str, list[str]] = {}
         self._brands: list[dict[str, Any]] = []
@@ -269,6 +271,15 @@ class UnifiedStudioView(QWidget):
         self._preset_combo.addItems(["standard", "high", "preview"])
         self._ref_video_edit = QLineEdit()
         self._ref_video_edit.setPlaceholderText("Optional reference video / link note")
+        self._voiceover_edit = QLineEdit()
+        self._voiceover_edit.setPlaceholderText("Optional short narration script synthesized locally via Kokoro TTS")
+        self._asr_combo = QComboBox()
+        self._asr_combo.addItem("Auto (Faster-Whisper INT8 / Whisper)", "auto")
+        self._asr_combo.addItem("Faster-Whisper INT8", "faster_whisper")
+        self._asr_combo.addItem("Sherpa-ONNX (Hindi / Hinglish)", "sherpa_onnx")
+        self._asr_combo.addItem("Whisper.cpp (Fallback)", "whisper_cpp")
+        self._denoise_chk = QCheckBox("Clean Voice Audio (DeepFilterNet 48 kHz)")
+        self._depth_chk = QCheckBox("2.5D Depth & BiRefNet Cutout (Subject Depth)")
 
         og.addWidget(QLabel("Niche Override"), 0, 0)
         og.addWidget(self._niche_combo, 0, 1)
@@ -286,6 +297,12 @@ class UnifiedStudioView(QWidget):
         og.addWidget(self._preset_combo, 3, 1)
         og.addWidget(QLabel("Reference Video"), 3, 2)
         og.addWidget(self._ref_video_edit, 3, 3)
+        og.addWidget(QLabel("Local AI Voiceover"), 4, 0)
+        og.addWidget(self._voiceover_edit, 4, 1)
+        og.addWidget(QLabel("Speech Engine"), 4, 2)
+        og.addWidget(self._asr_combo, 4, 3)
+        og.addWidget(self._denoise_chk, 5, 0, 1, 2)
+        og.addWidget(self._depth_chk, 5, 2, 1, 2)
         self._opt_drawer.content_layout.addLayout(og)
         s3.addWidget(self._opt_drawer)
         cc.addWidget(step3)
@@ -436,6 +453,10 @@ class UnifiedStudioView(QWidget):
         manual_tl_btn.clicked.connect(lambda: self.open_advanced_requested.emit("timeline"))
 
         del_actions.addWidget(self._download_btn)
+        self._export_nle_btn = QPushButton("Export Pro NLE (XML/EDL)...")
+        self._export_nle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._export_nle_btn.clicked.connect(self._on_export_nle)
+        del_actions.addWidget(self._export_nle_btn)
         del_actions.addWidget(manual_tl_btn)
         self._play_exported_btn = QPushButton("Play Exported Video")
         self._play_exported_btn.setVisible(False)
@@ -556,6 +577,9 @@ class UnifiedStudioView(QWidget):
             self._opt_drawer.set_expanded(True)
         elif op_mode == "autonomous":
             self._opt_drawer.set_expanded(False)
+
+    def set_llm_backend(self, backend: str) -> None:
+        self._llm_backend = "openvino_genai" if backend == "openvino_genai" else "llama_cpp"
 
     def _on_format_changed(self, aspect: str) -> None:
         self._aspect = aspect
@@ -765,6 +789,11 @@ class UnifiedStudioView(QWidget):
             "target_duration_seconds": int(self._duration_spin.value()),
             "aspect_ratio": self._aspect,
             "render_quality_preset": self._preset_combo.currentText(),
+            "voiceover_text": self._voiceover_edit.text().strip(),
+            "denoise_dialogue": self._denoise_chk.isChecked(),
+            "enable_depth_parallax": self._depth_chk.isChecked(),
+            "asr_backend": str(self._asr_combo.currentData() or "auto"),
+            "llm_backend": self._llm_backend,
         }
 
     def take_external_review_approval(self) -> bool:
@@ -913,6 +942,23 @@ class UnifiedStudioView(QWidget):
         dest, _ = QFileDialog.getSaveFileName(self, "Save Finished Video", f"leafray-{aid}.mp4", "MP4 Video (*.mp4)")
         if dest:
             self.export_artifact_requested.emit(pid, aid, str(Path(dest)))
+
+    def _on_export_nle(self) -> None:
+        if not self._last_artifact:
+            return
+        aid = self._last_artifact["artifact_id"]
+        pid = self._last_artifact["project_id"]
+        dest, selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Export Pro NLE Timeline",
+            f"leafray-{aid}.xml",
+            "FCP7 XML (DaVinci Resolve / Premiere) (*.xml);;CMX 3600 EDL (*.edl)",
+        )
+        if dest:
+            fmt = "edl" if (dest.lower().endswith(".edl") or "EDL" in selected_filter) else "xml"
+            if not dest.lower().endswith((".xml", ".edl")):
+                dest = f"{dest}.{fmt}"
+            self.export_nle_requested.emit(pid, aid, str(Path(dest)), fmt)
 
     def mark_exported_path(self, exported_path: str) -> None:
         self._last_exported_path = exported_path

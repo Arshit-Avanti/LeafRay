@@ -28,6 +28,11 @@ def main() -> int:
             prefer_qsv=bool(cfg.get("prefer_qsv", True)),
             user_feedback=str(cfg.get("user_feedback", "")),
             template_id=str(cfg.get("template_id", "")),
+            voiceover_text=str(cfg.get("voiceover_text", "")),
+            denoise_dialogue=bool(cfg.get("denoise_dialogue", False)),
+            enable_depth_parallax=bool(cfg.get("enable_depth_parallax", False)),
+            asr_backend=str(cfg.get("asr_backend", "auto") or "auto"),
+            llm_backend=str(cfg.get("llm_backend", "llama_cpp") or "llama_cpp"),
         )
     out_report = Path(cfg["report_path"])
     out_report.write_text(json.dumps(report, indent=2), encoding="utf-8")

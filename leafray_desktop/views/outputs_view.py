@@ -29,6 +29,7 @@ class OutputsHistoryView(QWidget):
 
     preview_artifact_requested = Signal(str, str)
     export_artifact_requested = Signal(str, str, str)
+    export_nle_requested = Signal(str, str, str, str)  # project_id, artifact_id, dest_path, fmt
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -77,7 +78,12 @@ class OutputsHistoryView(QWidget):
         self._export_btn.setEnabled(False)
         self._export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._export_btn.clicked.connect(self._on_export)
+        self._export_nle_btn = QPushButton("Export Pro NLE (XML/EDL)...")
+        self._export_nle_btn.setEnabled(False)
+        self._export_nle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._export_nle_btn.clicked.connect(self._on_export_nle)
         act_row.addStretch(1)
+        act_row.addWidget(self._export_nle_btn)
         act_row.addWidget(self._export_btn)
         rl.addLayout(act_row)
 
@@ -110,6 +116,7 @@ class OutputsHistoryView(QWidget):
         if not artifacts:
             self._selected = None
             self._export_btn.setEnabled(False)
+            self._export_nle_btn.setEnabled(False)
             self._player.clear_media("No completed exports yet.")
         elif self._selected is None or not any(
             a["artifact_id"] == self._selected["artifact_id"] for a in artifacts
@@ -126,6 +133,7 @@ class OutputsHistoryView(QWidget):
         a = self._artifacts[idx]
         self._selected = a
         self._export_btn.setEnabled(True)
+        self._export_nle_btn.setEnabled(True)
         dur = format_ms(a.get("total_duration_ms")) if a.get("total_duration_ms") else "-"
         enc = "Intel Quick Sync (H.264)" if a.get("encoder") == "h264_qsv" else "CPU Fallback (H.264)"
         self._meta_lbl.setText(
@@ -146,4 +154,25 @@ class OutputsHistoryView(QWidget):
                 self._selected["project_id"],
                 self._selected["artifact_id"],
                 str(Path(dest)),
+            )
+
+    def _on_export_nle(self) -> None:
+        if not self._selected:
+            return
+        aid = self._selected["artifact_id"]
+        dest, selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Export Pro NLE Timeline",
+            f"leafray-{aid}.xml",
+            "FCP7 XML (DaVinci Resolve / Premiere) (*.xml);;CMX 3600 EDL (*.edl)",
+        )
+        if dest:
+            fmt = "edl" if (dest.lower().endswith(".edl") or "EDL" in selected_filter) else "xml"
+            if not dest.lower().endswith((".xml", ".edl")):
+                dest = f"{dest}.{fmt}"
+            self.export_nle_requested.emit(
+                self._selected["project_id"],
+                aid,
+                str(Path(dest)),
+                fmt,
             )

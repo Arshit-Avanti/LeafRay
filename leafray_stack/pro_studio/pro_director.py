@@ -103,6 +103,7 @@ def _scout_sources_isolated(
     work_dir: Path,
     *,
     cache_dir: Optional[Path] = None,
+    asr_backend: str = "auto",
 ) -> tuple[list[SourceAnalysis], Optional[Path], dict[str, Any]]:
     work_dir.mkdir(parents=True, exist_ok=True)
     cfg_path = work_dir / "scout_cfg.json"
@@ -111,6 +112,7 @@ def _scout_sources_isolated(
         "source_paths": [str(s) for s in sources],
         "work_dir": str(work_dir),
         "out_json": str(out_json),
+        "asr_backend": str(asr_backend or "auto"),
     }
     if cache_dir is not None:
         cfg_payload["cache_dir"] = str(cache_dir)
@@ -184,8 +186,11 @@ def _analyze_sources_with_vision(
     *,
     use_qwen: bool = True,
     vision_cache_dir: Optional[Path] = None,
+    asr_backend: str = "auto",
 ) -> tuple[list[SourceAnalysis], dict[str, Any]]:
-    analyses, master_sheet_path, scout_stats = _scout_sources_isolated(sources, work_dir)
+    analyses, master_sheet_path, scout_stats = _scout_sources_isolated(
+        sources, work_dir, asr_backend=asr_backend,
+    )
 
     video_clips = [a for a in analyses if a.kind == "video"]
     vision_telemetry: dict[str, Any] = {
@@ -1010,6 +1015,9 @@ def _compile_blueprint_to_composition(
     height: int = 1080,
     user_prompt: str = "",
     template_id: str = "",
+    voiceover_text: str = "",
+    denoise_dialogue: bool = False,
+    enable_depth_parallax: bool = False,
 ) -> dict[str, Any]:
     by_alias = {a.alias: a for a in analyses if a.kind == "video"}
     video_clips = list(by_alias.values())
@@ -1847,6 +1855,8 @@ def _compile_blueprint_to_composition(
             "hpf_hz": 85.0,
             "presence_db": 2.5,
         },
+        "denoise_dialogue": bool(denoise_dialogue),
+        "voiceover_text": str(voiceover_text or "").strip(),
         "sfx_cues": sfx_cues,
     }
 
@@ -1855,7 +1865,8 @@ def _compile_blueprint_to_composition(
     )
     has_flow_punch = any(bool((sh.get("camera") or {}).get("punch_in_on_flow")) for sh in shots_out)
     vfx_out = {
-        "enabled": bool(needs_seg or vfx_cfg["enable_pose_tracking"] or vfx_cfg["enable_object_tracking"] or has_flow_punch or vfx_cfg["enable_ground_plane"] or float(vfx_cfg["volumetric_shafts"]) > 0.01 or float(vfx_cfg["atmospheric_particles"]) > 0.01),
+        "enabled": bool(enable_depth_parallax or needs_seg or vfx_cfg["enable_pose_tracking"] or vfx_cfg["enable_object_tracking"] or has_flow_punch or vfx_cfg["enable_ground_plane"] or float(vfx_cfg["volumetric_shafts"]) > 0.01 or float(vfx_cfg["atmospheric_particles"]) > 0.01),
+        "enable_depth_parallax": bool(enable_depth_parallax),
         "segmentation": {
             "model_path": str(MODELS_DIR / "selfie_segmenter.tflite"),
             "threshold": float(vfx_cfg.get("seg_threshold", 0.52)),
@@ -2215,6 +2226,11 @@ def run_pro_studio_workflow(
     prefer_qsv: bool = True,
     user_feedback: str = "",
     template_id: str = "",
+    voiceover_text: str = "",
+    denoise_dialogue: bool = False,
+    enable_depth_parallax: bool = False,
+    asr_backend: str = "auto",
+    llm_backend: str = "llama_cpp",
 ) -> dict[str, Any]:
     """Execute the full 9-step autonomous Pro Studio workflow and deliver initial + revised final 1080p MP4s."""
     t_start = time.monotonic()
@@ -2225,7 +2241,9 @@ def run_pro_studio_workflow(
     # Steps 1-3: Footage understanding (cached CV + MediaPipe + Whisper + Qwen Vision) & Research
     print(f"[ProStudio] {benchmark_id}: Steps 1-3 scouting & Qwen Vision intake...", flush=True)
     t_s1 = time.monotonic()
-    analyses, vision_tel = _analyze_sources_with_vision(source_paths, work_dir, user_prompt, use_qwen=True)
+    analyses, vision_tel = _analyze_sources_with_vision(
+        source_paths, work_dir, user_prompt, use_qwen=True, asr_backend=asr_backend,
+    )
     guidance = _research_niche_guidance(user_prompt, analyses)
     expected_dlg_s = sum(
         (w["source_out_s"] - w["source_in_s"])
@@ -2236,6 +2254,8 @@ def run_pro_studio_workflow(
     # Steps 4-5: AI Director generates lean creative blueprint -> expanded v1 JSON
     print(f"[ProStudio] {benchmark_id}: Steps 4-5 authoring AI v1 blueprint...", flush=True)
     t_s2 = time.monotonic()
+    if str(llm_backend or "").strip().lower() == "openvino_genai":
+        os.environ["LEAFRAY_LLM_BACKEND"] = "openvino_genai"
     bp_v1, dir_stats = _generate_ai_blueprint(analyses, guidance, user_prompt, width=width, height=height, template_id=template_id)
     director_v1_s = round(time.monotonic() - t_s2, 2)
     bp_v1_path = out_dir / f"{benchmark_id}_blueprint_v1.json"
@@ -2245,6 +2265,7 @@ def run_pro_studio_workflow(
     comp_v1 = _compile_blueprint_to_composition(
         bp_v1, analyses, comp_id=benchmark_id, version="v1_initial",
         output_mp4=v1_mp4, width=width, height=height, user_prompt=user_prompt, template_id=template_id,
+        voiceover_text=voiceover_text, denoise_dialogue=denoise_dialogue, enable_depth_parallax=enable_depth_parallax,
     )
     selection_path = work_dir / "clip_selection_report.json"
     _write_clip_selection_report(selection_path, comp_v1, comp_v1)
@@ -2317,6 +2338,7 @@ def run_pro_studio_workflow(
         comp_v2 = _compile_blueprint_to_composition(
             bp_v2, analyses, comp_id=benchmark_id, version="v2_final",
             output_mp4=v2_mp4, width=width, height=height, user_prompt=user_prompt, template_id=template_id,
+            voiceover_text=voiceover_text, denoise_dialogue=denoise_dialogue, enable_depth_parallax=enable_depth_parallax,
         )
 
         pre_veto = validate_revision_candidate(

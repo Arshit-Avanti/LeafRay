@@ -1063,6 +1063,11 @@ async def _run_pro_studio_in_worker(
                 "width": out_w,
                 "height": out_h,
                 "prefer_qsv": payload.prefer_qsv,
+                "voiceover_text": getattr(payload.intent, "voiceover_text", "").strip(),
+                "denoise_dialogue": bool(getattr(payload.intent, "denoise_dialogue", False)),
+                "enable_depth_parallax": bool(getattr(payload.intent, "enable_depth_parallax", False)),
+                "asr_backend": str(getattr(payload.intent, "asr_backend", "auto") or "auto"),
+                "llm_backend": str(getattr(payload.intent, "llm_backend", "llama_cpp") or "llama_cpp"),
                 "report_path": str(rep_path),
             },
             indent=2,
@@ -1096,10 +1101,15 @@ async def _run_pro_studio_in_worker(
     preserved_initial = versions_dir / f"{ctx.job_id}_initial.mp4"
     preserved_final = versions_dir / f"{ctx.job_id}_final.mp4"
     preserved_report = versions_dir / f"{ctx.job_id}_report.json"
+    preserved_comp = versions_dir / f"{ctx.job_id}_composition_v2.json"
     import shutil as _shutil
     if initial_mp4.is_file():
         _shutil.copy2(initial_mp4, preserved_initial)
     _shutil.copy2(final_mp4, preserved_final)
+    comp_src = Path(report["final_production"]["composition_json"])
+    if comp_src.is_file():
+        _shutil.copy2(comp_src, preserved_comp)
+        report["final_production"]["preserved_composition_json"] = str(preserved_comp)
     selection_report = studio_dir / "work" / "clip_selection_report.json"
     if selection_report.is_file():
         preserved_selection = versions_dir / selection_report.name

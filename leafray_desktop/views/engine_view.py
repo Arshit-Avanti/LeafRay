@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..theme import COLORS, apply_glass_shadow, mono_font, ui_font
-from ..widgets.common import MetricTile, StatusBadge, format_bytes
+from ..widgets.common import MetricTile, StatusBadge, clear_layout, format_bytes
 
 
 class EngineStatusView(QWidget):
@@ -66,39 +66,17 @@ class EngineStatusView(QWidget):
         el.setContentsMargins(18, 16, 18, 16)
         el.setSpacing(10)
         eh = QHBoxLayout()
-        et = QLabel("Planned Platform Capabilities")
+        et = QLabel("Pro Studio Engine Diagnostics (Live Status)")
         et.setObjectName("SectionTitle")
         eh.addWidget(et)
         eh.addStretch(1)
-        eh.addWidget(StatusBadge("Architectural Extension Points", "planned"))
+        self._pro_summary_badge = StatusBadge("Loading Engine Health", "planned")
+        eh.addWidget(self._pro_summary_badge)
         el.addLayout(eh)
 
-        grid = QGridLayout()
-        grid.setSpacing(10)
-        extensions = [
-            ("AI Creative Director & Semantic Niche", "Autonomous story assembly, semantic tagging, and niche intelligence."),
-            ("Production Stack Integrations (No Blender)", "Extension points prepared for Faster-Whisper, HyperFrames, Remotion, GSAP, Three.js, OpenCV, MediaPipe, OpenVINO, ONNX Runtime, Skia & resvg."),
-            ("Motion Graphics & Multilingual Captions", "Animated typography, lower thirds, audio mix/mastering, and speech captions (planned)."),
-            ("Controlled RSI & Opt-In Publishing", "Revision/approval feedback hooks and opt-in Private-default YouTube upload (disabled by default)."),
-        ]
-        for idx, (name, desc) in enumerate(extensions):
-            box = QFrame()
-            box.setObjectName("SoftInsetCard")
-            bl = QVBoxLayout(box)
-            bl.setContentsMargins(14, 12, 14, 12)
-            bl.setSpacing(4)
-            top = QHBoxLayout()
-            nl = QLabel(name)
-            nl.setFont(ui_font(10.5, weight=ui_font().Weight.DemiBold))
-            top.addWidget(nl, 1)
-            top.addWidget(StatusBadge("Planned", "planned"))
-            bl.addLayout(top)
-            dl = QLabel(desc)
-            dl.setObjectName("CaptionText")
-            dl.setWordWrap(True)
-            bl.addWidget(dl)
-            grid.addWidget(box, idx // 2, idx % 2)
-        el.addLayout(grid)
+        self._ext_grid = QGridLayout()
+        self._ext_grid.setSpacing(10)
+        el.addLayout(self._ext_grid)
         lay.addWidget(ext_card)
         lay.addStretch(1)
 
@@ -120,3 +98,29 @@ class EngineStatusView(QWidget):
             f"Intel QSV Encode: {caps.get('qsv_hardware_encode')}  |  CPU Fallback: {caps.get('cpu_fallback_encode')}\n"
             f"Registered Tasks: {', '.join(health.get('registered_tasks', []))}"
         )
+
+        pe = health.get("pro_engines") or {}
+        if pe:
+            active_n = sum(1 for v in pe.values() if v.get("status") == "active")
+            self._pro_summary_badge.set_status(f"{active_n}/{len(pe)} Active", "ready")
+            clear_layout(self._ext_grid)
+            variant_map = {"active": "ready", "partial": "planned", "blocked": "failed", "missing": "blocked"}
+            label_map = {"active": "Active", "partial": "Partial", "blocked": "Blocked", "missing": "Missing"}
+            for idx, (_key, row) in enumerate(pe.items()):
+                box = QFrame()
+                box.setObjectName("SoftInsetCard")
+                bl = QVBoxLayout(box)
+                bl.setContentsMargins(14, 12, 14, 12)
+                bl.setSpacing(4)
+                top = QHBoxLayout()
+                nl = QLabel(str(row.get("label") or _key))
+                nl.setFont(ui_font(10.5, weight=ui_font().Weight.DemiBold))
+                top.addWidget(nl, 1)
+                st = str(row.get("status") or "planned")
+                top.addWidget(StatusBadge(label_map.get(st, st.title()), variant_map.get(st, "planned")))
+                bl.addLayout(top)
+                dl = QLabel(str(row.get("detail") or ""))
+                dl.setObjectName("CaptionText")
+                dl.setWordWrap(True)
+                bl.addWidget(dl)
+                self._ext_grid.addWidget(box, idx // 2, idx % 2)

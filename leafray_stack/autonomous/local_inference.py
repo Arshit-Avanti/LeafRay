@@ -338,6 +338,13 @@ def run_qwen_text_json(
         raise ValueError("Invalid Qwen JSON schema")
     bounded_max = max(32, min(int(max_tokens), 2048))
     bounded_ctx = max(1024, min(int(context), 8192))
+    if os.environ.get("LEAFRAY_LLM_BACKEND", "").strip().lower() == "openvino_genai":
+        try:
+            from .openvino_backend import run_openvino_text_json
+
+            return run_openvino_text_json(prompt, schema, max_tokens=bounded_max)
+        except Exception:
+            pass
     with _slot("llama_4b") as (folder, limit), _verified("llama", text_only=True) as runtime:
         exe, (model,) = runtime
         (folder / "prompt.txt").write_text(

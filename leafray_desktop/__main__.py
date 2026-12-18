@@ -21,9 +21,18 @@ ASSETS_ICO = Path(__file__).resolve().parent / "assets" / "leafray.ico"
 
 
 def _initialize_local_services(data_root: Path) -> None:
-    """Ensure local data directories exist and run preflight before launching the desktop shell."""
-    for sub in ("projects", "temp", "models", "exports", "logs"):
+    """Ensure local data directories, D: cache env vars, and preflight run before launching the desktop shell."""
+    pkg_cache = data_root / "temp" / "pkg_cache"
+    for sub in ("projects", "temp", "models", "exports", "logs", "temp/pkg_cache/pip", "temp/pkg_cache/hf", "temp/pkg_cache/torch", "temp/pkg_cache/xdg", "temp/pkg_cache/npm"):
         (data_root / sub).mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("PYTHONUTF8", "1")
+    os.environ.setdefault("PIP_CACHE_DIR", str(pkg_cache / "pip"))
+    os.environ.setdefault("HF_HOME", str(pkg_cache / "hf"))
+    os.environ.setdefault("TORCH_HOME", str(pkg_cache / "torch"))
+    os.environ.setdefault("XDG_CACHE_HOME", str(pkg_cache / "xdg"))
+    os.environ.setdefault("npm_config_cache", str(pkg_cache / "npm"))
+    os.environ.setdefault("LEAFRAY_DATA_ROOT", str(data_root))
+    os.environ.setdefault("LEAFRAY_NODE_STACK_DIR", str(data_root / "ag02" / "node_stack"))
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     try:

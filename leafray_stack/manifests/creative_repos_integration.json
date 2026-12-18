@@ -231,5 +231,230 @@
       "integrated_into": ["leafray_stack/pro_studio/grader.py", "leafray_stack/pro_studio/creative_knowledge.py"],
       "capabilities": ["openfilm_aces_filmic_tone", "openfilm_short_tempo_alignment"]
     }
+  ],
+  "wave_1_4_repositories": [
+    {
+      "index": 21,
+      "wave": 1,
+      "repo": "snakers4/silero-vad",
+      "url": "https://github.com/snakers4/silero-vad",
+      "license": "MIT",
+      "install_method": "pip install silero-vad==6.3 (with torch==2.16.0)",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/audio_vad.py", "leafray_stack/pro_studio/scout_worker.py"],
+      "capabilities": ["onnx_silero_vad_speech_gating", "silent_broll_whisper_skip"]
+    },
+    {
+      "index": 22,
+      "wave": 1,
+      "repo": "RapidAI/RapidOCR",
+      "url": "https://github.com/RapidAI/RapidOCR",
+      "license": "Apache-2.0",
+      "install_method": "pip install rapidocr==3.10.1 --no-deps (preserving opencv-contrib-python)",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/ocr_scanner.py", "leafray_stack/pro_studio/composition_engine.py"],
+      "capabilities": ["real_ocr_baked_text_avoidance"]
+    },
+    {
+      "index": 23,
+      "wave": 1,
+      "repo": "Vincentwei1021/video-shotcraft",
+      "url": "https://github.com/Vincentwei1021/video-shotcraft",
+      "license": "Apache-2.0",
+      "install_method": "curated markdown/json rules vendored into leafray_stack/pro_studio/creative_rules/video-shotcraft/",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/creative_knowledge.py", "leafray_stack/pro_studio/pro_director.py"],
+      "capabilities": ["shotcraft_aesthetic_and_palette_rules"]
+    },
+    {
+      "index": 24,
+      "wave": 1,
+      "repo": "nexu-io/openmotion",
+      "url": "https://github.com/nexu-io/openmotion",
+      "license": "MIT",
+      "install_method": "curated Motion.md blueprints vendored into leafray_stack/pro_studio/creative_rules/openmotion/",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/creative_knowledge.py", "leafray_stack/pro_studio/pro_director.py"],
+      "capabilities": ["openmotion_blueprint_grammar"]
+    },
+    {
+      "index": 25,
+      "wave": 1,
+      "repo": "iart-ai/motion-design-skills",
+      "url": "https://github.com/iart-ai/motion-design-skills",
+      "license": "No upstream LICENSE file (curated prompt/skill guidelines reference)",
+      "install_method": "curated motion-design markdown guides in leafray_stack/pro_studio/creative_rules/motion-design-skills/",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/creative_knowledge.py", "leafray_stack/pro_studio/pro_director.py"],
+      "capabilities": ["motion_restraint_and_composition_rules"]
+    },
+    {
+      "index": 26,
+      "wave": 1,
+      "repo": "openvinotoolkit/openvino.genai",
+      "url": "https://github.com/openvinotoolkit/openvino.genai",
+      "license": "Apache-2.0",
+      "install_method": "pip install openvino-genai==2026.5.1.0",
+      "status": "PARTIAL",
+      "reason": "OpenVINO GenAI runtime installed and verified Core Ultra 5 125H CPU/GPU/NPU devices; local OpenVINO IR LLM weights (D:\\LeafRayData\\models\\openvino\\Qwen3.5-4B-ov-int4) absent so llama.cpp CPU remains active default.",
+      "integrated_into": ["leafray_stack/autonomous/openvino_backend.py", "leafray_stack/autonomous/local_inference.py", "leafray_desktop/views/settings_view.py"],
+      "capabilities": ["openvino_genai_opt_in_backend_probe"]
+    },
+    {
+      "index": 27,
+      "wave": 2,
+      "repo": "pixijs/pixijs",
+      "url": "https://github.com/pixijs/pixijs",
+      "license": "MIT",
+      "install_method": "pixi.js@8.23.0 in D:\\LeafRayData\\ag02\\node_stack",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/web_renderer.mjs"],
+      "capabilities": ["pixijs_webgl2_fit_badges_and_pills"]
+    },
+    {
+      "index": 28,
+      "wave": 2,
+      "repo": "pmndrs/postprocessing",
+      "url": "https://github.com/pmndrs/postprocessing",
+      "license": "Zlib",
+      "install_method": "npm install postprocessing@6.39.6 in D:\\LeafRayData\\ag02\\node_stack",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/web_renderer.mjs"],
+      "capabilities": ["halffloat_hdr_bloom_and_aces_tonemap"]
+    },
+    {
+      "index": 29,
+      "wave": 2,
+      "repo": "mojs/mojs",
+      "url": "https://github.com/mojs/mojs",
+      "license": "MIT",
+      "install_method": "npm install @mojs/core in D:\\LeafRayData\\ag02\\node_stack",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/web_renderer.mjs"],
+      "capabilities": ["beat_synced_mojs_micro_bursts"]
+    },
+    {
+      "index": 30,
+      "wave": 3,
+      "repo": "ZhengPeng7/BiRefNet",
+      "url": "https://github.com/ZhengPeng7/BiRefNet",
+      "license": "MIT",
+      "install_method": "birefnet_lite.onnx (224.01 MB) in D:\\LeafRayData\\models\\birefnet\\ + onnxruntime",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/vfx_effects.py"],
+      "capabilities": ["onnx_birefnet_foreground_matting_ram_guarded"]
+    },
+    {
+      "index": 31,
+      "wave": 3,
+      "repo": "DepthAnything/Depth-Anything-V2",
+      "url": "https://github.com/DepthAnything/Depth-Anything-V2",
+      "license": "Apache-2.0",
+      "install_method": "model_quantized.onnx (27.26 MB INT8) in D:\\LeafRayData\\models\\depth_anything_v2\\",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/depth_fx.py", "leafray_stack/pro_studio/composition_engine.py"],
+      "capabilities": ["monocular_depth_2_5d_parallax_and_bokeh"]
+    },
+    {
+      "index": 32,
+      "wave": 3,
+      "repo": "soCzech/TransNetV2",
+      "url": "https://github.com/soCzech/TransNetV2",
+      "license": "MIT",
+      "install_method": "pip install transnetv2-pytorch==1.0.5",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/shot_boundaries.py", "leafray_stack/pro_studio/scout_worker.py"],
+      "capabilities": ["neural_shot_boundary_detection"]
+    },
+    {
+      "index": 33,
+      "wave": 3,
+      "repo": "tryolabs/norfair",
+      "url": "https://github.com/tryolabs/norfair",
+      "license": "BSD-3-Clause",
+      "install_method": "pip install norfair==2.3.0 --no-deps (preserving numpy==2.5.5)",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/tracker_norfair.py", "leafray_stack/pro_studio/scout_worker.py"],
+      "capabilities": ["kalman_pivot_tracking_across_occlusions"]
+    },
+    {
+      "index": 34,
+      "wave": 4,
+      "repo": "Rikorose/DeepFilterNet",
+      "url": "https://github.com/Rikorose/DeepFilterNet",
+      "license": "MIT / Apache-2.0",
+      "install_method": "Prebuilt Windows CLI binary deep-filter-0.5.6-x86_64-pc-windows-msvc.exe at D:\\LeafRayData\\tools\\deepfilternet\\deep-filter.exe",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/sound_engine.py", "leafray_desktop/views/studio_view.py"],
+      "capabilities": ["48khz_neural_speech_denoising_no_rust_build"]
+    },
+    {
+      "index": 35,
+      "wave": 4,
+      "repo": "facebookresearch/demucs",
+      "url": "https://github.com/facebookresearch/demucs",
+      "license": "MIT",
+      "install_method": "pip install demucs==4.1.0",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/sound_engine.py"],
+      "capabilities": ["ram_guarded_vocal_music_stem_separation"]
+    },
+    {
+      "index": 36,
+      "wave": 4,
+      "repo": "SYSTRAN/faster-whisper",
+      "url": "https://github.com/SYSTRAN/faster-whisper",
+      "license": "MIT",
+      "install_method": "pip install faster-whisper==1.2.1 (ctranslate2==4.9.3 INT8)",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/speech_asr.py", "leafray_stack/pro_studio/scout_worker.py"],
+      "capabilities": ["ctranslate2_int8_word_timestamp_asr"]
+    },
+    {
+      "index": 37,
+      "wave": 4,
+      "repo": "m-bain/whisperX",
+      "url": "https://github.com/m-bain/whisperX",
+      "license": "BSD-4-Clause",
+      "install_method": "pip install --dry-run whisperx==3.8.6 rejected",
+      "status": "BLOCKED",
+      "reason": "PyPI whisperx==3.8.6 requires torch==2.8.0 and torchaudio==2.8.0, conflicting with torch==2.16.0 used by silero-vad/demucs/transnetv2 in Python 3.12 Windows ag02/py_env; Faster-Whisper word_timestamps=True + whisper.cpp cover word alignment cleanly.",
+      "integrated_into": ["leafray_stack/pro_studio/engine_registry.py"],
+      "capabilities": []
+    },
+    {
+      "index": 38,
+      "wave": 4,
+      "repo": "k2-fsa/sherpa-onnx",
+      "url": "https://github.com/k2-fsa/sherpa-onnx",
+      "license": "Apache-2.0",
+      "install_method": "pip install sherpa-onnx==2.0.4",
+      "status": "PARTIAL",
+      "reason": "sherpa-onnx Python ONNX runtime active and wired in speech_asr.py + UI Speech Engine selector; optional local Hindi/Hinglish model folder D:\\LeafRayData\\models\\sherpa_onnx is empty until operator stages preferred model.",
+      "integrated_into": ["leafray_stack/pro_studio/speech_asr.py", "leafray_desktop/views/studio_view.py"],
+      "capabilities": ["sherpa_onnx_hindi_hinglish_asr_hook"]
+    },
+    {
+      "index": 39,
+      "wave": 4,
+      "repo": "hexgrad/kokoro",
+      "url": "https://github.com/hexgrad/kokoro",
+      "license": "Apache-2.0",
+      "install_method": "pip install kokoro-onnx==0.6.1 + kokoro-v1.0.int8.onnx (92.36 MB) + voices-v1.0.bin (28.21 MB) in D:\\LeafRayData\\models\\kokoro\\",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/tts_engine.py", "leafray_stack/pro_studio/sound_engine.py", "leafray_desktop/views/studio_view.py"],
+      "capabilities": ["kokoro_int8_local_cpu_voiceover_tts"]
+    },
+    {
+      "index": 40,
+      "wave": 4,
+      "repo": "WyattBlue/auto-editor",
+      "url": "https://github.com/WyattBlue/auto-editor",
+      "license": "Unlicense",
+      "install_method": "pip install auto-editor==31.12.0 (prebuilt auto-editor.exe)",
+      "status": "VERIFIED_ACTIVE",
+      "integrated_into": ["leafray_stack/pro_studio/nle_export.py", "leafray_worker/desktop_ipc.py", "leafray_desktop/views/studio_view.py", "leafray_desktop/views/outputs_view.py"],
+      "capabilities": ["fcp7_xml_and_cmx3600_edl_nle_export", "auto_editor_cli"]
+    }
   ]
 }

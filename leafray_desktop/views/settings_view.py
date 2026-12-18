@@ -25,6 +25,7 @@ class SettingsView(QWidget):
 
     reduced_motion_changed = Signal(bool)
     operating_mode_changed = Signal(str)  # "autonomous" | "assisted" | "manual"
+    llm_backend_changed = Signal(str)  # "llama_cpp" | "openvino_genai"
     open_manual_tools_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
@@ -137,6 +138,20 @@ class SettingsView(QWidget):
         l3 = QVBoxLayout(c3)
         l3.setContentsMargins(20, 18, 20, 18)
         l3.setSpacing(8)
+        l3.addWidget(QLabel("Pro Engines & Inference Backend"))
+        llm_row = QHBoxLayout()
+        llm_row.addWidget(QLabel("Local LLM Backend:"))
+        self._llm_combo = QComboBox()
+        self._llm_combo.addItem("Qwen3.5-4B (llama.cpp CPU · Default)", "llama_cpp")
+        self._llm_combo.addItem("OpenVINO GenAI (Core Ultra NPU/GPU · Experimental)", "openvino_genai")
+        self._llm_combo.currentIndexChanged.connect(self._on_llm_backend)
+        llm_row.addWidget(self._llm_combo, 1)
+        l3.addLayout(llm_row)
+        self._pro_engines_lbl = QLabel("Loading local Pro Studio engines (Kokoro TTS, BiRefNet, Depth-Anything-V2, Faster-Whisper, RapidOCR)...")
+        self._pro_engines_lbl.setObjectName("MutedText")
+        self._pro_engines_lbl.setWordWrap(True)
+        l3.addWidget(self._pro_engines_lbl)
+
         l3.addWidget(QLabel("Project & Media Safety Limits"))
         self._policy_lbl = QLabel("Loading safety limits...")
         self._policy_lbl.setObjectName("MutedText")
@@ -213,6 +228,16 @@ class SettingsView(QWidget):
         if mode == "manual":
             self.open_manual_tools_requested.emit()
 
+    def _on_llm_backend(self, _idx: int) -> None:
+        self.llm_backend_changed.emit(str(self._llm_combo.currentData() or "llama_cpp"))
+
+    def set_llm_backend(self, backend: str) -> None:
+        self._llm_combo.blockSignals(True)
+        idx = self._llm_combo.findData(backend)
+        if idx >= 0:
+            self._llm_combo.setCurrentIndex(idx)
+        self._llm_combo.blockSignals(False)
+
     def set_reduced_motion(self, enabled: bool) -> None:
         self._reduced_chk.blockSignals(True)
         self._reduced_chk.setChecked(enabled)
@@ -222,6 +247,15 @@ class SettingsView(QWidget):
         self.engine_view.update_health(health, worker_pid)
         if not health:
             return
+        pe = health.get("pro_engines") or {}
+        if pe:
+            active_n = sum(1 for v in pe.values() if v.get("status") == "active")
+            partial_n = sum(1 for v in pe.values() if v.get("status") == "partial")
+            blocked_n = sum(1 for v in pe.values() if v.get("status") == "blocked")
+            self._pro_engines_lbl.setText(
+                f"Local Pro Studio Engines: {active_n} Active · {partial_n} Partial · {blocked_n} Blocked "
+                "(See Engine Diagnostics tab for live breakdown)."
+            )
         mp = health.get("media_policy", {})
         rp = health.get("resource_policy", {})
         self._policy_lbl.setText(

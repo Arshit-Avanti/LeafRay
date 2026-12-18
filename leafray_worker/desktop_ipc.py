@@ -245,6 +245,13 @@ class ArtifactExportParams(StrictDesktopModel):
     dest_path: str = Field(min_length=3, max_length=1024)
 
 
+class ArtifactNleExportParams(StrictDesktopModel):
+    project_id: ProjectId
+    artifact_id: ArtifactId
+    dest_path: str = Field(min_length=3, max_length=1024)
+    fmt: Literal["xml", "edl"] = "xml"
+
+
 def _verify_pipe_client_process(pipe_handle: Any, *, allowed_client_pid: int | None) -> int:
     pid = w.DWORD()
     if not _get_pipe_client_pid(int(pipe_handle), ct.byref(pid)) or pid.value == 0:
@@ -309,6 +316,12 @@ def _dispatch_desktop_request(
         ffprobe_ok = (BIN / "ffprobe.exe").is_file()
         free_disk = shutil.disk_usage(worker.data_root).free
         avail_ram = available_memory_bytes()
+        try:
+            from leafray_stack.pro_studio.engine_registry import probe_pro_engines
+
+            pro_engines = probe_pro_engines()
+        except Exception:
+            pro_engines = {}
         return {
             **base,
             "data_root": str(worker.data_root),
@@ -317,6 +330,7 @@ def _dispatch_desktop_request(
             "pinned_codecs": sorted(PINS.keys()),
             "render_capabilities": render_capabilities(),
             "production_components": component_catalog(),
+            "pro_engines": pro_engines,
             "free_disk_bytes": free_disk,
             "available_ram_bytes": avail_ram,
             "resource_policy": {
@@ -629,6 +643,8 @@ def _dispatch_desktop_request(
         src_path = Path(resolved["path"])
         dest = Path(p.dest_path)
         check_local(dest)
+        if not dest.parent.exists():
+            raise WorkerError(WorkerFailure.NOT_FOUND)
         safe_parent = unlinked_path(dest.parent)
         safe_dest = safe_parent / dest.name
         if os.path.lexists(safe_dest):
@@ -653,6 +669,98 @@ def _dispatch_desktop_request(
             raise
         audit_event("artifact_exported")
         return {"exported_path": str(safe_dest), "sha256": resolved["artifact"]["sha256"]}, True
+
+    if method == "artifact_export_nle":
+        from leafray_stack.pro_studio.nle_export import export_pro_nle_timeline
+
+        p = _validate(ArtifactNleExportParams, raw)
+        resolved = worker.media.resolve_artifact_path(p.project_id, p.artifact_id)
+        art = resolved["artifact"]
+        dest = Path(p.dest_path)
+        check_local(dest)
+        if not dest.parent.exists():
+            raise WorkerError(WorkerFailure.NOT_FOUND)
+        safe_parent = unlinked_path(dest.parent)
+        safe_dest = safe_parent / dest.name
+        if os.path.lexists(safe_dest):
+            raise WorkerError(WorkerFailure.DENIED)
+
+        comp_data: dict[str, Any] | None = None
+        job_id = art.get("job_id")
+        if job_id:
+            try:
+                job = worker.scheduler.get_job(job_id)
+                res = job.get("result") or {}
+                ceval = res.get("creative_evaluation") or {}
+                rep_candidates = [
+                    ceval.get("pro_studio_report_path"),
+                    (ceval.get("preserved_versions") or {}).get("report_json"),
+                ]
+                for rep_str in rep_candidates:
+                    if rep_str and Path(str(rep_str)).is_file():
+                        rep_obj = json.loads(Path(str(rep_str)).read_text(encoding="utf-8"))
+                        fp = rep_obj.get("final_production") or {}
+                        for cpath_str in (fp.get("preserved_composition_json"), fp.get("composition_json")):
+                            if cpath_str and Path(str(cpath_str)).is_file():
+                                comp_data = json.loads(Path(str(cpath_str)).read_text(encoding="utf-8"))
+                                break
+                    if comp_data is not None:
+                        break
+            except Exception:
+                comp_data = None
+
+        if comp_data is None:
+            comp_data = {
+                "meta": {
+                    "id": p.artifact_id,
+                    "title": f"LeafRay_{p.artifact_id}",
+                    "fps": 24.0,
+                    "width": 1920,
+                    "height": 1080,
+                    "duration_s": max(1.0, float(art.get("size_bytes", 0) > 0)),
+                },
+                "timeline": {
+                    "shots": [
+                        {
+                            "id": "shot_0",
+                            "source_path": str(resolved["path"]),
+                            "source_in_s": 0.0,
+                            "source_out_s": 10.0,
+                            "timeline_start_s": 0.0,
+                            "timeline_end_s": 10.0,
+                            "transition_in": "cut",
+                        }
+                    ]
+                },
+            }
+
+        stage = safe_parent / f".{p.artifact_id}.{secrets.token_hex(8)}.{p.fmt}.part"
+        nle_src = safe_parent / f".{p.artifact_id}.{secrets.token_hex(8)}.{p.fmt}.src"
+        staged_identity = None
+        try:
+            export_pro_nle_timeline(comp_data, nle_src, fmt=p.fmt)
+            data_bytes = nle_src.read_bytes()
+            with locked_directory(safe_parent), owned_file(stage, new=True) as wfh:
+                staged_identity = identity(wfh)
+                wfh.write(data_bytes)
+                wfh.flush()
+                os.fsync(wfh.fileno())
+                rename_new(wfh, safe_dest)
+        except BaseException:
+            if staged_identity is not None:
+                try:
+                    discard_owned(stage, staged_identity)
+                except (OSError, WorkerError, pywintypes.error):
+                    audit_event("nle_export_cleanup_failed")
+            raise
+        finally:
+            try:
+                if nle_src.is_file():
+                    nle_src.unlink()
+            except OSError:
+                pass
+        audit_event("artifact_nle_exported")
+        return {"exported_path": str(safe_dest), "fmt": p.fmt}, True
 
     if method == "desktop_shutdown":
         _validate(EmptyParams, raw)

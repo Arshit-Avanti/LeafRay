@@ -614,6 +614,10 @@ def scout_sources(
 
 if __name__ == "__main__":
     cfg = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    if cfg.get("asr_backend"):
+        os.environ["LEAFRAY_ASR_BACKEND"] = str(cfg["asr_backend"])
+    if cfg.get("asr_lang"):
+        os.environ["LEAFRAY_ASR_LANG"] = str(cfg["asr_lang"])
     scout_stats: dict[str, Any] = {}
     rows, master = scout_sources(
         [Path(p) for p in cfg["source_paths"]],

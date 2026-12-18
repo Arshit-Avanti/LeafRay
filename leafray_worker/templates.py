@@ -32,6 +32,11 @@ class CreativeIntent(StrictTemplateModel):
     aspect_ratio: AspectChoice = "16:9"
     render_quality_preset: QualityPreset = "standard"
     improvement_notes: str = Field(default="", max_length=600)
+    voiceover_text: str = Field(default="", max_length=600)
+    denoise_dialogue: bool = False
+    enable_depth_parallax: bool = False
+    asr_backend: Literal["auto", "faster_whisper", "sherpa_onnx", "whisper_cpp"] = "auto"
+    llm_backend: Literal["llama_cpp", "openvino_genai"] = "llama_cpp"
 
 
 class TemplateDefinition(StrictTemplateModel):
