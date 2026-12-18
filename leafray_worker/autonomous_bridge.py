@@ -1071,6 +1071,7 @@ async def _run_pro_studio_in_worker(
                 "creative_choices": payload.intent.creative_choices.model_dump(mode="json")
                 if getattr(payload.intent, "creative_choices", None) is not None
                 else {},
+                "bollywood_sounds": bool(getattr(payload.intent, "bollywood_sounds", False)),
                 "report_path": str(rep_path),
             },
             indent=2,

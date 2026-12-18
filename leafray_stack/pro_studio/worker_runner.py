@@ -24,6 +24,10 @@ def main() -> int:
     creative_choices = cfg.get("creative_choices") or {}
     if creative_choices:
         os.environ["LEAFRAY_CREATIVE_CHOICES_JSON"] = json.dumps(creative_choices)
+    if cfg.get("bollywood_sounds"):
+        os.environ["LEAFRAY_BOLLYWOOD_SOUNDS"] = "1"
+    else:
+        os.environ.pop("LEAFRAY_BOLLYWOOD_SOUNDS", None)
     extra_kwargs = {}
     if "creative_choices" in inspect.signature(run_pro_studio_workflow).parameters:
         extra_kwargs["creative_choices"] = creative_choices

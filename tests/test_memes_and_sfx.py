@@ -123,6 +123,49 @@ class PublicMemeFetcherTests(unittest.TestCase):
             self.assertTrue(off_res["offline_fallback"])
             self.assertGreaterEqual(len(load_cached_public_memes(assets_root)), 2)
 
+    def test_myinstants_html_parser_and_live_bollywood_cache(self):
+        from leafray_stack.pro_studio.public_meme_fetcher import (
+            load_bollywood_sounds,
+            load_bollywood_visuals,
+            parse_myinstants_html,
+        )
+
+        fixture_html = """
+        <div class="instants">
+          <div class="instant">
+            <div class="circle small-button-background"></div>
+            <button class="small-button" onclick="play('/media/sounds/paisa-hi-paisa.mp3', 'loader-1', 'paisa-hi-paisa-hoga-123')"></button>
+            <a href="/en/instant/paisa-hi-paisa-hoga-123/" class="instant-link link-secondary">Paisa hi paisa hoga</a>
+          </div>
+          <div class="instant">
+            <button class="small-button" onclick="play('/media/sounds/ruko-jara.mp3', 'loader-2', 'ruko-jara-456')"></button>
+            <a href="/en/instant/ruko-jara-456/" class="instant-link">Ruko jara sabar karo</a>
+          </div>
+        </div>
+        """
+        parsed = parse_myinstants_html(fixture_html)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[0]["title"], "Paisa hi paisa hoga")
+        self.assertEqual(parsed[0]["mp3_url"], "https://www.myinstants.com/media/sounds/paisa-hi-paisa.mp3")
+        self.assertEqual(parsed[0]["slug"], "paisa-hi-paisa-hoga-123")
+        self.assertEqual(parsed[1]["title"], "Ruko jara sabar karo")
+
+        # Verify live D:\LeafRayData\assets\bollywood_memes_cache\ contents
+        sounds = load_bollywood_sounds()
+        visuals = load_bollywood_visuals()
+        self.assertGreaterEqual(len(sounds), 10)
+        self.assertGreaterEqual(len(visuals), 5)
+        paisa = next((s for s in sounds if "paisa" in s.get("title", "").lower() or "paisa" in s.get("query", "").lower()), None)
+        self.assertIsNotNone(paisa, "Missing cached 'paisa hi paisa hoga' Bollywood WAV")
+        self.assertTrue(Path(paisa["path"]).is_file())
+        self.assertGreater(float(paisa["duration_s"]), 0.5)
+        self.assertLessEqual(float(paisa["duration_s"]), 4.5)
+        self.assertEqual(paisa["license_tier"], "CREATOR_MEME")
+        with wave.open(paisa["path"], "rb") as wf:
+            self.assertEqual(wf.getframerate(), 48000)
+            self.assertEqual(wf.getnchannels(), 2)
+            self.assertEqual(wf.getsampwidth(), 2)
+
 
 class MemeEngineContractTests(unittest.TestCase):
     def test_commercial_guard_cooldown_budget_and_four_formats(self):
@@ -225,6 +268,58 @@ class MemeEngineContractTests(unittest.TestCase):
                     self.assertGreater(dist, 0.25)
             for ev in viral_res.audio_events:
                 self.assertIsInstance(ev, AudioEvent)
+
+    def test_bollywood_intent_matching_cooldown_and_commercial_guard(self):
+        from leafray_stack.pro_studio.creative_contracts import CreativeChoices
+        from leafray_stack.pro_studio.meme_engine import plan_memes_with_report
+
+        shots = [
+            {"id": "s0", "timeline_start_s": 0.0, "timeline_end_s": 7.0},
+            {"id": "s1", "timeline_start_s": 7.0, "timeline_end_s": 15.0},
+            {"id": "s2", "timeline_start_s": 15.0, "timeline_end_s": 24.0},
+        ]
+        # 1. Money/discount brief selects paisa hi paisa for audio-only Bollywood drops
+        choices_ind = CreativeChoices(meme_mode="off", meme_style="indian_desi", sfx_pack="creator_meme")
+        res = plan_memes_with_report(
+            choices_ind,
+            timeline_duration_s=24.0,
+            shots=shots,
+            audio_peaks_s=[2.5, 9.5, 17.5],
+            user_prompt="Massive 50% discount sale profit and rich cash offer!",
+            template_id="viral-shorts",
+            bollywood_sounds=True,
+        )
+        self.assertEqual(res.inserts, [])
+        self.assertGreaterEqual(len(res.audio_events), 2)
+        self.assertTrue(all(ev.category == "bollywood_meme_audio" for ev in res.audio_events))
+        self.assertIn("paisa", res.audio_events[0].asset_id.lower())
+        for idx in range(1, len(res.audio_events)):
+            self.assertGreaterEqual(res.audio_events[idx].time_sec - res.audio_events[idx - 1].time_sec, 6.0)
+
+        # 2. Commercial template blocks CREATOR_MEME Bollywood audio unless allow_non_commercial_memes=True
+        blocked_res = plan_memes_with_report(
+            choices_ind,
+            timeline_duration_s=24.0,
+            shots=shots,
+            user_prompt="50% discount offer",
+            template_id="commercial-ads",
+            bollywood_sounds=True,
+        )
+        self.assertEqual(blocked_res.audio_events, [])
+        self.assertGreater(blocked_res.blocked_creator_memes, 0)
+
+        allowed_comm = CreativeChoices(
+            meme_mode="off", meme_style="indian_desi", allow_non_commercial_memes=True,
+        )
+        ok_comm = plan_memes_with_report(
+            allowed_comm,
+            timeline_duration_s=24.0,
+            shots=shots,
+            user_prompt="50% discount offer",
+            template_id="commercial-ads",
+            bollywood_sounds=True,
+        )
+        self.assertGreaterEqual(len(ok_comm.audio_events), 1)
 
 
 class OfflineLibraryAndSoundMixingTests(unittest.TestCase):
@@ -361,6 +456,44 @@ class OfflineLibraryAndSoundMixingTests(unittest.TestCase):
             self.assertGreater(mid_rms, 0.02)
             self.assertLess(tail_rms, mid_rms * 0.20, "Music tail did not fade out smoothly")
 
+            # Verify Bollywood -14 dB music ducking + speech gap avoidance
+            from leafray_stack.pro_studio.public_meme_fetcher import load_bollywood_sounds
+            from leafray_stack.pro_studio.sound_engine import apply_bollywood_music_ducking
+
+            test_music = np.ones((4 * SR, 2), dtype=np.float64) * 0.4
+            ducked = apply_bollywood_music_ducking(test_music, [(1.0, 2.5)], duck_db=-14.0, attack_ms=120.0, release_ms=250.0)
+            pre_rms = float(np.sqrt(np.mean(ducked[: int(0.5 * SR)] ** 2)))
+            mid_duck_rms = float(np.sqrt(np.mean(ducked[int(1.2 * SR) : int(2.2 * SR)] ** 2)))
+            self.assertLess(mid_duck_rms, pre_rms * 0.25, "Music must duck by ~-14 dB during Bollywood clip")
+
+            bolly_sounds = load_bollywood_sounds()
+            paisa = next(s for s in bolly_sounds if "paisa" in s.get("query", "").lower())
+            bolly_mix_wav = td_p / "bolly_mix.wav"
+            render_master_audio(
+                {
+                    "master_lufs": -14.0,
+                    "creative_choices": CreativeChoices(sfx_pack="off", music_bed_mode="auto_cc0").to_dict(),
+                    "music_bed": {"style": "upbeat_commercial", "gain_db": -10.0, "end_fade_ms": 500.0},
+                    "audio_events": [
+                        {
+                            "event_id": "b0",
+                            "time_sec": 0.6,
+                            "duration_sec": min(2.2, float(paisa["duration_s"])),
+                            "category": "bollywood_meme_audio",
+                            "asset_id": paisa["asset_id"],
+                            "gain_db": -7.5,
+                            "duck_dialogue": True,
+                            "trigger_reason": "test_bollywood_mix",
+                        }
+                    ],
+                },
+                5.0,
+                [{"wav_path": str(dlg_wav), "timeline_start_s": 0.2, "gain_db": 0.0}],
+                str(bolly_mix_wav),
+            )
+            b_mix, _ = sf.read(str(bolly_mix_wav), always_2d=True, dtype="float64")
+            self.assertLessEqual(float(np.max(np.abs(b_mix))), 0.96)
+
 
 class DesktopUiAndIpcRoundTripTests(unittest.TestCase):
     def test_ui_choices_sqlite_ipc_and_settings_vault_roundtrip(self):
@@ -386,6 +519,8 @@ try:
 
     # Set all Memes & SFX controls in UnifiedStudioView
     sv = win._studio_view
+    sv._meme_style_combo.setCurrentIndex(0)
+    sv._bollywood_sounds_chk.setChecked(False)
     sv._meme_mode_combo.setCurrentIndex(sv._meme_mode_combo.findData("creator_viral"))
     sv._meme_style_combo.setCurrentIndex(sv._meme_style_combo.findData("indian_desi"))
     sv._meme_src_builtin_chk.setChecked(True)
@@ -406,6 +541,8 @@ try:
     assert cc.sfx_pack == "creator_meme"
     assert cc.sfx_intensity == "high"
     assert cc.music_bed_mode == "off"
+    assert validated.bollywood_sounds is True
+    assert "Bollywood" in sv._meme_style_combo.currentText()
 
     # Persist via Named Pipe IPC -> SQLite -> project_get round-trip
     bridge.call_sync("project_create", {"project_id": "lock2-ipc", "name": "Lock 2 Test"})
@@ -417,23 +554,33 @@ try:
     assert loaded["creative_choices"]["sfx_intensity"] == "high"
     assert loaded["creative_choices"]["music_bed_mode"] == "off"
     assert loaded["creative_choices"]["allow_non_commercial_memes"] is True
+    assert loaded["bollywood_sounds"] is True
 
     # Reload into StudioView & verify UI controls match
     sv2 = win._studio_view
     sv2._meme_mode_combo.setCurrentIndex(0)
+    sv2._bollywood_sounds_chk.setChecked(False)
     sv2.load_project_state("lock2-ipc", "Lock 2 Test", loaded, [])
-    recollected = sv2.collect_intent()["creative_choices"]
-    assert recollected == loaded["creative_choices"]
+    recollected = sv2.collect_intent()
+    assert recollected["creative_choices"] == loaded["creative_choices"]
+    assert recollected["bollywood_sounds"] is True
 
     # Validate ProductionRequest plumbing
     req = ProductionRequest(asset_ids=["asset-" + "a" * 32], intent=validated)
     assert req.intent.creative_choices.sfx_pack == "creator_meme"
+    assert req.intent.bollywood_sounds is True
 
-    # Verify SettingsView vault IPC query
+    # Verify SettingsView vault IPC query + live Bollywood search IPC
     vault_res = bridge.call_sync("asset_vault_status", {})
     vault = vault_res["vault"]
     win._settings_view.update_vault_status(vault)
     assert "CC0 SFX:" in win._settings_view._vault_counts_lbl.text()
+    assert "Bollywood Meme Sounds:" in win._settings_view._vault_counts_lbl.text()
+    assert "Bollywood Visual Templates:" in win._settings_view._vault_counts_lbl.text()
+
+    search_res = bridge.call_sync("bollywood_sound_search", {"query": "paisa hi paisa hoga", "limit": 3})
+    assert search_res["query"] == "paisa hi paisa hoga"
+    assert isinstance(search_res["results"], list)
 
     win._poll_timer.stop()
     win._toast_timer.stop()

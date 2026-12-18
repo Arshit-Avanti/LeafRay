@@ -12,18 +12,25 @@ deduplication, strict timeouts, rate-limit politeness, and clean offline fallbac
 
 from __future__ import annotations
 
+import array
 import hashlib
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
 import re
 import struct
+import subprocess
+import tempfile
 import time
 from typing import Any
 import urllib.parse
 import urllib.request
+import wave
 import zlib
 
+from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg
+from leafray_stack.runtime_paths import resolve_data_root
 from .sfx_library import load_asset_catalog, resolve_assets_root, save_asset_catalog, sha256_file
 
 IMGFLIP_URL = "https://api.imgflip.com/get_memes"
@@ -617,3 +624,503 @@ def load_cached_public_memes(assets_root: Path | str | None = None) -> list[dict
             if it.get("path") and Path(str(it["path"])).is_file():
                 items.append({**it, "license_tier": "CREATOR_MEME", "source": "public_memes"})
     return items
+
+
+# =====================================================================
+# Bollywood & Indian Meme Soundboard + Visual Templates (Lock 2.1)
+# =====================================================================
+
+MYINSTANTS_BASE_URL = "https://www.myinstants.com"
+MYINSTANTS_SEARCH_URL = "https://www.myinstants.com/en/search/?name="
+MYINSTANTS_INDIA_URL = "https://www.myinstants.com/en/index/in/"
+INDIAN_TEMPLATES_INDEX_URL = "https://raw.githubusercontent.com/rising-entropy/Indian-Meme-Templates/main/Index.json"
+
+CURATED_BOLLYWOOD_PACK: tuple[dict[str, Any], ...] = (
+    {"query": "paisa hi paisa hoga", "mood_tag": "money_win", "keywords": ["paisa", "money", "price", "profit", "offer", "discount", "sale", "rich", "cash", "business"]},
+    {"query": "phir hera pheri", "mood_tag": "money_win", "keywords": ["scheme", "double", "deal", "hera pheri"]},
+    {"query": "baburao", "mood_tag": "swag_comedy", "keywords": ["baburao", "comedy", "funny", "laugh"]},
+    {"query": "ye baburao ka style hai", "mood_tag": "swag_comedy", "keywords": ["style", "swag", "cool", "drip"]},
+    {"query": "maza aaya", "mood_tag": "swag_comedy", "keywords": ["enjoy", "maza", "tasty", "awesome", "love"]},
+    {"query": "ruko jara", "mood_tag": "patience_setup", "keywords": ["wait", "hold", "patience", "setup", "pause", "secret"]},
+    {"query": "kuchh to gadbad hai", "mood_tag": "shock_twist", "keywords": ["sus", "suspicious", "mystery", "twist", "wrong", "problem", "cid"]},
+    {"query": "aayein", "mood_tag": "shock_twist", "keywords": ["what", "confused", "shock", "wait", "huh", "wtf"]},
+    {"query": "are baap re", "mood_tag": "shock_twist", "keywords": ["omg", "crazy", "insane", "wow", "massive"]},
+    {"query": "khatam tata bye bye", "mood_tag": "roast_fail", "keywords": ["over", "end", "bye", "fail", "finished", "gone"]},
+    {"query": "iss sajjan ko kya takleef hai", "mood_tag": "roast_fail", "keywords": ["problem", "complaint", "angry", "annoyed", "roast"]},
+    {"query": "abe sale", "mood_tag": "roast_fail", "keywords": ["roast", "bro", "mistake", "oof"]},
+    {"query": "control uday", "mood_tag": "hype_anger", "keywords": ["control", "calm", "anger", "intense", "uday"]},
+    {"query": "kgf", "mood_tag": "hype_anger", "keywords": ["boss", "entry", "hype", "sigma", "action", "power"]},
+)
+
+
+class _MyInstantsParser(HTMLParser):
+    """Parse MyInstants sound cards cleanly from public HTML pages."""
+
+    def __init__(self, base_url: str = MYINSTANTS_BASE_URL) -> None:
+        super().__init__(convert_charrefs=True)
+        self.base_url = base_url.rstrip("/")
+        self.items: list[dict[str, Any]] = []
+        self._in_instant = False
+        self._div_depth = 0
+        self._in_link = False
+        self._cur: dict[str, Any] = {}
+        self._link_buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        cls = attr_map.get("class", "")
+        if tag == "div":
+            classes = set(cls.split())
+            if not self._in_instant and "instant" in classes:
+                self._in_instant = True
+                self._div_depth = 1
+                self._cur = {"title": "", "slug": "", "mp3_url": "", "page_url": ""}
+                return
+            if self._in_instant:
+                self._div_depth += 1
+
+        if not self._in_instant:
+            return
+
+        if tag == "button":
+            onclick = attr_map.get("onclick", "")
+            m = re.search(r"play\(\s*['\"]([^'\"]+)['\"]\s*,\s*['\"][^'\"]*['\"]\s*,\s*['\"]([^'\"]*)['\"]\s*\)", onclick)
+            if m:
+                mp3_rel = m.group(1).strip()
+                slug = m.group(2).strip()
+                self._cur["mp3_url"] = urllib.parse.urljoin(self.base_url + "/", mp3_rel)
+                if slug:
+                    self._cur["slug"] = slug
+        elif tag == "a" and "instant-link" in cls.split():
+            self._in_link = True
+            self._link_buf = []
+            href = attr_map.get("href", "").strip()
+            if href:
+                self._cur["page_url"] = urllib.parse.urljoin(self.base_url + "/", href)
+                if not self._cur.get("slug"):
+                    slug_part = href.strip("/").split("/")[-1]
+                    self._cur["slug"] = slug_part
+
+    def handle_data(self, data: str) -> None:
+        if self._in_instant and self._in_link:
+            self._link_buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self._in_instant:
+            return
+        if tag == "a" and self._in_link:
+            self._in_link = False
+            title = " ".join("".join(self._link_buf).split())
+            if title:
+                self._cur["title"] = title
+        elif tag == "div":
+            self._div_depth -= 1
+            if self._div_depth <= 0:
+                self._in_instant = False
+                if self._cur.get("mp3_url"):
+                    if not self._cur.get("slug"):
+                        self._cur["slug"] = Path(urllib.parse.urlparse(self._cur["mp3_url"]).path).stem
+                    if not self._cur.get("title"):
+                        self._cur["title"] = self._cur["slug"].replace("-", " ").title()
+                    self.items.append(dict(self._cur))
+                self._cur = {}
+
+
+def parse_myinstants_html(html_text: str, *, base_url: str = MYINSTANTS_BASE_URL) -> list[dict[str, Any]]:
+    """Extract normalized MyInstants sound entries (title, slug, mp3_url, page_url) from HTML."""
+    parser = _MyInstantsParser(base_url=base_url)
+    parser.feed(html_text or "")
+    parser.close()
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for it in parser.items:
+        mp3 = str(it.get("mp3_url") or "")
+        if not mp3 or mp3 in seen:
+            continue
+        seen.add(mp3)
+        out.append(it)
+    return out
+
+
+def search_myinstants_sounds(query: str, limit: int = 12, *, timeout_s: float = 10.0) -> list[dict[str, Any]]:
+    """Search MyInstants public soundboard without API keys (returns [] offline)."""
+    q = (query or "").strip()
+    if not q:
+        return []
+    url = MYINSTANTS_SEARCH_URL + urllib.parse.quote_plus(q)
+    try:
+        html = _http_get_bytes(url, timeout_s=timeout_s).decode("utf-8", "ignore")
+        return parse_myinstants_html(html)[: max(1, int(limit))]
+    except Exception:
+        return []
+
+
+def fetch_myinstants_india_trending(limit: int = 25, *, timeout_s: float = 10.0) -> list[dict[str, Any]]:
+    """Fetch trending Indian sounds from MyInstants India index (returns [] offline)."""
+    try:
+        html = _http_get_bytes(MYINSTANTS_INDIA_URL, timeout_s=timeout_s).decode("utf-8", "ignore")
+        return parse_myinstants_html(html)[: max(1, int(limit))]
+    except Exception:
+        return []
+
+
+def _wav_stats(wav_path: Path) -> tuple[float, float]:
+    """Return (duration_s, normalized_peak_0_to_1) using pure stdlib wave."""
+    with wave.open(str(wav_path), "rb") as wf:
+        frames = wf.getnframes()
+        rate = wf.getframerate() or 48000
+        raw = wf.readframes(frames)
+    dur = frames / float(rate)
+    if not raw:
+        return 0.0, 0.0
+    samples = array.array("h")
+    samples.frombytes(raw)
+    peak = max(abs(min(samples)), abs(max(samples))) / 32768.0 if samples else 0.0
+    return round(dur, 4), float(peak)
+
+
+def _download_and_normalize_bollywood_audio(
+    mp3_url: str,
+    dst_wav: Path,
+    *,
+    max_duration_s: float = 4.5,
+    target_peak_db: float = -3.0,
+    timeout_s: float = 12.0,
+) -> dict[str, Any] | None:
+    """Download MP3 to D:\\LeafRayData\\temp, silence-trim, cap at 4.5s, peak-normalize -3 dBFS."""
+    blob = _http_get_bytes(mp3_url, timeout_s=timeout_s)
+    if len(blob) < 512:
+        return None
+    ffmpeg = resolve_ffmpeg()
+    temp_root = resolve_data_root() / "temp"
+    temp_root.mkdir(parents=True, exist_ok=True)
+    dst_wav.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="lr_bolly_", dir=str(temp_root)) as td:
+        td_p = Path(td)
+        src_mp3 = td_p / "src.mp3"
+        trimmed_wav = td_p / "trimmed.wav"
+        src_mp3.write_bytes(blob)
+
+        # Pass 1: silenceremove + 4.5s cap + 48kHz PCM16 stereo
+        af_trim = (
+            "silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB:"
+            "stop_periods=-1:stop_duration=0.05:stop_threshold=-45dB"
+        )
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(src_mp3), "-vn",
+                "-af", af_trim,
+                "-t", f"{float(max_duration_s):.2f}",
+                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
+                str(trimmed_wav),
+            ],
+            check=True,
+            **SAFE_SUBPROCESS_KWARGS,
+        )
+        if not trimmed_wav.is_file() or trimmed_wav.stat().st_size < 16000:
+            return None
+
+        dur_s, raw_peak = _wav_stats(trimmed_wav)
+        if dur_s < 0.30 or raw_peak < 0.005:
+            return None
+
+        # Detect max_volume via FFmpeg volumedetect & normalize cleanly to -3 dBFS
+        vol_proc = subprocess.run(
+            [
+                ffmpeg, "-hide_banner", "-i", str(trimmed_wav),
+                "-af", "volumedetect", "-f", "null", "NUL" if os.name == "nt" else "/dev/null",
+            ],
+            capture_output=True, text=True, **SAFE_SUBPROCESS_KWARGS,
+        )
+        m_vol = re.search(r"max_volume:\s*([-+]?\d+(?:\.\d+)?)\s*dB", vol_proc.stderr or "")
+        max_db = float(m_vol.group(1)) if m_vol else -6.0
+        gain_db = max(-24.0, min(28.0, float(target_peak_db) - max_db))
+        fade_out_st = max(0.05, dur_s - 0.025)
+
+        tmp_out = dst_wav.parent / f".{dst_wav.stem}.{os.getpid()}.wav"
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(trimmed_wav),
+                "-af", f"volume={gain_db:.2f}dB,afade=t=in:st=0:d=0.005,afade=t=out:st={fade_out_st:.3f}:d=0.025",
+                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
+                str(tmp_out),
+            ],
+            check=True,
+            **SAFE_SUBPROCESS_KWARGS,
+        )
+        tmp_out.replace(dst_wav)
+
+    final_dur, final_peak = _wav_stats(dst_wav)
+    if final_dur < 0.30 or final_peak < 0.05:
+        try:
+            dst_wav.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return None
+    return {
+        "duration_s": final_dur,
+        "peak": round(final_peak, 4),
+        "sha256": sha256_file(dst_wav),
+        "size_bytes": dst_wav.stat().st_size,
+    }
+
+
+def _bollywood_catalog_paths(assets_root: Path | str | None = None) -> tuple[Path, Path, Path, Path]:
+    root = resolve_assets_root(assets_root)
+    bdir = root / "bollywood_memes_cache"
+    adir = bdir / "audio"
+    vdir = bdir / "visuals"
+    adir.mkdir(parents=True, exist_ok=True)
+    vdir.mkdir(parents=True, exist_ok=True)
+    return root, bdir, adir, vdir
+
+
+def _load_bollywood_catalog_json(bdir: Path) -> dict[str, Any]:
+    cpath = bdir / "bollywood_catalog.json"
+    if cpath.is_file():
+        try:
+            data = json.loads(cpath.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                data.setdefault("sounds", [])
+                data.setdefault("visuals", [])
+                return data
+        except Exception:
+            pass
+    return {"schema_version": 1, "sounds": [], "visuals": []}
+
+
+def _save_bollywood_catalog_json(root: Path, bdir: Path, payload: dict[str, Any]) -> None:
+    cpath = bdir / "bollywood_catalog.json"
+    payload["updated_at_epoch"] = int(time.time())
+    tmp = bdir / f".bollywood_catalog.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp.replace(cpath)
+
+    cat = load_asset_catalog(root)
+    cat["bollywood_sounds"] = [s for s in payload.get("sounds", []) if Path(str(s.get("path", ""))).is_file()]
+    cat["bollywood_visuals"] = [v for v in payload.get("visuals", []) if Path(str(v.get("path", ""))).is_file()]
+    save_asset_catalog(cat, root)
+
+
+def download_bollywood_sound_by_query(
+    query: str,
+    mood_tag: str = "general",
+    *,
+    keywords: list[str] | None = None,
+    assets_root: Path | str | None = None,
+    timeout_s: float = 12.0,
+) -> dict[str, Any] | None:
+    """Search MyInstants for ``query``, normalize to 48 kHz WAV under D:\\, and index."""
+    q = (query or "").strip()
+    if not q:
+        return None
+    root, bdir, adir, _ = _bollywood_catalog_paths(assets_root)
+    catalog = _load_bollywood_catalog_json(bdir)
+    by_id = {s["asset_id"]: s for s in catalog["sounds"] if isinstance(s, dict) and s.get("asset_id")}
+
+    safe_slug = re.sub(r"[^a-z0-9]+", "_", q.lower()).strip("_")[:42] or "sound"
+    # Return existing cached match if file already present
+    for item in by_id.values():
+        if item.get("query", "").lower() == q.lower() and Path(str(item.get("path", ""))).is_file():
+            return item
+
+    candidates = search_myinstants_sounds(q, limit=10, timeout_s=timeout_s)
+    if not candidates:
+        return None
+
+    q_words = {w for w in re.findall(r"[a-z0-9]+", q.lower()) if len(w) > 1}
+    bad_words = ("behenchod", "madarchod", "chutiya", "bhosdike", "gaali", "earrape")
+    existing_shas = {s.get("sha256") for s in by_id.values() if Path(str(s.get("path", ""))).is_file()}
+
+    def _cand_score(c: dict[str, Any]) -> tuple[int, int, int]:
+        t_low = str(c.get("title") or "").lower()
+        t_words = set(re.findall(r"[a-z0-9]+", t_low))
+        overlap = len(q_words & t_words)
+        has_bad = 1 if any(bw in t_low for bw in bad_words) else 0
+        exact_sub = 1 if q.lower() in t_low else 0
+        return (has_bad, -exact_sub, -overlap)
+
+    candidates.sort(key=_cand_score)
+
+    for cand in candidates:
+        slug_id = re.sub(r"[^a-z0-9]+", "_", (cand.get("slug") or safe_slug).lower()).strip("_")[:40]
+        asset_id = f"bolly_{safe_slug}_{slug_id[:12]}"
+        dst_wav = adir / f"{asset_id}.wav"
+        try:
+            meta = _download_and_normalize_bollywood_audio(
+                cand["mp3_url"], dst_wav, max_duration_s=4.5, target_peak_db=-3.0, timeout_s=timeout_s,
+            )
+        except Exception:
+            meta = None
+        if meta is None:
+            continue
+        if meta["sha256"] in existing_shas and len(candidates) > 1:
+            try:
+                dst_wav.unlink(missing_ok=True)
+            except Exception:
+                pass
+            continue
+        # Deduplicate by SHA-256 against already-cached sounds
+        existing_same_sha = next((s for s in by_id.values() if s.get("sha256") == meta["sha256"] and Path(str(s.get("path", ""))).is_file()), None)
+        if existing_same_sha is not None and dst_wav != Path(existing_same_sha["path"]):
+            try:
+                dst_wav.unlink(missing_ok=True)
+            except Exception:
+                pass
+            dst_wav = Path(existing_same_sha["path"])
+        entry = {
+            "asset_id": asset_id,
+            "title": cand.get("title") or q.title(),
+            "query": q,
+            "slug": cand.get("slug", ""),
+            "page_url": cand.get("page_url", ""),
+            "mp3_url": cand.get("mp3_url", ""),
+            "mood_tag": mood_tag,
+            "keywords": list(keywords or [w for w in safe_slug.split("_") if len(w) > 2]),
+            "path": str(dst_wav),
+            "duration_s": meta["duration_s"],
+            "peak": meta["peak"],
+            "sha256": meta["sha256"],
+            "size_bytes": meta["size_bytes"],
+            "sample_rate": 48000,
+            "channels": 2,
+            "styles": ["indian_desi", "bollywood", "global"],
+            "style": "indian_desi",
+            "license_tier": "CREATOR_MEME",
+            "source": "bollywood_myinstants",
+        }
+        by_id[asset_id] = entry
+        catalog["sounds"] = list(by_id.values())
+        _save_bollywood_catalog_json(root, bdir, catalog)
+        return entry
+    return None
+
+
+def sync_bollywood_meme_pack(
+    data_root: Path | str | None = None,
+    *,
+    assets_root: Path | str | None = None,
+    include_visuals: bool = True,
+    max_visuals: int = 10,
+    timeout_s: float = 12.0,
+) -> dict[str, Any]:
+    """Download, silence-trim, and cache starter Bollywood sounds & visual templates onto D:\\."""
+    eff_assets = Path(assets_root) if assets_root is not None else (Path(data_root) / "assets" if data_root is not None else None)
+    root, bdir, _, vdir = _bollywood_catalog_paths(eff_assets)
+    catalog = _load_bollywood_catalog_json(bdir)
+    sounds_by_id = {s["asset_id"]: s for s in catalog["sounds"] if isinstance(s, dict) and s.get("asset_id")}
+    visuals_by_id = {v["asset_id"]: v for v in catalog["visuals"] if isinstance(v, dict) and v.get("asset_id")}
+
+    downloaded_sounds = 0
+    errors: list[str] = []
+
+    for spec in CURATED_BOLLYWOOD_PACK:
+        q = str(spec["query"])
+        already = any(
+            s.get("query", "").lower() == q.lower() and Path(str(s.get("path", ""))).is_file()
+            for s in sounds_by_id.values()
+        )
+        if already:
+            continue
+        res = download_bollywood_sound_by_query(
+            q,
+            mood_tag=str(spec["mood_tag"]),
+            keywords=list(spec.get("keywords") or []),
+            assets_root=root,
+            timeout_s=timeout_s,
+        )
+        if res is not None:
+            sounds_by_id[res["asset_id"]] = res
+            downloaded_sounds += 1
+        else:
+            errors.append(f"sound:{q}")
+
+    # Reload catalog after sound downloads
+    catalog = _load_bollywood_catalog_json(bdir)
+    for s in catalog["sounds"]:
+        sounds_by_id[s["asset_id"]] = s
+
+    # Fetch & cache Indian/Bollywood visual meme templates from rising-entropy/Indian-Meme-Templates
+    downloaded_visuals = 0
+    if include_visuals:
+        try:
+            raw_templates = _http_get_json(INDIAN_TEMPLATES_INDEX_URL, timeout_s=timeout_s)
+            if isinstance(raw_templates, list):
+                # Prioritize Bollywood & Hera Pheri / CID entries first
+                prioritized = sorted(
+                    raw_templates,
+                    key=lambda t: (
+                        0 if any(k in f"{t.get('name', '')} {t.get('description', '')}".lower()
+                                 for k in ("paisa", "hera pheri", "bollywood", "cid", "gadbad", "family man", "shahrukh", "hritik", "aspirant"))
+                        else 1,
+                        int(t.get("id") or 999),
+                    ),
+                )
+                for tpl in prioritized:
+                    tid = str(tpl.get("id") or "")
+                    name = str(tpl.get("name") or f"indian_tpl_{tid}")
+                    url = str(tpl.get("template") or "")
+                    if not url:
+                        continue
+                    ext = Path(urllib.parse.urlparse(url).path).suffix.lower()
+                    if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+                        continue
+                    asset_id = f"bolly_vis_{tid}_{re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')[:28]}"
+                    prev = visuals_by_id.get(asset_id, {})
+                    if prev.get("path") and Path(str(prev["path"])).is_file():
+                        continue
+                    if downloaded_visuals >= max_visuals:
+                        continue
+                    try:
+                        blob = _http_get_bytes(url, timeout_s=timeout_s)
+                        if len(blob) < 512:
+                            continue
+                        dst, digest = _cache_media_bytes(vdir, asset_id, ext, blob)
+                        tags, _ = infer_meme_tags(f"{name} {tpl.get('description', '')}")
+                        visuals_by_id[asset_id] = {
+                            "asset_id": asset_id,
+                            "name": name,
+                            "description": str(tpl.get("description") or ""),
+                            "url": url,
+                            "path": str(dst),
+                            "sha256": digest,
+                            "size_bytes": len(blob),
+                            "tags": tags,
+                            "styles": ["indian_desi", "bollywood", "global"],
+                            "style": "indian_desi",
+                            "license_tier": "CREATOR_MEME",
+                            "source": "bollywood_visuals",
+                        }
+                        downloaded_visuals += 1
+                    except Exception:
+                        continue
+        except Exception as exc:
+            errors.append(f"indian_templates:{type(exc).__name__}")
+
+    catalog["sounds"] = [s for s in sounds_by_id.values() if Path(str(s.get("path", ""))).is_file()]
+    catalog["visuals"] = [v for v in visuals_by_id.values() if Path(str(v.get("path", ""))).is_file()]
+    _save_bollywood_catalog_json(root, bdir, catalog)
+
+    return {
+        "sounds_count": len(catalog["sounds"]),
+        "visuals_count": len(catalog["visuals"]),
+        "downloaded_sounds": downloaded_sounds,
+        "downloaded_visuals": downloaded_visuals,
+        "errors": errors,
+        "cache_dir": str(bdir),
+    }
+
+
+def load_bollywood_sounds(assets_root: Path | str | None = None) -> list[dict[str, Any]]:
+    _, bdir, _, _ = _bollywood_catalog_paths(assets_root)
+    cat = _load_bollywood_catalog_json(bdir)
+    return [s for s in cat.get("sounds", []) if Path(str(s.get("path", ""))).is_file()]
+
+
+def load_bollywood_visuals(assets_root: Path | str | None = None) -> list[dict[str, Any]]:
+    _, bdir, _, _ = _bollywood_catalog_paths(assets_root)
+    cat = _load_bollywood_catalog_json(bdir)
+    return [v for v in cat.get("visuals", []) if Path(str(v.get("path", ""))).is_file()]

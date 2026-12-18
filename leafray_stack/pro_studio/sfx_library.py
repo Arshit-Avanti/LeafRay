@@ -207,6 +207,9 @@ def resolve_assets_root(assets_root: Path | str | None = None) -> Path:
         "builtin_memes",
         "public_memes_cache",
         "public_memes_cache/media",
+        "bollywood_memes_cache",
+        "bollywood_memes_cache/audio",
+        "bollywood_memes_cache/visuals",
         "user_memes",
         "user_memes/green_screen",
         "user_memes/cutaways",
@@ -246,6 +249,8 @@ def load_asset_catalog(assets_root: Path | str | None = None) -> dict[str, Any]:
                 data.setdefault("music_beds", [])
                 data.setdefault("builtin_memes", [])
                 data.setdefault("public_memes", [])
+                data.setdefault("bollywood_sounds", [])
+                data.setdefault("bollywood_visuals", [])
                 data.setdefault("user_music", [])
                 data.setdefault("user_memes", [])
                 return data
@@ -259,6 +264,8 @@ def load_asset_catalog(assets_root: Path | str | None = None) -> dict[str, Any]:
         "music_beds": [],
         "builtin_memes": [],
         "public_memes": [],
+        "bollywood_sounds": [],
+        "bollywood_visuals": [],
         "user_music": [],
         "user_memes": [],
     }
@@ -313,6 +320,10 @@ def get_vault_counts(assets_root: Path | str | None = None) -> dict[str, Any]:
     builtin_files = [p for p in (root / "builtin_memes").glob("*") if p.is_file() and p.suffix.lower() != ".json"]
     pub_media_dir = root / "public_memes_cache" / "media"
     pub_files = [p for p in pub_media_dir.glob("*") if p.is_file()] if pub_media_dir.is_dir() else []
+    bolly_audio_dir = root / "bollywood_memes_cache" / "audio"
+    bolly_vis_dir = root / "bollywood_memes_cache" / "visuals"
+    bolly_audio_files = [p for p in bolly_audio_dir.glob("*.wav") if p.is_file()] if bolly_audio_dir.is_dir() else []
+    bolly_vis_files = [p for p in bolly_vis_dir.glob("*") if p.is_file()] if bolly_vis_dir.is_dir() else []
     user_memes = [
         p for p in (root / "user_memes").rglob("*")
         if p.is_file() and p.suffix.lower() in {".mp4", ".mov", ".webm", ".gif", ".png", ".jpg", ".jpeg", ".webp", ".wav", ".mp3"}
@@ -333,6 +344,8 @@ def get_vault_counts(assets_root: Path | str | None = None) -> dict[str, Any]:
         "builtin_memes_count": len(builtin_files) or len(cat.get("builtin_memes") or []),
         "public_memes_cached_count": max(len(pub_files), pub_catalog_count),
         "public_memes_media_files": len(pub_files),
+        "bollywood_sounds_count": len(bolly_audio_files) or len(cat.get("bollywood_sounds") or []),
+        "bollywood_visuals_count": len(bolly_vis_files) or len(cat.get("bollywood_visuals") or []),
         "user_memes_count": len(user_memes),
         "user_music_count": len(user_music),
         "paths": {
@@ -343,6 +356,7 @@ def get_vault_counts(assets_root: Path | str | None = None) -> dict[str, Any]:
             "user_music": str(root / "user_music"),
             "builtin_memes": str(root / "builtin_memes"),
             "public_memes_cache": str(root / "public_memes_cache"),
+            "bollywood_memes_cache": str(root / "bollywood_memes_cache"),
             "user_memes": str(root / "user_memes"),
             "asset_catalog": str(root / "asset_catalog.json"),
         },
@@ -1062,7 +1076,7 @@ def load_sfx_audio(
     root = resolve_assets_root(assets_root)
     cat = load_asset_catalog(root)
     entry: dict[str, Any] | None = None
-    for bucket in ("sfx_synth", "sfx_cc0", "user_memes"):
+    for bucket in ("sfx_synth", "sfx_cc0", "bollywood_sounds", "user_memes"):
         for item in cat.get(bucket) or []:
             if item.get("asset_id") == asset_id:
                 entry = item
@@ -1076,6 +1090,7 @@ def load_sfx_audio(
     cand_paths.extend([
         root / "sfx" / "synth" / f"{asset_id}.wav",
         root / "sfx" / "cc0" / f"{asset_id}.wav",
+        root / "bollywood_memes_cache" / "audio" / f"{asset_id}.wav",
         root / "user_memes" / "sfx" / f"{asset_id}.wav",
     ])
     if os.path.isfile(asset_id):

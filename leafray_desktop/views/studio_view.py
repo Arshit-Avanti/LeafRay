@@ -246,7 +246,7 @@ class UnifiedStudioView(QWidget):
 
         self._meme_style_combo = QComboBox()
         self._meme_style_combo.addItem("Global", "global")
-        self._meme_style_combo.addItem("Indian / Desi", "indian_desi")
+        self._meme_style_combo.addItem("Indian / Desi & Bollywood", "indian_desi")
         self._meme_style_combo.addItem("Gaming / Sports", "gaming_sports")
         self._meme_style_combo.addItem("Reaction Only", "reaction_only")
 
@@ -310,6 +310,14 @@ class UnifiedStudioView(QWidget):
         src_row.addStretch(1)
         am.addLayout(src_row)
 
+        flags_row = QHBoxLayout()
+        flags_row.setSpacing(14)
+        self._bollywood_sounds_chk = QCheckBox("Bollywood Dialogue Sounds")
+        self._bollywood_sounds_chk.setChecked(False)
+        self._bollywood_sounds_chk.setToolTip(
+            "Include Bollywood & Indian movie dialogue punchlines synced to story beats "
+            "(auto-ducks music -14 dB). Works with visual memes or sound-only."
+        )
         self._allow_non_commercial_memes_chk = QCheckBox(
             "Allow Public/Creator Memes on Commercial Templates"
         )
@@ -319,20 +327,24 @@ class UnifiedStudioView(QWidget):
             "Commercial, Food, Corporate, Educational, and Documentary templates. Check only when "
             "you own rights or accept creator-meme licensing."
         )
-        am.addWidget(self._allow_non_commercial_memes_chk)
+        flags_row.addWidget(self._bollywood_sounds_chk)
+        flags_row.addWidget(self._allow_non_commercial_memes_chk)
+        flags_row.addStretch(1)
+        am.addLayout(flags_row)
 
         for w_sig in (
             self._meme_mode_combo.currentIndexChanged,
-            self._meme_style_combo.currentIndexChanged,
             self._sfx_pack_combo.currentIndexChanged,
             self._sfx_intensity_combo.currentIndexChanged,
             self._music_bed_combo.currentIndexChanged,
         ):
             w_sig.connect(self._on_audio_meme_changed)
+        self._meme_style_combo.currentIndexChanged.connect(self._on_meme_style_changed)
         for chk in (
             self._meme_src_builtin_chk,
             self._meme_src_public_chk,
             self._meme_src_vault_chk,
+            self._bollywood_sounds_chk,
             self._allow_non_commercial_memes_chk,
         ):
             chk.toggled.connect(self._on_audio_meme_changed)
@@ -854,6 +866,11 @@ class UnifiedStudioView(QWidget):
                 self._brand_combo.setCurrentText(intent["brand_name"])
             if intent.get("updated_at") is not None and isinstance(intent.get("creative_choices"), dict):
                 self.set_creative_choices(intent["creative_choices"])
+            if intent.get("updated_at") is not None and "bollywood_sounds" in intent:
+                self._bollywood_sounds_chk.blockSignals(True)
+                self._bollywood_sounds_chk.setChecked(bool(intent.get("bollywood_sounds", False)))
+                self._bollywood_sounds_chk.blockSignals(False)
+                self._on_audio_meme_changed()
             self.select_template(intent.get("template_id", "ai-auto-director"))
 
         self._render_clips_strip(assets)
@@ -920,7 +937,17 @@ class UnifiedStudioView(QWidget):
             "asr_backend": str(self._asr_combo.currentData() or "auto"),
             "llm_backend": self._llm_backend,
             "creative_choices": self.get_creative_choices(),
+            "bollywood_sounds": self._bollywood_sounds_chk.isChecked(),
         }
+
+    def _on_meme_style_changed(self, *_args) -> None:
+        style = str(self._meme_style_combo.currentData() or "global")
+        mode = str(self._meme_mode_combo.currentData() or "off")
+        if style == "indian_desi" and mode != "off":
+            self._bollywood_sounds_chk.blockSignals(True)
+            self._bollywood_sounds_chk.setChecked(True)
+            self._bollywood_sounds_chk.blockSignals(False)
+        self._on_audio_meme_changed()
 
     def _on_browse_custom_music(self) -> None:
         from leafray_stack.runtime_paths import resolve_data_root
@@ -958,8 +985,9 @@ class UnifiedStudioView(QWidget):
             "off": "Raw Audio",
             "custom": "Custom Track",
         }.get(choices["music_bed_mode"], "Auto CC0 Bed")
-        self._audio_meme_badge.set_status(f"{meme_lbl} · {sfx_lbl} · {bed_lbl}", "sky")
-        self.creative_choices_changed.emit(choices)
+        bolly_lbl = " · Bollywood Audio" if self._bollywood_sounds_chk.isChecked() else ""
+        self._audio_meme_badge.set_status(f"{meme_lbl} · {sfx_lbl} · {bed_lbl}{bolly_lbl}", "sky")
+        self.creative_choices_changed.emit({**choices, "bollywood_sounds": self._bollywood_sounds_chk.isChecked()})
 
     def get_creative_choices(self) -> dict[str, Any]:
         sources: list[str] = []
@@ -996,6 +1024,7 @@ class UnifiedStudioView(QWidget):
             self._meme_src_builtin_chk,
             self._meme_src_public_chk,
             self._meme_src_vault_chk,
+            self._bollywood_sounds_chk,
             self._allow_non_commercial_memes_chk,
             self._custom_music_edit,
         )
@@ -1019,6 +1048,8 @@ class UnifiedStudioView(QWidget):
                 self._meme_src_vault_chk.setChecked("user_vault" in srcs)
             self._custom_music_edit.setText(str(choices.get("custom_music_path") or ""))
             self._allow_non_commercial_memes_chk.setChecked(bool(choices.get("allow_non_commercial_memes", False)))
+            if "bollywood_sounds" in choices:
+                self._bollywood_sounds_chk.setChecked(bool(choices.get("bollywood_sounds", False)))
         finally:
             for w in widgets:
                 w.blockSignals(False)

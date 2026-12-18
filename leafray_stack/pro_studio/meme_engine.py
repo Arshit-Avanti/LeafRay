@@ -18,11 +18,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from pathlib import Path
+import re
 from typing import Any
 
 from .creative_contracts import AudioEvent, CreativeChoices, MemeInsert
 from .public_meme_fetcher import (
     ensure_builtin_memes,
+    load_bollywood_sounds,
+    load_bollywood_visuals,
     load_cached_public_memes,
     scan_user_meme_vault,
 )
@@ -47,6 +50,57 @@ PUNCHLINE_WORDS: frozenset[str] = frozenset({
     "seriously", "literally", "bro", "wow", "shocking", "mistake", "problem",
     "truth", "finally", "boom", "instant", "why", "what",
 })
+
+HYPE_WORDS: frozenset[str] = frozenset({
+    "boss", "entry", "hype", "sigma", "power", "intense", "control", "kgf", "action",
+})
+
+BOLLYWOOD_MOOD_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "money_win": ("money", "price", "profit", "offer", "discount", "sale", "rich", "paisa", "cash", "business", "deal", "income", "crore", "lakh", "budget", "cheap", "free"),
+    "shock_twist": ("shock", "reveal", "twist", "why", "what", "suspicious", "gadbad", "secret", "mystery", "crazy", "unexpected", "impossible", "wait"),
+    "roast_fail": ("fail", "end", "over", "mistake", "problem", "roast", "bye", "khatam", "broken", "worst", "gone", "oof"),
+    "patience_setup": ("wait", "hold", "setup", "patience", "ruko", "sabar", "slow", "step", "before", "coming"),
+    "swag_comedy": ("style", "swag", "funny", "comedy", "enjoy", "maza", "baburao", "cool", "vibe", "fun", "amazing"),
+    "hype_anger": ("boss", "entry", "hype", "sigma", "power", "intense", "control", "kgf", "angry", "beast"),
+}
+
+BOLLYWOOD_MIN_COOLDOWN_S = 6.0
+
+
+def _score_bollywood_sound(
+    sound: dict[str, Any],
+    *,
+    prompt_text: str,
+    signal_kind: str,
+    signal_tag: str,
+    used_ids: set[str],
+) -> tuple[int, int, int]:
+    """Rank Bollywood dialogue sounds by prompt intent, keywords, signal mood, and freshness."""
+    text = (prompt_text or "").lower()
+    words = set(re.findall(r"[a-z0-9]+", text)) if text else set()
+    mood = str(sound.get("mood_tag") or "general")
+    kw_list = [str(k).lower() for k in (sound.get("keywords") or [])]
+    title_low = str(sound.get("title") or "").lower()
+
+    intent_hits = sum(2 for kw in BOLLYWOOD_MOOD_KEYWORDS.get(mood, ()) if kw in words or kw in text)
+    direct_hits = sum(3 for kw in kw_list if kw in words or kw in text)
+    if any(tok in text for tok in ("paisa", "money", "discount", "offer", "profit", "price", "sale", "cash")) and "paisa" in title_low:
+        direct_hits += 8
+
+    sig_bonus = 0
+    if signal_tag == "win" and mood in ("money_win", "swag_comedy"):
+        sig_bonus = 3
+    elif signal_tag == "shock" and mood == "shock_twist":
+        sig_bonus = 3
+    elif signal_tag == "fail" and mood == "roast_fail":
+        sig_bonus = 3
+    elif signal_tag == "hype" and mood in ("hype_anger", "money_win"):
+        sig_bonus = 3
+    elif signal_kind in ("hook", "speech_pause") and mood == "patience_setup":
+        sig_bonus = 2
+
+    unused = 1 if sound.get("asset_id") not in used_ids else 0
+    return (unused, intent_hits + direct_hits + sig_bonus, 1 if "paisa" in title_low else 0)
 
 
 @dataclass
@@ -113,8 +167,12 @@ def _gather_candidate_pool(
         raw_pool.extend(ensure_builtin_memes(root))
     if "public_memes" in wanted_sources:
         raw_pool.extend(load_cached_public_memes(root))
+        if choices.meme_style == "indian_desi":
+            raw_pool.extend(load_bollywood_visuals(root))
     if "user_vault" in wanted_sources:
         raw_pool.extend([u for u in scan_user_meme_vault(root) if not u.get("is_audio")])
+    if choices.meme_style == "indian_desi" and "public_memes" not in wanted_sources and choices.meme_mode != "user_vault_only":
+        raw_pool.extend(load_bollywood_visuals(root))
 
     eligible: list[dict[str, Any]] = []
     blocked = 0
@@ -289,20 +347,20 @@ def plan_memes_with_report(
     audio_peaks_s: list[float] | None = None,
     template_id: str = "",
     production_type: str = "",
+    user_prompt: str = "",
+    bollywood_sounds: bool | None = None,
     assets_root: Path | str | None = None,
 ) -> MemePlanResult:
     """Plan signal-triggered, cooldown-guarded, license-checked MemeInsert[] & AudioEvent[]."""
     c = coerce_creative_choices(choices)
-    if c.meme_mode == "off" or timeline_duration_s <= 2.5:
+    bolly_active = bool(bollywood_sounds) if bollywood_sounds is not None else (c.meme_style == "indian_desi")
+    if (c.meme_mode == "off" and not bolly_active) or timeline_duration_s <= 2.5:
         return MemePlanResult([], [], [], 0, 0)
 
+    root = resolve_assets_root(assets_root)
+    commercial = is_commercial_context(template_id, production_type)
+    creator_allowed = (not commercial) or bool(c.allow_non_commercial_memes)
     shots_list = list(shots or [])
-    pool, warnings, blocked = _gather_candidate_pool(
-        c, template_id=template_id, production_type=production_type, assets_root=assets_root,
-    )
-    if not pool:
-        return MemePlanResult([], [], warnings, blocked, 0)
-
     signals = _detect_trigger_signals(
         timeline_duration_s,
         shots_list,
@@ -311,7 +369,78 @@ def plan_memes_with_report(
         audio_peaks_s=audio_peaks_s,
     )
     if not signals:
-        return MemePlanResult([], [], warnings, blocked, len(pool))
+        return MemePlanResult([], [], [], 0, 0)
+
+    prompt_ctx = " ".join(
+        [
+            str(user_prompt or ""),
+            " ".join(str(w.get("word", w.get("text", ""))) for w in (transcript_words or []) if isinstance(w, dict)),
+        ]
+    ).strip()
+
+    bolly_pool = load_bollywood_sounds(root) if bolly_active else []
+    bolly_blocked = 0
+    if bolly_pool and not creator_allowed:
+        bolly_blocked = len(bolly_pool)
+        bolly_pool = []
+
+    # Audio-only Bollywood dialogue drops when meme_mode == "off" and bollywood_sounds=True
+    if c.meme_mode == "off":
+        warnings: list[str] = []
+        if bolly_blocked > 0:
+            warnings.append(
+                f"Commercial guard blocked {bolly_blocked} CREATOR_MEME Bollywood sound(s) for template "
+                f"'{template_id or production_type}'. Enable allow_non_commercial_memes=True to include them."
+            )
+            return MemePlanResult([], [], warnings, bolly_blocked, 0)
+        if not bolly_pool:
+            return MemePlanResult([], [], warnings, 0, 0)
+        events: list[AudioEvent] = []
+        used_bolly: set[str] = set()
+        last_bolly_t = -999.0
+        end_guard = max(1.0, timeline_duration_s - 2.2)
+        gain_by_intensity = {"low": -13.0, "medium": -9.5, "high": -6.5}
+        bolly_gain = gain_by_intensity.get(c.sfx_intensity, -9.5)
+        for sig in signals:
+            t_s = float(sig["time_s"])
+            if t_s - last_bolly_t < BOLLYWOOD_MIN_COOLDOWN_S or t_s >= end_guard - 0.8:
+                continue
+            picked = max(
+                bolly_pool,
+                key=lambda s: _score_bollywood_sound(
+                    s, prompt_text=prompt_ctx, signal_kind=str(sig["kind"]),
+                    signal_tag=str(sig.get("tag") or "reaction"), used_ids=used_bolly,
+                ),
+            )
+            dur_b = max(0.5, min(4.5, float(picked.get("duration_s") or 2.2), end_guard - t_s))
+            events.append(
+                AudioEvent(
+                    event_id=f"bolly_sfx_{len(events):02d}",
+                    time_sec=round(t_s, 3),
+                    duration_sec=round(dur_b, 3),
+                    category="bollywood_meme_audio",
+                    asset_id=str(picked["asset_id"]),
+                    gain_db=bolly_gain,
+                    duck_dialogue=True,
+                    trigger_reason=f"bollywood_{picked.get('mood_tag', 'dialogue')}_{sig['kind']}",
+                )
+            )
+            used_bolly.add(str(picked["asset_id"]))
+            last_bolly_t = t_s
+            if len(events) >= max(1, min(4, int(timeline_duration_s // 8) or 1)):
+                break
+        return MemePlanResult([], events, warnings, bolly_blocked, len(bolly_pool))
+
+    pool, warnings, blocked = _gather_candidate_pool(
+        c, template_id=template_id, production_type=production_type, assets_root=root,
+    )
+    if bolly_blocked > 0:
+        blocked += bolly_blocked
+        warnings.append(
+            f"Commercial guard blocked {bolly_blocked} CREATOR_MEME Bollywood sound(s) for template '{template_id or production_type}'."
+        )
+    if not pool:
+        return MemePlanResult([], [], warnings, blocked, 0)
 
     # Anti-spam cooldown & budget discipline
     if c.meme_mode == "subtle":
@@ -329,7 +458,9 @@ def plan_memes_with_report(
     inserts: list[MemeInsert] = []
     audio_events: list[AudioEvent] = []
     used_asset_ids: set[str] = set()
+    used_bolly_ids: set[str] = set()
     last_start_s = -999.0
+    last_bolly_s = -999.0
     used_dur = 0.0
 
     # Pick SFX pack for meme audio events (use creator_meme unless SFX explicitly off)
@@ -352,6 +483,7 @@ def plan_memes_with_report(
             pool,
             key=lambda it: (
                 1 if it.get("asset_id") in used_asset_ids else 0,
+                0 if (c.meme_style == "indian_desi" and it.get("source") == "bollywood_visuals") else 1,
                 0 if sig_tag in (it.get("tags") or []) else 1,
                 0 if it.get("format_hint") == "green_screen" else 1,
             ),
@@ -370,10 +502,29 @@ def plan_memes_with_report(
         caption = str(cand.get("caption_text") or cand.get("name") or "")[:64]
         asset_path = str(cand.get("path") or cand.get("local_path") or "")
 
-        sfx_entry = select_sfx_for_pack(
-            sfx_pack, _sfx_role_for_meme(mode, list(cand.get("tags") or [])), assets_root=assets_root,
-        ) if sfx_pack != "off" else None
-        sfx_id = str(sfx_entry["asset_id"]) if sfx_entry else None
+        use_bolly_here = bool(bolly_pool) and (t_s - last_bolly_s >= BOLLYWOOD_MIN_COOLDOWN_S) and (sfx_pack != "off" or bolly_active)
+        if use_bolly_here:
+            picked_b = max(
+                bolly_pool,
+                key=lambda s: _score_bollywood_sound(
+                    s, prompt_text=prompt_ctx, signal_kind=str(sig["kind"]),
+                    signal_tag=sig_tag, used_ids=used_bolly_ids,
+                ),
+            )
+            sfx_id = str(picked_b["asset_id"])
+            sfx_dur = max(0.4, min(4.5, float(picked_b.get("duration_s") or 2.0), end_guard - t_s))
+            ev_cat = "bollywood_meme_audio"
+            ev_gain = sfx_gain + 2.0
+            used_bolly_ids.add(sfx_id)
+            last_bolly_s = t_s
+        else:
+            sfx_entry = select_sfx_for_pack(
+                sfx_pack, _sfx_role_for_meme(mode, list(cand.get("tags") or [])), assets_root=root,
+            ) if sfx_pack != "off" else None
+            sfx_id = str(sfx_entry["asset_id"]) if sfx_entry else None
+            sfx_dur = max(0.25, min(1.5, float((sfx_entry or {}).get("duration_s") or 0.7)))
+            ev_cat = "meme_sfx"
+            ev_gain = sfx_gain
 
         tier = "COMMERCIAL_SAFE" if cand.get("license_tier") == "COMMERCIAL_SAFE" else "CREATOR_MEME"
         ins = MemeInsert(
@@ -391,15 +542,14 @@ def plan_memes_with_report(
         )
         inserts.append(ins)
         if sfx_id:
-            sfx_dur = max(0.25, min(1.5, float((sfx_entry or {}).get("duration_s") or 0.7)))
             audio_events.append(
                 AudioEvent(
                     event_id=f"meme_sfx_{len(audio_events):02d}",
                     time_sec=round(t_s, 3),
                     duration_sec=round(sfx_dur, 3),
-                    category="meme_sfx",
+                    category=ev_cat,
                     asset_id=sfx_id,
-                    gain_db=sfx_gain,
+                    gain_db=ev_gain,
                     duck_dialogue=True,
                     trigger_reason=f"meme_{mode}_{sig['kind']}",
                 )
@@ -427,6 +577,8 @@ def plan_memes(
     audio_peaks_s: list[float] | None = None,
     template_id: str = "",
     production_type: str = "",
+    user_prompt: str = "",
+    bollywood_sounds: bool | None = None,
     assets_root: Path | str | None = None,
 ) -> list[MemeInsert]:
     """Convenience wrapper returning just ``list[MemeInsert]``."""
@@ -439,5 +591,7 @@ def plan_memes(
         audio_peaks_s=audio_peaks_s,
         template_id=template_id,
         production_type=production_type,
+        user_prompt=user_prompt,
+        bollywood_sounds=bollywood_sounds,
         assets_root=assets_root,
     ).inserts

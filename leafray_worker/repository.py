@@ -256,15 +256,17 @@ class ProjectRepository:
                     (project_id,),
                 ).fetchone()
         choices_payload = CreativeChoicesModel().model_dump(mode="json")
+        bollywood_sounds = False
         if choices_row is not None:
             try:
-                choices_payload = CreativeChoicesModel.model_validate(
-                    json.loads(choices_row["choices_json"])
-                ).model_dump(mode="json")
+                raw_c = json.loads(choices_row["choices_json"])
+                if isinstance(raw_c, dict):
+                    bollywood_sounds = bool(raw_c.pop("bollywood_sounds", False))
+                choices_payload = CreativeChoicesModel.model_validate(raw_c).model_dump(mode="json")
             except Exception:
                 pass
         if row is None:
-            return CreativeIntent(creative_choices=choices_payload).model_dump(mode="json") | {"updated_at": None}
+            return CreativeIntent(creative_choices=choices_payload, bollywood_sounds=bollywood_sounds).model_dump(mode="json") | {"updated_at": None}
         return {
             "prompt": row["prompt"],
             "niche": row["niche"],
@@ -280,6 +282,7 @@ class ProjectRepository:
             "aspect_ratio": row["aspect_ratio"],
             "render_quality_preset": row["render_quality_preset"],
             "creative_choices": choices_payload,
+            "bollywood_sounds": bollywood_sounds,
             "updated_at": row["updated_at"],
         }
 
@@ -355,7 +358,14 @@ class ProjectRepository:
                     choices_json=excluded.choices_json,
                     updated_at=excluded.updated_at
                 """,
-                (project_id, json.dumps(intent.creative_choices.model_dump(mode="json")), now),
+                (
+                    project_id,
+                    json.dumps(
+                        intent.creative_choices.model_dump(mode="json")
+                        | {"bollywood_sounds": bool(intent.bollywood_sounds)}
+                    ),
+                    now,
+                ),
             )
             conn.execute("UPDATE projects SET updated_at = ? WHERE project_id = ?", (now, project_id))
         audit_event("creative_intent_saved")

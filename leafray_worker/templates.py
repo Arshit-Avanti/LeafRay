@@ -63,6 +63,7 @@ class CreativeIntent(StrictTemplateModel):
     asr_backend: Literal["auto", "faster_whisper", "sherpa_onnx", "whisper_cpp"] = "auto"
     llm_backend: Literal["llama_cpp", "openvino_genai"] = "llama_cpp"
     creative_choices: CreativeChoicesModel = Field(default_factory=CreativeChoicesModel)
+    bollywood_sounds: bool = False
 
 
 class TemplateDefinition(StrictTemplateModel):

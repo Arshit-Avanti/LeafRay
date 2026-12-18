@@ -647,6 +647,89 @@ def _apply_smooth_end_fade(sig: np.ndarray, fade_ms: float = 500.0) -> np.ndarra
     return out
 
 
+def apply_bollywood_music_ducking(
+    music: np.ndarray,
+    intervals: list[tuple[float, float]],
+    *,
+    duck_db: float = -14.0,
+    attack_ms: float = 120.0,
+    release_ms: float = 250.0,
+) -> np.ndarray:
+    """Aggressively duck music bed (-14 dB, 120 ms attack / 250 ms release) during Bollywood dialogue."""
+    if not intervals or len(music) == 0:
+        return music
+    n = len(music)
+    gain_curve = np.ones(n, dtype=np.float64)
+    duck_lin = db_to_lin(duck_db)
+    att_n = max(1, int(round(attack_ms * SR / 1000.0)))
+    rel_n = max(1, int(round(release_ms * SR / 1000.0)))
+
+    for start_s, end_s in intervals:
+        s0 = max(0, int(round(start_s * SR)))
+        s1 = min(n, int(round(end_s * SR)))
+        if s1 <= s0:
+            continue
+        gain_curve[s0:s1] = np.minimum(gain_curve[s0:s1], duck_lin)
+        # Smooth 120 ms attack before dialogue starts
+        a0 = max(0, s0 - att_n)
+        if s0 > a0:
+            ramp_down = np.linspace(1.0, duck_lin, s0 - a0, dtype=np.float64)
+            gain_curve[a0:s0] = np.minimum(gain_curve[a0:s0], ramp_down)
+        # Smooth 250 ms release after dialogue ends
+        r1 = min(n, s1 + rel_n)
+        if r1 > s1:
+            ramp_up = np.linspace(duck_lin, 1.0, r1 - s1, dtype=np.float64)
+            gain_curve[s1:r1] = np.minimum(gain_curve[s1:r1], ramp_up)
+
+    out = music.copy()
+    out *= gain_curve[:, None]
+    return out
+
+
+def _find_speech_gap_time(
+    dlg_mix: np.ndarray,
+    proposed_s: float,
+    clip_dur_s: float,
+    total_dur_s: float,
+    *,
+    search_radius_s: float = 0.60,
+) -> float:
+    """Nudge a Bollywood dialogue clip within +/-0.6s to avoid overlapping active foreground speech."""
+    n = len(dlg_mix)
+    if n == 0:
+        return proposed_s
+    win_n = max(int(0.15 * SR), min(n, int(round(min(clip_dur_s, 1.5) * SR))))
+    max_start_s = max(0.0, total_dur_s - max(0.4, min(clip_dur_s, 1.5)))
+
+    def _window_rms(t_s: float) -> float:
+        i0 = max(0, min(n - 1, int(round(t_s * SR))))
+        i1 = min(n, i0 + win_n)
+        if i1 <= i0:
+            return 0.0
+        seg = dlg_mix[i0:i1]
+        return float(np.sqrt(np.mean(seg * seg)))
+
+    base_rms = _window_rms(proposed_s)
+    if base_rms <= 0.025:
+        return proposed_s
+
+    best_t = proposed_s
+    best_rms = base_rms
+    step = 0.02
+    steps = int(round(search_radius_s / step))
+    for k in range(1, steps + 1):
+        for sign in (1.0, -1.0):
+            cand_t = proposed_s + sign * k * step
+            if 0.0 <= cand_t <= max_start_s:
+                r = _window_rms(cand_t)
+                if r < best_rms * 0.85:
+                    best_rms = r
+                    best_t = cand_t
+                    if best_rms <= 0.02:
+                        return round(best_t, 4)
+    return round(best_t, 4)
+
+
 def _place_on_sample_grid(dst: np.ndarray, clip: np.ndarray, start_s: float) -> None:
     """Add stereo clip onto dst strictly aligned to integer 48 kHz sample indices."""
     s0 = max(0, int(round(start_s * SR)))
@@ -780,7 +863,12 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
     from .sfx_library import load_sfx_audio
 
     raw_events = list(audio_cfg.get("audio_events") or [])
-    if not raw_events and choices.sfx_pack != "off" and (audio_cfg.get("creative_choices") or os.environ.get("LEAFRAY_CREATIVE_CHOICES_JSON")):
+    bolly_flag = audio_cfg.get("bollywood_sounds")
+    if bolly_flag is None and os.environ.get("LEAFRAY_BOLLYWOOD_SOUNDS", "").strip() in ("1", "true", "True"):
+        bolly_flag = True
+    if not raw_events and (choices.sfx_pack != "off" or bolly_flag) and (
+        audio_cfg.get("creative_choices") or os.environ.get("LEAFRAY_CREATIVE_CHOICES_JSON") or bolly_flag
+    ):
         built = build_audio_events(
             choices,
             duration_s=duration_s,
@@ -790,7 +878,24 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
             assets_root=audio_cfg.get("assets_root"),
         )
         raw_events = [e.to_dict() for e in built]
+        if bolly_flag or choices.meme_style == "indian_desi":
+            from .meme_engine import plan_memes_with_report
 
+            mres = plan_memes_with_report(
+                choices,
+                timeline_duration_s=duration_s,
+                shots=audio_cfg.get("shots"),
+                user_prompt=str(audio_cfg.get("user_prompt") or ""),
+                template_id=str(audio_cfg.get("template_id") or ""),
+                production_type=str(audio_cfg.get("production_type") or ""),
+                bollywood_sounds=bool(bolly_flag) if bolly_flag is not None else None,
+                assets_root=audio_cfg.get("assets_root"),
+            )
+            for bev in mres.audio_events:
+                if bev.category == "bollywood_meme_audio":
+                    raw_events.append(bev.to_dict())
+
+    bollywood_intervals: list[tuple[float, float]] = []
     for ev in raw_events:
         aid = str(ev.get("asset_id") or "")
         if not aid:
@@ -806,9 +911,27 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
             fout = min(int(0.025 * SR), len(clip_sig) // 3)
             if fout > 1:
                 clip_sig[-fout:] *= np.linspace(1.0, 0.0, fout)[:, None]
-        clip_sig = clip_sig * db_to_lin(float(ev.get("gain_db", -14.0)))
-        target_buf = sfx_duckable if ev.get("duck_dialogue", True) else sfx_dry
-        _place_on_sample_grid(target_buf, clip_sig, float(ev.get("time_sec", 0.0)))
+        is_bolly = str(ev.get("category") or "") == "bollywood_meme_audio"
+        ev_start = float(ev.get("time_sec", 0.0))
+        clip_dur = len(clip_sig) / float(SR)
+        if is_bolly and has_dialogue:
+            ev_start = _find_speech_gap_time(dlg_mix, ev_start, clip_dur, duration_s, search_radius_s=0.60)
+        clip_sig = clip_sig * db_to_lin(float(ev.get("gain_db", -9.5 if is_bolly else -14.0)))
+        if is_bolly:
+            _place_on_sample_grid(sfx_dry, clip_sig, ev_start)
+            bollywood_intervals.append((ev_start, min(duration_s, ev_start + clip_dur)))
+        else:
+            target_buf = sfx_duckable if ev.get("duck_dialogue", True) else sfx_dry
+            _place_on_sample_grid(target_buf, clip_sig, ev_start)
+
+    if bollywood_intervals and float(np.max(np.abs(music))) > 1e-8:
+        music = apply_bollywood_music_ducking(
+            music,
+            bollywood_intervals,
+            duck_db=float(dlg_cfg.get("bollywood_ducking_db", -14.0)),
+            attack_ms=120.0,
+            release_ms=250.0,
+        )
 
     for cue in audio_cfg.get("sfx_cues", []):
         cue_dur = float(cue.get("duration_s", 0.8))
