@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -19,6 +21,12 @@ def main() -> int:
         return 2
     cfg_path = Path(sys.argv[1]).resolve()
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    creative_choices = cfg.get("creative_choices") or {}
+    if creative_choices:
+        os.environ["LEAFRAY_CREATIVE_CHOICES_JSON"] = json.dumps(creative_choices)
+    extra_kwargs = {}
+    if "creative_choices" in inspect.signature(run_pro_studio_workflow).parameters:
+        extra_kwargs["creative_choices"] = creative_choices
     with wait_for_inference_slot(300):
         report = run_pro_studio_workflow(
             benchmark_id=str(cfg["benchmark_id"]),
@@ -35,6 +43,7 @@ def main() -> int:
             enable_depth_parallax=bool(cfg.get("enable_depth_parallax", False)),
             asr_backend=str(cfg.get("asr_backend", "auto") or "auto"),
             llm_backend=str(cfg.get("llm_backend", "llama_cpp") or "llama_cpp"),
+            **extra_kwargs,
         )
     out_report = Path(cfg["report_path"])
     out_report.write_text(json.dumps(report, indent=2), encoding="utf-8")

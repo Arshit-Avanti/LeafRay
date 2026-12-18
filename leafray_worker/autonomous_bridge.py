@@ -1068,6 +1068,9 @@ async def _run_pro_studio_in_worker(
                 "enable_depth_parallax": bool(getattr(payload.intent, "enable_depth_parallax", False)),
                 "asr_backend": str(getattr(payload.intent, "asr_backend", "auto") or "auto"),
                 "llm_backend": str(getattr(payload.intent, "llm_backend", "llama_cpp") or "llama_cpp"),
+                "creative_choices": payload.intent.creative_choices.model_dump(mode="json")
+                if getattr(payload.intent, "creative_choices", None) is not None
+                else {},
                 "report_path": str(rep_path),
             },
             indent=2,

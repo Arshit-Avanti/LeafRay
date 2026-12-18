@@ -252,6 +252,11 @@ class ArtifactNleExportParams(StrictDesktopModel):
     fmt: Literal["xml", "edl"] = "xml"
 
 
+class PublicMemesSyncParams(StrictDesktopModel):
+    max_download: int = Field(default=24, ge=1, le=100)
+    include_gifs: bool = True
+
+
 def _verify_pipe_client_process(pipe_handle: Any, *, allowed_client_pid: int | None) -> int:
     pid = w.DWORD()
     if not _get_pipe_client_pid(int(pipe_handle), ct.byref(pid)) or pid.value == 0:
@@ -761,6 +766,25 @@ def _dispatch_desktop_request(
                 pass
         audit_event("artifact_nle_exported")
         return {"exported_path": str(safe_dest), "fmt": p.fmt}, True
+
+    if method == "asset_vault_status":
+        _validate(EmptyParams, raw)
+        from leafray_stack.pro_studio.public_meme_fetcher import ensure_builtin_memes, scan_user_meme_vault
+        from leafray_stack.pro_studio.sfx_library import get_vault_counts
+
+        ensure_builtin_memes()
+        scan_user_meme_vault()
+        return {"vault": get_vault_counts()}, True
+
+    if method == "public_memes_sync":
+        p = _validate(PublicMemesSyncParams, raw)
+        from leafray_stack.pro_studio.public_meme_fetcher import ensure_builtin_memes, scan_user_meme_vault, sync_public_memes
+        from leafray_stack.pro_studio.sfx_library import get_vault_counts
+
+        ensure_builtin_memes()
+        scan_user_meme_vault()
+        sync_res = sync_public_memes(max_download=p.max_download, include_gifs=p.include_gifs)
+        return {"sync": sync_res, "vault": get_vault_counts()}, True
 
     if method == "desktop_shutdown":
         _validate(EmptyParams, raw)

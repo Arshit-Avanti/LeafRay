@@ -9,7 +9,7 @@ import secrets
 from .db import Database, utc_now_iso
 from .errors import WorkerError, WorkerFailure, audit_event
 from .security import resolve_within_root, unlinked_path
-from .templates import CreativeIntent, TEMPLATE_BY_ID
+from .templates import CreativeChoicesModel, CreativeIntent, TEMPLATE_BY_ID
 
 PROJECT_ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 
@@ -246,8 +246,25 @@ class ProjectRepository:
             row = conn.execute(
                 "SELECT * FROM project_briefs WHERE project_id = ?", (project_id,)
             ).fetchone()
+            choices_row = None
+            has_choices_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_creative_choices'"
+            ).fetchone()
+            if has_choices_tbl is not None:
+                choices_row = conn.execute(
+                    "SELECT choices_json FROM project_creative_choices WHERE project_id = ?",
+                    (project_id,),
+                ).fetchone()
+        choices_payload = CreativeChoicesModel().model_dump(mode="json")
+        if choices_row is not None:
+            try:
+                choices_payload = CreativeChoicesModel.model_validate(
+                    json.loads(choices_row["choices_json"])
+                ).model_dump(mode="json")
+            except Exception:
+                pass
         if row is None:
-            return CreativeIntent().model_dump(mode="json") | {"updated_at": None}
+            return CreativeIntent(creative_choices=choices_payload).model_dump(mode="json") | {"updated_at": None}
         return {
             "prompt": row["prompt"],
             "niche": row["niche"],
@@ -262,6 +279,7 @@ class ProjectRepository:
             "target_duration_seconds": int(row["target_duration_seconds"]),
             "aspect_ratio": row["aspect_ratio"],
             "render_quality_preset": row["render_quality_preset"],
+            "creative_choices": choices_payload,
             "updated_at": row["updated_at"],
         }
 
@@ -319,6 +337,25 @@ class ProjectRepository:
                     intent.render_quality_preset,
                     now,
                 ),
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS project_creative_choices (
+                    project_id TEXT PRIMARY KEY REFERENCES projects(project_id) ON DELETE CASCADE,
+                    choices_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO project_creative_choices (project_id, choices_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(project_id) DO UPDATE SET
+                    choices_json=excluded.choices_json,
+                    updated_at=excluded.updated_at
+                """,
+                (project_id, json.dumps(intent.creative_choices.model_dump(mode="json")), now),
             )
             conn.execute("UPDATE projects SET updated_at = ? WHERE project_id = ?", (now, project_id))
         audit_event("creative_intent_saved")
