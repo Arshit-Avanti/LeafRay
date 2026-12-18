@@ -252,6 +252,26 @@ class ArtifactNleExportParams(StrictDesktopModel):
     fmt: Literal["xml", "edl"] = "xml"
 
 
+class PublicMemesSyncParams(StrictDesktopModel):
+    max_download: int = Field(default=24, ge=1, le=100)
+    include_gifs: bool = True
+
+
+class BollywoodMemesSyncParams(StrictDesktopModel):
+    include_visuals: bool = True
+    max_visuals: int = Field(default=10, ge=0, le=25)
+
+
+class BollywoodSoundSearchParams(StrictDesktopModel):
+    query: str = Field(min_length=1, max_length=120)
+    limit: int = Field(default=12, ge=1, le=30)
+
+
+class BollywoodSoundDownloadParams(StrictDesktopModel):
+    query: str = Field(min_length=1, max_length=120)
+    mood_tag: str = Field(default="general", min_length=1, max_length=40)
+
+
 def _verify_pipe_client_process(pipe_handle: Any, *, allowed_client_pid: int | None) -> int:
     pid = w.DWORD()
     if not _get_pipe_client_pid(int(pipe_handle), ct.byref(pid)) or pid.value == 0:
@@ -761,6 +781,48 @@ def _dispatch_desktop_request(
                 pass
         audit_event("artifact_nle_exported")
         return {"exported_path": str(safe_dest), "fmt": p.fmt}, True
+
+    if method == "asset_vault_status":
+        _validate(EmptyParams, raw)
+        from leafray_stack.pro_studio.public_meme_fetcher import ensure_builtin_memes, scan_user_meme_vault
+        from leafray_stack.pro_studio.sfx_library import get_vault_counts
+
+        ensure_builtin_memes()
+        scan_user_meme_vault()
+        return {"vault": get_vault_counts()}, True
+
+    if method == "public_memes_sync":
+        p = _validate(PublicMemesSyncParams, raw)
+        from leafray_stack.pro_studio.public_meme_fetcher import ensure_builtin_memes, scan_user_meme_vault, sync_public_memes
+        from leafray_stack.pro_studio.sfx_library import get_vault_counts
+
+        ensure_builtin_memes()
+        scan_user_meme_vault()
+        sync_res = sync_public_memes(max_download=p.max_download, include_gifs=p.include_gifs)
+        return {"sync": sync_res, "vault": get_vault_counts()}, True
+
+    if method == "bollywood_memes_sync":
+        p = _validate(BollywoodMemesSyncParams, raw)
+        from leafray_stack.pro_studio.public_meme_fetcher import sync_bollywood_meme_pack
+        from leafray_stack.pro_studio.sfx_library import get_vault_counts
+
+        sync_res = sync_bollywood_meme_pack(include_visuals=p.include_visuals, max_visuals=p.max_visuals)
+        return {"sync": sync_res, "vault": get_vault_counts()}, True
+
+    if method == "bollywood_sound_search":
+        p = _validate(BollywoodSoundSearchParams, raw)
+        from leafray_stack.pro_studio.public_meme_fetcher import search_myinstants_sounds
+
+        results = search_myinstants_sounds(p.query, limit=p.limit)
+        return {"query": p.query, "results": results}, True
+
+    if method == "bollywood_sound_download":
+        p = _validate(BollywoodSoundDownloadParams, raw)
+        from leafray_stack.pro_studio.public_meme_fetcher import download_bollywood_sound_by_query
+        from leafray_stack.pro_studio.sfx_library import get_vault_counts
+
+        entry = download_bollywood_sound_by_query(p.query, mood_tag=p.mood_tag)
+        return {"downloaded": entry is not None, "sound": entry, "vault": get_vault_counts()}, True
 
     if method == "desktop_shutdown":
         _validate(EmptyParams, raw)

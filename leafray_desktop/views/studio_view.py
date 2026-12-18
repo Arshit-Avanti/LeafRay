@@ -56,6 +56,7 @@ class UnifiedStudioView(QWidget):
     request_improvements_requested = Signal(str)  # improvement notes
     open_advanced_requested = Signal(str)  # tab key ("media"|"analysis"|"timeline"|"styles")
     open_projects_requested = Signal()
+    creative_choices_changed = Signal(dict)
 
     def __init__(self, thumb_cache: ThumbnailCache, parent: QWidget | None = None):
         super().__init__(parent)
@@ -216,6 +217,140 @@ class UnifiedStudioView(QWidget):
         self._tpl_desc_lbl.setWordWrap(True)
         s2.addWidget(self._tpl_desc_lbl)
         cc.addWidget(step2)
+
+        # Step 2b: Audio, SFX & Memes Choice Card
+        audio_meme_card = QFrame()
+        audio_meme_card.setObjectName("GlassCard")
+        apply_glass_shadow(audio_meme_card, blur=24, y_offset=6, alpha=16)
+        am = QVBoxLayout(audio_meme_card)
+        am.setContentsMargins(24, 18, 24, 18)
+        am.setSpacing(12)
+
+        am_top = QHBoxLayout()
+        am_title = QLabel("Audio, SFX & Memes")
+        am_title.setFont(rounded_display_font(14))
+        self._audio_meme_badge = StatusBadge("Editorial SFX · Auto CC0 Bed", "sky")
+        am_top.addWidget(am_title)
+        am_top.addStretch(1)
+        am_top.addWidget(self._audio_meme_badge)
+        am.addLayout(am_top)
+
+        am_grid = QGridLayout()
+        am_grid.setSpacing(10)
+
+        self._meme_mode_combo = QComboBox()
+        self._meme_mode_combo.addItem("Off (Clean)", "off")
+        self._meme_mode_combo.addItem("Subtle Reaction", "subtle")
+        self._meme_mode_combo.addItem("Creator / Viral", "creator_viral")
+        self._meme_mode_combo.addItem("My Vault Only", "user_vault_only")
+
+        self._meme_style_combo = QComboBox()
+        self._meme_style_combo.addItem("Global", "global")
+        self._meme_style_combo.addItem("Indian / Desi & Bollywood", "indian_desi")
+        self._meme_style_combo.addItem("Gaming / Sports", "gaming_sports")
+        self._meme_style_combo.addItem("Reaction Only", "reaction_only")
+
+        self._sfx_pack_combo = QComboBox()
+        self._sfx_pack_combo.addItem("Off", "off")
+        self._sfx_pack_combo.addItem("Editorial (Whoosh/Chime)", "editorial")
+        self._sfx_pack_combo.addItem("Creator / Meme SFX", "creator_meme")
+        self._sfx_pack_combo.addItem("Cinematic", "cinematic")
+        self._sfx_pack_combo.setCurrentIndex(1)
+
+        self._sfx_intensity_combo = QComboBox()
+        self._sfx_intensity_combo.addItem("Low", "low")
+        self._sfx_intensity_combo.addItem("Medium", "medium")
+        self._sfx_intensity_combo.addItem("High", "high")
+        self._sfx_intensity_combo.setCurrentIndex(1)
+
+        self._music_bed_combo = QComboBox()
+        self._music_bed_combo.addItem("Auto Mood (CC0)", "auto_cc0")
+        self._music_bed_combo.addItem("Off (Raw Audio)", "off")
+        self._music_bed_combo.addItem("Custom Track...", "custom")
+
+        self._custom_music_edit = QLineEdit()
+        self._custom_music_edit.setPlaceholderText("Select custom music track (.wav, .mp3, .flac, .ogg)")
+        self._custom_music_edit.setEnabled(False)
+        self._custom_music_btn = QPushButton("Browse...")
+        self._custom_music_btn.setEnabled(False)
+        self._custom_music_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._custom_music_btn.clicked.connect(self._on_browse_custom_music)
+
+        custom_row = QHBoxLayout()
+        custom_row.setSpacing(6)
+        custom_row.addWidget(self._custom_music_edit, 1)
+        custom_row.addWidget(self._custom_music_btn)
+
+        am_grid.addWidget(QLabel("Meme Mode"), 0, 0)
+        am_grid.addWidget(self._meme_mode_combo, 0, 1)
+        am_grid.addWidget(QLabel("Meme Style"), 0, 2)
+        am_grid.addWidget(self._meme_style_combo, 0, 3)
+        am_grid.addWidget(QLabel("Sound Effects"), 1, 0)
+        am_grid.addWidget(self._sfx_pack_combo, 1, 1)
+        am_grid.addWidget(QLabel("SFX Intensity"), 1, 2)
+        am_grid.addWidget(self._sfx_intensity_combo, 1, 3)
+        am_grid.addWidget(QLabel("Music Bed"), 2, 0)
+        am_grid.addWidget(self._music_bed_combo, 2, 1)
+        am_grid.addWidget(QLabel("Custom Track"), 2, 2)
+        am_grid.addLayout(custom_row, 2, 3)
+        am.addLayout(am_grid)
+
+        src_row = QHBoxLayout()
+        src_row.setSpacing(14)
+        src_lbl = QLabel("Meme Sources:")
+        src_lbl.setObjectName("CaptionText")
+        self._meme_src_builtin_chk = QCheckBox("Built-in Safe")
+        self._meme_src_builtin_chk.setChecked(True)
+        self._meme_src_public_chk = QCheckBox("Public Memes (Auto-Cache D:)")
+        self._meme_src_vault_chk = QCheckBox("My Meme Vault")
+        src_row.addWidget(src_lbl)
+        src_row.addWidget(self._meme_src_builtin_chk)
+        src_row.addWidget(self._meme_src_public_chk)
+        src_row.addWidget(self._meme_src_vault_chk)
+        src_row.addStretch(1)
+        am.addLayout(src_row)
+
+        flags_row = QHBoxLayout()
+        flags_row.setSpacing(14)
+        self._bollywood_sounds_chk = QCheckBox("Bollywood Dialogue Sounds")
+        self._bollywood_sounds_chk.setChecked(False)
+        self._bollywood_sounds_chk.setToolTip(
+            "Include Bollywood & Indian movie dialogue punchlines synced to story beats "
+            "(auto-ducks music -14 dB). Works with visual memes or sound-only."
+        )
+        self._allow_non_commercial_memes_chk = QCheckBox(
+            "Allow Public/Creator Memes on Commercial Templates"
+        )
+        self._allow_non_commercial_memes_chk.setChecked(False)
+        self._allow_non_commercial_memes_chk.setToolTip(
+            "By default, public and user-vault memes (CREATOR_MEME license tier) are blocked on "
+            "Commercial, Food, Corporate, Educational, and Documentary templates. Check only when "
+            "you own rights or accept creator-meme licensing."
+        )
+        flags_row.addWidget(self._bollywood_sounds_chk)
+        flags_row.addWidget(self._allow_non_commercial_memes_chk)
+        flags_row.addStretch(1)
+        am.addLayout(flags_row)
+
+        for w_sig in (
+            self._meme_mode_combo.currentIndexChanged,
+            self._sfx_pack_combo.currentIndexChanged,
+            self._sfx_intensity_combo.currentIndexChanged,
+            self._music_bed_combo.currentIndexChanged,
+        ):
+            w_sig.connect(self._on_audio_meme_changed)
+        self._meme_style_combo.currentIndexChanged.connect(self._on_meme_style_changed)
+        for chk in (
+            self._meme_src_builtin_chk,
+            self._meme_src_public_chk,
+            self._meme_src_vault_chk,
+            self._bollywood_sounds_chk,
+            self._allow_non_commercial_memes_chk,
+        ):
+            chk.toggled.connect(self._on_audio_meme_changed)
+        self._custom_music_edit.textChanged.connect(self._on_audio_meme_changed)
+
+        cc.addWidget(audio_meme_card)
 
         # Step 3: Optional Creative Instructions + Collapsed Optional Advanced Controls
         step3 = QFrame()
@@ -729,6 +864,13 @@ class UnifiedStudioView(QWidget):
             self._preset_combo.setCurrentText(intent.get("render_quality_preset", "standard"))
             if intent.get("brand_name"):
                 self._brand_combo.setCurrentText(intent["brand_name"])
+            if intent.get("updated_at") is not None and isinstance(intent.get("creative_choices"), dict):
+                self.set_creative_choices(intent["creative_choices"])
+            if intent.get("updated_at") is not None and "bollywood_sounds" in intent:
+                self._bollywood_sounds_chk.blockSignals(True)
+                self._bollywood_sounds_chk.setChecked(bool(intent.get("bollywood_sounds", False)))
+                self._bollywood_sounds_chk.blockSignals(False)
+                self._on_audio_meme_changed()
             self.select_template(intent.get("template_id", "ai-auto-director"))
 
         self._render_clips_strip(assets)
@@ -794,7 +936,124 @@ class UnifiedStudioView(QWidget):
             "enable_depth_parallax": self._depth_chk.isChecked(),
             "asr_backend": str(self._asr_combo.currentData() or "auto"),
             "llm_backend": self._llm_backend,
+            "creative_choices": self.get_creative_choices(),
+            "bollywood_sounds": self._bollywood_sounds_chk.isChecked(),
         }
+
+    def _on_meme_style_changed(self, *_args) -> None:
+        style = str(self._meme_style_combo.currentData() or "global")
+        mode = str(self._meme_mode_combo.currentData() or "off")
+        if style == "indian_desi" and mode != "off":
+            self._bollywood_sounds_chk.blockSignals(True)
+            self._bollywood_sounds_chk.setChecked(True)
+            self._bollywood_sounds_chk.blockSignals(False)
+        self._on_audio_meme_changed()
+
+    def _on_browse_custom_music(self) -> None:
+        from leafray_stack.runtime_paths import resolve_data_root
+
+        start_dir = str(resolve_data_root() / "assets" / "user_music")
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Custom Background Music Track",
+            start_dir,
+            "Audio Files (*.wav *.mp3 *.flac *.ogg *.m4a)",
+        )
+        if path:
+            self._music_bed_combo.setCurrentIndex(self._music_bed_combo.findData("custom"))
+            self._custom_music_edit.setText(str(Path(path)))
+
+    def _on_audio_meme_changed(self, *_args) -> None:
+        is_custom = str(self._music_bed_combo.currentData() or "auto_cc0") == "custom"
+        self._custom_music_edit.setEnabled(is_custom)
+        self._custom_music_btn.setEnabled(is_custom)
+        choices = self.get_creative_choices()
+        meme_lbl = {
+            "off": "Memes Off",
+            "subtle": "Subtle Memes",
+            "creator_viral": "Viral Memes",
+            "user_vault_only": "Vault Memes",
+        }.get(choices["meme_mode"], "Memes Off")
+        sfx_lbl = {
+            "off": "SFX Off",
+            "editorial": "Editorial SFX",
+            "creator_meme": "Creator SFX",
+            "cinematic": "Cinematic SFX",
+        }.get(choices["sfx_pack"], "Editorial SFX")
+        bed_lbl = {
+            "auto_cc0": "Auto CC0 Bed",
+            "off": "Raw Audio",
+            "custom": "Custom Track",
+        }.get(choices["music_bed_mode"], "Auto CC0 Bed")
+        bolly_lbl = " · Bollywood Audio" if self._bollywood_sounds_chk.isChecked() else ""
+        self._audio_meme_badge.set_status(f"{meme_lbl} · {sfx_lbl} · {bed_lbl}{bolly_lbl}", "sky")
+        self.creative_choices_changed.emit({**choices, "bollywood_sounds": self._bollywood_sounds_chk.isChecked()})
+
+    def get_creative_choices(self) -> dict[str, Any]:
+        sources: list[str] = []
+        if self._meme_src_builtin_chk.isChecked():
+            sources.append("builtin_safe")
+        if self._meme_src_public_chk.isChecked():
+            sources.append("public_memes")
+        if self._meme_src_vault_chk.isChecked():
+            sources.append("user_vault")
+        bed_mode = str(self._music_bed_combo.currentData() or "auto_cc0")
+        custom_path = self._custom_music_edit.text().strip() or None
+        if bed_mode == "custom" and not custom_path:
+            bed_mode = "auto_cc0"
+        return {
+            "meme_mode": str(self._meme_mode_combo.currentData() or "off"),
+            "meme_sources": sources,
+            "meme_style": str(self._meme_style_combo.currentData() or "global"),
+            "sfx_pack": str(self._sfx_pack_combo.currentData() or "editorial"),
+            "sfx_intensity": str(self._sfx_intensity_combo.currentData() or "medium"),
+            "music_bed_mode": bed_mode,
+            "custom_music_path": custom_path if bed_mode == "custom" else None,
+            "allow_non_commercial_memes": self._allow_non_commercial_memes_chk.isChecked(),
+        }
+
+    def set_creative_choices(self, choices: dict[str, Any]) -> None:
+        if not isinstance(choices, dict):
+            return
+        widgets = (
+            self._meme_mode_combo,
+            self._meme_style_combo,
+            self._sfx_pack_combo,
+            self._sfx_intensity_combo,
+            self._music_bed_combo,
+            self._meme_src_builtin_chk,
+            self._meme_src_public_chk,
+            self._meme_src_vault_chk,
+            self._bollywood_sounds_chk,
+            self._allow_non_commercial_memes_chk,
+            self._custom_music_edit,
+        )
+        for w in widgets:
+            w.blockSignals(True)
+        try:
+            for combo, key in (
+                (self._meme_mode_combo, "meme_mode"),
+                (self._meme_style_combo, "meme_style"),
+                (self._sfx_pack_combo, "sfx_pack"),
+                (self._sfx_intensity_combo, "sfx_intensity"),
+                (self._music_bed_combo, "music_bed_mode"),
+            ):
+                idx = combo.findData(choices.get(key))
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+            srcs = set(choices.get("meme_sources") or [])
+            if srcs:
+                self._meme_src_builtin_chk.setChecked("builtin_safe" in srcs)
+                self._meme_src_public_chk.setChecked("public_memes" in srcs)
+                self._meme_src_vault_chk.setChecked("user_vault" in srcs)
+            self._custom_music_edit.setText(str(choices.get("custom_music_path") or ""))
+            self._allow_non_commercial_memes_chk.setChecked(bool(choices.get("allow_non_commercial_memes", False)))
+            if "bollywood_sounds" in choices:
+                self._bollywood_sounds_chk.setChecked(bool(choices.get("bollywood_sounds", False)))
+        finally:
+            for w in widgets:
+                w.blockSignals(False)
+        self._on_audio_meme_changed()
 
     def take_external_review_approval(self) -> bool:
         approved = self._external_review.isChecked()

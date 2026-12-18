@@ -1,5 +1,6 @@
 """Main LeafRay autonomous desktop shell with 5-item Maily floating capsule & contextual tools."""
 
+import json
 from pathlib import Path
 import secrets
 from typing import Any
@@ -221,6 +222,12 @@ class MainWindow(QMainWindow):
         self._studio_view = UnifiedStudioView(self._thumb_cache)
         saved_llm = str(self._settings.value("llm_backend", "llama_cpp") or "llama_cpp")
         self._studio_view.set_llm_backend(saved_llm)
+        saved_choices_raw = str(self._settings.value("creative_choices_json", "") or "")
+        if saved_choices_raw:
+            try:
+                self._studio_view.set_creative_choices(json.loads(saved_choices_raw))
+            except Exception:
+                pass
         self._projects_view = ProjectsView()
         self._brands_view = BrandsView()
         self._activity_view = ActivityView()
@@ -272,6 +279,7 @@ class MainWindow(QMainWindow):
         self._studio_view.prepare_delivery_requested.connect(self._prepare_delivery)
         self._studio_view.open_advanced_requested.connect(self._open_advanced_tab)
         self._studio_view.open_projects_requested.connect(lambda: self.navigate_to("projects"))
+        self._studio_view.creative_choices_changed.connect(self._on_creative_choices_changed)
 
         # Coordinator state updates
         self._coordinator.state_changed.connect(self._studio_view.apply_run_state)
@@ -319,6 +327,9 @@ class MainWindow(QMainWindow):
         self._settings_view.operating_mode_changed.connect(self._studio_view.set_operating_mode)
         self._settings_view.llm_backend_changed.connect(self._set_llm_backend)
         self._settings_view.open_manual_tools_requested.connect(lambda: self.navigate_to("advanced"))
+        self._settings_view.sync_public_memes_requested.connect(self._sync_public_memes)
+        self._settings_view.sync_bollywood_memes_requested.connect(self._sync_bollywood_memes)
+        self._settings_view.download_bollywood_sound_requested.connect(self._download_bollywood_sound)
 
     def _setup_shortcuts(self) -> None:
         keys = ("studio", "projects", "brands", "activity", "settings", "advanced")
@@ -335,6 +346,70 @@ class MainWindow(QMainWindow):
         clean = "openvino_genai" if backend == "openvino_genai" else "llama_cpp"
         self._settings.setValue("llm_backend", clean)
         self._studio_view.set_llm_backend(clean)
+
+    def _on_creative_choices_changed(self, choices: dict[str, Any]) -> None:
+        try:
+            self._settings.setValue("creative_choices_json", json.dumps(choices))
+        except Exception:
+            pass
+
+    def _sync_public_memes(self) -> None:
+        self.show_toast("Syncing public memes to D:\\LeafRayData\\assets\\public_memes_cache...", "info")
+
+        def _done(res: dict[str, Any]) -> None:
+            self._settings_view.update_vault_status(res.get("vault"))
+            sync = res.get("sync") or {}
+            self.show_toast(
+                f"Public memes synced: {sync.get('cached_media_count', 0)} cached locally on D:.",
+                "success",
+            )
+
+        def _err(code: str, msg: str) -> None:
+            self._settings_view._sync_memes_btn.setEnabled(True)
+            self._settings_view._vault_badge.set_status("Offline Fallback", "planned")
+            self.show_toast(f"Sync failed ({code}): {msg}", "warning")
+
+        self._bridge.call_async("public_memes_sync", {"max_download": 24, "include_gifs": True}, _done, _err)
+
+    def _sync_bollywood_memes(self) -> None:
+        self.show_toast("Syncing Bollywood meme sounds & templates to D:\\LeafRayData\\assets\\bollywood_memes_cache...", "info")
+
+        def _done(res: dict[str, Any]) -> None:
+            self._settings_view.update_vault_status(res.get("vault"))
+            sync = res.get("sync") or {}
+            self.show_toast(
+                f"Bollywood pack synced: {sync.get('sounds_count', 0)} sounds, {sync.get('visuals_count', 0)} visuals on D:.",
+                "success",
+            )
+
+        def _err(code: str, msg: str) -> None:
+            self._settings_view._sync_bollywood_btn.setEnabled(True)
+            self._settings_view._vault_badge.set_status("Offline Fallback", "planned")
+            self.show_toast(f"Bollywood sync failed ({code}): {msg}", "warning")
+
+        self._bridge.call_async("bollywood_memes_sync", {"include_visuals": True, "max_visuals": 10}, _done, _err)
+
+    def _download_bollywood_sound(self, query: str) -> None:
+        self.show_toast(f"Searching & downloading Bollywood sound: '{query}'...", "info")
+
+        def _done(res: dict[str, Any]) -> None:
+            self._settings_view.update_vault_status(res.get("vault"))
+            sound = res.get("sound") or {}
+            if res.get("downloaded") and sound:
+                self._settings_view._bollywood_query_edit.clear()
+                self.show_toast(
+                    f"Cached '{sound.get('title', query)}' ({sound.get('duration_s', 0)}s) on D:.",
+                    "success",
+                )
+            else:
+                self.show_toast(f"No clean MyInstants match found for '{query}'.", "warning")
+
+        def _err(code: str, msg: str) -> None:
+            self._settings_view._bollywood_dl_btn.setEnabled(True)
+            self._settings_view._vault_badge.set_status("Cached on D:", "ready")
+            self.show_toast(f"Bollywood download failed ({code}): {msg}", "warning")
+
+        self._bridge.call_async("bollywood_sound_download", {"query": query, "mood_tag": "general"}, _done, _err)
 
     def show_toast(self, message: str, kind: str = "info") -> None:
         bg, fg, border = {
@@ -438,6 +513,12 @@ class MainWindow(QMainWindow):
             self._studio_view.set_catalog(self._catalog)
             self._styles_view.set_catalog(self._catalog)
             self._settings_view.update_health(self._health, self._bridge.worker_pid)
+            self._bridge.call_async(
+                "asset_vault_status",
+                {},
+                lambda res: self._settings_view.update_vault_status(res.get("vault")),
+                lambda _c, _m: None,
+            )
             self._refresh_projects(restore_last=True)
             self._refresh_jobs()
         except Exception as exc:

@@ -11,14 +11,19 @@ Supports:
 
 from __future__ import annotations
 
+import json
+import math
 import os
 from pathlib import Path
 import subprocess
+from typing import Any, Optional
+
 import numpy as np
 import soundfile as sf
-from scipy.signal import butter, filtfilt
+from scipy.signal import butter, filtfilt, resample_poly
 
 from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, resolve_ffmpeg
+from .creative_contracts import AudioEvent, CreativeChoices, MemeInsert
 
 SR = 48000
 
@@ -116,6 +121,7 @@ def _load_and_loop_stereo(path: str, duration_s: float, tmp_dir: str) -> Optiona
 
 
 def synth_music_bed(duration_s: float, style: str, bpm: float = 104.0, root_hz: float = 110.0) -> np.ndarray:
+    style = {"cafe_lofi": "epiano_lofi", "high_energy_pulse": "luxury_pulse"}.get(style, style)
     n = int(duration_s * SR)
     t = np.arange(n, dtype=np.float64) / SR
     beat_s = 60.0 / max(bpm, 40.0)
@@ -384,6 +390,10 @@ def synth_sfx(sfx_type: str, duration_s: float = 0.8, *, velocity: float = 1.0) 
         return np.column_stack([sig, sig * 0.92])
 
     else:
+        from .sfx_library import SYNTH_SFX_SPECS, synthesize_studio_sfx
+
+        if sfx_type in SYNTH_SFX_SPECS:
+            return synthesize_studio_sfx(sfx_type, duration_s, velocity=velocity)
         noise = rng.normal(0, 1, n)
         tone = lowpass(noise, 320.0) * 0.04
         return np.column_stack([tone, tone])
@@ -500,23 +510,276 @@ def separate_vocal_stem(in_audio_path: str | Path, out_dir: str | Path, *, min_a
     return {"separated": False, "provider": "demucs_unavailable", "vocals_wav": "", "no_vocals_wav": ""}
 
 
+INTENSITY_GAIN_DB: dict[str, float] = {
+    "low": -18.0,
+    "medium": -15.0,
+    "high": -12.0,
+}
+
+TITLE_LAYER_TYPES = frozenset({
+    "kinetic_title", "glass_card", "emphasis_card", "chapter_badge", "lower_third",
+})
+
+
+def _resolve_choices(audio_cfg: dict[str, Any]) -> CreativeChoices:
+    raw = audio_cfg.get("creative_choices")
+    if isinstance(raw, CreativeChoices):
+        return raw
+    if isinstance(raw, dict) and raw:
+        from .meme_engine import coerce_creative_choices
+
+        return coerce_creative_choices(raw)
+    env_raw = os.environ.get("LEAFRAY_CREATIVE_CHOICES_JSON", "").strip()
+    if env_raw:
+        try:
+            from .meme_engine import coerce_creative_choices
+
+            return coerce_creative_choices(json.loads(env_raw))
+        except Exception:
+            pass
+    return CreativeChoices()
+
+
+def build_audio_events(
+    choices: CreativeChoices | dict[str, Any] | None,
+    *,
+    duration_s: float,
+    shots: list[dict[str, Any]] | None = None,
+    layers: list[dict[str, Any]] | None = None,
+    meme_inserts: list[MemeInsert | dict[str, Any]] | None = None,
+    assets_root: Path | str | None = None,
+) -> list[AudioEvent]:
+    """Automatically populate AudioEvent[] for transitions, titles, memes, and end card."""
+    from .meme_engine import coerce_creative_choices
+    from .sfx_library import select_sfx_for_pack
+
+    c = coerce_creative_choices(choices)
+    if c.sfx_pack == "off":
+        return []
+
+    base_db = INTENSITY_GAIN_DB.get(c.sfx_intensity, -15.0)
+    events: list[AudioEvent] = []
+    seen_times: list[float] = []
+
+    def _add(t_s: float, dur_s: float, cat: str, role: str, gain_offset: float, duck: bool, reason: str, explicit_id: str | None = None) -> None:
+        if t_s < 0.0 or t_s >= max(0.2, duration_s - 0.1):
+            return
+        entry = None if explicit_id else select_sfx_for_pack(c.sfx_pack, role, assets_root=assets_root)
+        aid = explicit_id or (entry["asset_id"] if entry else "")
+        if not aid:
+            return
+        d = max(0.15, min(2.5, float((entry or {}).get("duration_s") or dur_s)))
+        events.append(
+            AudioEvent(
+                event_id=f"ae_{len(events):03d}",
+                time_sec=round(float(t_s), 4),
+                duration_sec=round(d, 4),
+                category=cat,
+                asset_id=aid,
+                gain_db=round(float(base_db + gain_offset), 2),
+                duck_dialogue=duck,
+                trigger_reason=reason,
+            )
+        )
+        seen_times.append(float(t_s))
+
+    # 1. Cut transitions -> matched whoosh/riser
+    for idx, sh in enumerate(shots or []):
+        if idx == 0:
+            continue
+        t_cut = float(sh.get("timeline_start_s", 0.0))
+        if any(abs(t_cut - st) < 0.35 for st in seen_times):
+            continue
+        tr = sh.get("transition_in") or {}
+        tr_type = str(tr.get("type") if isinstance(tr, dict) else tr or "cut")
+        if tr_type in ("whip_pan_blur", "beat_flash_zoom"):
+            _add(max(0.0, t_cut - 0.14), 0.45, "transition", "whip", 0.5, True, f"cut_{tr_type}")
+        elif tr_type in ("fade_from_black", "film_halation_glow", "directional_luma_wipe", "cross_dissolve"):
+            _add(max(0.0, t_cut - 0.55), 1.15, "riser", "riser", -0.5, True, f"transition_{tr_type}")
+        else:
+            _add(max(0.0, t_cut - 0.18), 0.50, "transition", "cut_whoosh", -1.0, True, "scene_cut")
+
+    # 2. Title / badge entrances -> subtle click / pop
+    end_card_start: float | None = None
+    for lyr in (layers or []):
+        ltype = str(lyr.get("type") or "")
+        t_start = float(lyr.get("start_s", 0.0))
+        if ltype == "end_card":
+            end_card_start = t_start
+            continue
+        if ltype in TITLE_LAYER_TYPES:
+            if not any(abs(t_start - st) < 0.25 for st in seen_times):
+                _add(t_start, 0.22, "ui_pop", "title_pop", -1.5, True, f"layer_{ltype}")
+
+    # 3. Meme inserts -> synced comedic SFX
+    for ins in (meme_inserts or []):
+        if isinstance(ins, MemeInsert):
+            m_start, m_mode, m_sfx = ins.start_sec, ins.mode, ins.sfx_asset_id
+        else:
+            m_start = float(ins.get("start_sec", 0.0))
+            m_mode = str(ins.get("mode", "top_bar_caption"))
+            m_sfx = ins.get("sfx_asset_id")
+        role_map = {
+            "freeze_zoom": "meme_boom",
+            "cutaway": "meme_scratch",
+            "green_screen": "meme_zap",
+            "top_bar_caption": "meme_ding",
+        }
+        _add(m_start, 0.75, "meme_sfx", role_map.get(m_mode, "meme_ding"), 3.0, True, f"meme_{m_mode}", explicit_id=m_sfx)
+
+    # 4. Closing end_card -> warm resolution chime
+    chime_t = end_card_start if end_card_start is not None else max(0.0, duration_s - 1.55)
+    _add(chime_t, 1.55, "end_chime", "end_chime", 0.5, False, "end_card_resolution")
+    return events
+
+
+def _apply_smooth_end_fade(sig: np.ndarray, fade_ms: float = 500.0) -> np.ndarray:
+    """Apply a smooth raised-cosine fade-out (400-600 ms) so audio never cuts off abruptly."""
+    n = len(sig)
+    if n < 64:
+        return sig
+    clamped_ms = float(np.clip(fade_ms, 400.0, 600.0))
+    fade_n = min(int(round(clamped_ms * SR / 1000.0)), max(32, n // 3))
+    out = sig.copy()
+    x = np.linspace(0.0, math.pi, fade_n, dtype=np.float64)
+    curve = 0.5 * (1.0 + np.cos(x))
+    out[-fade_n:] *= curve[:, None]
+    return out
+
+
+def apply_bollywood_music_ducking(
+    music: np.ndarray,
+    intervals: list[tuple[float, float]],
+    *,
+    duck_db: float = -14.0,
+    attack_ms: float = 120.0,
+    release_ms: float = 250.0,
+) -> np.ndarray:
+    """Aggressively duck music bed (-14 dB, 120 ms attack / 250 ms release) during Bollywood dialogue."""
+    if not intervals or len(music) == 0:
+        return music
+    n = len(music)
+    gain_curve = np.ones(n, dtype=np.float64)
+    duck_lin = db_to_lin(duck_db)
+    att_n = max(1, int(round(attack_ms * SR / 1000.0)))
+    rel_n = max(1, int(round(release_ms * SR / 1000.0)))
+
+    for start_s, end_s in intervals:
+        s0 = max(0, int(round(start_s * SR)))
+        s1 = min(n, int(round(end_s * SR)))
+        if s1 <= s0:
+            continue
+        gain_curve[s0:s1] = np.minimum(gain_curve[s0:s1], duck_lin)
+        # Smooth 120 ms attack before dialogue starts
+        a0 = max(0, s0 - att_n)
+        if s0 > a0:
+            ramp_down = np.linspace(1.0, duck_lin, s0 - a0, dtype=np.float64)
+            gain_curve[a0:s0] = np.minimum(gain_curve[a0:s0], ramp_down)
+        # Smooth 250 ms release after dialogue ends
+        r1 = min(n, s1 + rel_n)
+        if r1 > s1:
+            ramp_up = np.linspace(duck_lin, 1.0, r1 - s1, dtype=np.float64)
+            gain_curve[s1:r1] = np.minimum(gain_curve[s1:r1], ramp_up)
+
+    out = music.copy()
+    out *= gain_curve[:, None]
+    return out
+
+
+def _find_speech_gap_time(
+    dlg_mix: np.ndarray,
+    proposed_s: float,
+    clip_dur_s: float,
+    total_dur_s: float,
+    *,
+    search_radius_s: float = 0.60,
+) -> float:
+    """Nudge a Bollywood dialogue clip within +/-0.6s to avoid overlapping active foreground speech."""
+    n = len(dlg_mix)
+    if n == 0:
+        return proposed_s
+    win_n = max(int(0.15 * SR), min(n, int(round(min(clip_dur_s, 1.5) * SR))))
+    max_start_s = max(0.0, total_dur_s - max(0.4, min(clip_dur_s, 1.5)))
+
+    def _window_rms(t_s: float) -> float:
+        i0 = max(0, min(n - 1, int(round(t_s * SR))))
+        i1 = min(n, i0 + win_n)
+        if i1 <= i0:
+            return 0.0
+        seg = dlg_mix[i0:i1]
+        return float(np.sqrt(np.mean(seg * seg)))
+
+    base_rms = _window_rms(proposed_s)
+    if base_rms <= 0.025:
+        return proposed_s
+
+    best_t = proposed_s
+    best_rms = base_rms
+    step = 0.02
+    steps = int(round(search_radius_s / step))
+    for k in range(1, steps + 1):
+        for sign in (1.0, -1.0):
+            cand_t = proposed_s + sign * k * step
+            if 0.0 <= cand_t <= max_start_s:
+                r = _window_rms(cand_t)
+                if r < best_rms * 0.85:
+                    best_rms = r
+                    best_t = cand_t
+                    if best_rms <= 0.02:
+                        return round(best_t, 4)
+    return round(best_t, 4)
+
+
+def _place_on_sample_grid(dst: np.ndarray, clip: np.ndarray, start_s: float) -> None:
+    """Add stereo clip onto dst strictly aligned to integer 48 kHz sample indices."""
+    s0 = max(0, int(round(start_s * SR)))
+    s1 = min(len(dst), s0 + len(clip))
+    if s1 > s0:
+        dst[s0:s1] += clip[: s1 - s0]
+
+
 def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: list[dict], out_wav_path: str) -> str:
     ffmpeg = resolve_ffmpeg()
     n = int(round(duration_s * SR))
     tmp_dir = os.path.dirname(os.path.abspath(out_wav_path))
     os.makedirs(tmp_dir, exist_ok=True)
     bed_cfg = audio_cfg.get("music_bed", {})
+    choices = _resolve_choices(audio_cfg)
 
-    music = synth_music_bed(
-        duration_s=duration_s,
-        style=bed_cfg.get("style", "luxury_pulse"),
-        bpm=float(bed_cfg.get("bpm", 104.0)),
-        root_hz=float(bed_cfg.get("root_hz", 110.0)),
-    )
-    music *= db_to_lin(float(bed_cfg.get("gain_db", -12.0)))
+    # 1. Music bed selection honoring CreativeChoices.music_bed_mode
+    music = np.zeros((n, 2), dtype=np.float64)
+    bed_style = str(bed_cfg.get("style", "luxury_pulse"))
+    music_gain_lin = db_to_lin(float(bed_cfg.get("gain_db", -12.0)))
+
+    if choices.music_bed_mode == "off" or bed_style == "none":
+        pass
+    elif choices.music_bed_mode == "custom" and choices.custom_music_path and os.path.isfile(choices.custom_music_path):
+        custom_sig = _load_and_loop_stereo(choices.custom_music_path, duration_s, tmp_dir)
+        if custom_sig is not None:
+            music += custom_sig * music_gain_lin
+    else:
+        from .sfx_library import MUSIC_BED_SPECS, select_music_bed
+
+        if bed_style in MUSIC_BED_SPECS or bed_style == "auto" or bed_cfg.get("use_offline_cc0_bed"):
+            picked = select_music_bed(
+                str(bed_cfg.get("mood") or bed_style),
+                mode="auto_cc0",
+                assets_root=audio_cfg.get("assets_root"),
+            )
+            if picked and os.path.isfile(str(picked.get("path", ""))):
+                bed_sig = _load_and_loop_stereo(str(picked["path"]), duration_s, tmp_dir)
+                if bed_sig is not None:
+                    music += bed_sig * music_gain_lin
+        if float(np.max(np.abs(music))) < 1e-7:
+            music = synth_music_bed(
+                duration_s=duration_s,
+                style=bed_style,
+                bpm=float(bed_cfg.get("bpm", 104.0)),
+                root_hz=float(bed_cfg.get("root_hz", 110.0)),
+            ) * music_gain_lin
 
     ext_path = str(bed_cfg.get("external_audio_path") or "").strip()
-    if ext_path:
+    if ext_path and choices.music_bed_mode != "off":
         ext_sig = _load_and_loop_stereo(ext_path, duration_s, tmp_dir)
         if ext_sig is not None:
             music += ext_sig * db_to_lin(float(bed_cfg.get("external_gain_db", -10.0)))
@@ -527,11 +790,15 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
         if rt_sig is not None:
             music += rt_sig * db_to_lin(float(bed_cfg.get("room_tone_gain_db", -14.0)))
 
+    # Guarantee smooth 400-600 ms fade-out on music bed at end card (never abrupt cutoff)
+    if float(np.max(np.abs(music))) > 1e-8:
+        music = _apply_smooth_end_fade(music, float(bed_cfg.get("end_fade_ms", 500.0)))
+
+    # 2. Dialogue + optional Kokoro voiceover on 48 kHz integer sample grid
     dlg_mix = np.zeros((n, 2), dtype=np.float64)
     has_dialogue = False
     active_tracks = list(dialogue_tracks or [])
 
-    # Optional Kokoro local AI voiceover synthesis when enabled in audio_design
     vo_wav = str(audio_cfg.get("voiceover_wav_path") or "").strip()
     vo_text = str(audio_cfg.get("voiceover_text") or "").strip()
     if not vo_wav and vo_text:
@@ -563,20 +830,21 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
                     wav_path = cleaned_p
             except Exception:
                 pass
-        data, _ = sf.read(wav_path, always_2d=True)
+        data, file_sr = sf.read(wav_path, always_2d=True, dtype="float64")
         if data.shape[1] == 1:
             data = np.repeat(data, 2, axis=1)
         elif data.shape[1] > 2:
             data = data[:, :2]
-        start_idx = int(max(0.0, tr.get("timeline_start_s", 0.0)) * SR)
+        if file_sr != SR and len(data) > 1:
+            g = math.gcd(int(file_sr), SR)
+            data = resample_poly(data, SR // g, int(file_sr) // g, axis=0)
         seg = data * db_to_lin(float(tr.get("gain_db", 0.0)))
         f_len = min(int(0.025 * SR), len(seg) // 4)
         if f_len > 1:
             seg[:f_len] *= np.linspace(0, 1, f_len)[:, None]
             seg[-f_len:] *= np.linspace(1, 0, f_len)[:, None]
-        end_idx = min(n, start_idx + len(seg))
-        if end_idx > start_idx:
-            dlg_mix[start_idx:end_idx] += seg[:end_idx - start_idx]
+        _place_on_sample_grid(dlg_mix, seg, float(tr.get("timeline_start_s", 0.0)))
+        if len(seg) > 0:
             has_dialogue = True
 
     dlg_cfg = audio_cfg.get("dialogue_processing", {})
@@ -589,12 +857,92 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
         dlg_mix = soft_saturate(dlg_mix / peak * 0.82, 1.35) * 0.85
         music = apply_sidechain_ducking(music, dlg_mix, float(dlg_cfg.get("ducking_db", -11.0)))
 
-    sfx_mix = np.zeros((n, 2), dtype=np.float64)
+    # 3. SFX stems: AudioEvent[] + legacy sfx_cues + optional meme video audio
+    sfx_duckable = np.zeros((n, 2), dtype=np.float64)
+    sfx_dry = np.zeros((n, 2), dtype=np.float64)
+    from .sfx_library import load_sfx_audio
+
+    raw_events = list(audio_cfg.get("audio_events") or [])
+    bolly_flag = audio_cfg.get("bollywood_sounds")
+    if bolly_flag is None and os.environ.get("LEAFRAY_BOLLYWOOD_SOUNDS", "").strip() in ("1", "true", "True"):
+        bolly_flag = True
+    if not raw_events and (choices.sfx_pack != "off" or bolly_flag) and (
+        audio_cfg.get("creative_choices") or os.environ.get("LEAFRAY_CREATIVE_CHOICES_JSON") or bolly_flag
+    ):
+        built = build_audio_events(
+            choices,
+            duration_s=duration_s,
+            shots=audio_cfg.get("shots"),
+            layers=audio_cfg.get("layers"),
+            meme_inserts=audio_cfg.get("meme_inserts"),
+            assets_root=audio_cfg.get("assets_root"),
+        )
+        raw_events = [e.to_dict() for e in built]
+        if bolly_flag or choices.meme_style == "indian_desi":
+            from .meme_engine import plan_memes_with_report
+
+            mres = plan_memes_with_report(
+                choices,
+                timeline_duration_s=duration_s,
+                shots=audio_cfg.get("shots"),
+                user_prompt=str(audio_cfg.get("user_prompt") or ""),
+                template_id=str(audio_cfg.get("template_id") or ""),
+                production_type=str(audio_cfg.get("production_type") or ""),
+                bollywood_sounds=bool(bolly_flag) if bolly_flag is not None else None,
+                assets_root=audio_cfg.get("assets_root"),
+            )
+            for bev in mres.audio_events:
+                if bev.category == "bollywood_meme_audio":
+                    raw_events.append(bev.to_dict())
+
+    bollywood_intervals: list[tuple[float, float]] = []
+    for ev in raw_events:
+        aid = str(ev.get("asset_id") or "")
+        if not aid:
+            continue
+        loaded = load_sfx_audio(aid, assets_root=audio_cfg.get("assets_root"), target_sr=SR)
+        if loaded is not None:
+            clip_sig, _ = loaded
+        else:
+            clip_sig = synth_sfx(aid, float(ev.get("duration_sec", 0.7)))
+        max_len = int(round(float(ev.get("duration_sec", len(clip_sig) / SR)) * SR))
+        if max_len > 32 and len(clip_sig) > max_len:
+            clip_sig = clip_sig[:max_len].copy()
+            fout = min(int(0.025 * SR), len(clip_sig) // 3)
+            if fout > 1:
+                clip_sig[-fout:] *= np.linspace(1.0, 0.0, fout)[:, None]
+        is_bolly = str(ev.get("category") or "") == "bollywood_meme_audio"
+        ev_start = float(ev.get("time_sec", 0.0))
+        clip_dur = len(clip_sig) / float(SR)
+        if is_bolly and has_dialogue:
+            ev_start = _find_speech_gap_time(dlg_mix, ev_start, clip_dur, duration_s, search_radius_s=0.60)
+        clip_sig = clip_sig * db_to_lin(float(ev.get("gain_db", -9.5 if is_bolly else -14.0)))
+        if is_bolly:
+            _place_on_sample_grid(sfx_dry, clip_sig, ev_start)
+            bollywood_intervals.append((ev_start, min(duration_s, ev_start + clip_dur)))
+        else:
+            target_buf = sfx_duckable if ev.get("duck_dialogue", True) else sfx_dry
+            _place_on_sample_grid(target_buf, clip_sig, ev_start)
+
+    if bollywood_intervals and float(np.max(np.abs(music))) > 1e-8:
+        music = apply_bollywood_music_ducking(
+            music,
+            bollywood_intervals,
+            duck_db=float(dlg_cfg.get("bollywood_ducking_db", -14.0)),
+            attack_ms=120.0,
+            release_ms=250.0,
+        )
+
     for cue in audio_cfg.get("sfx_cues", []):
         cue_dur = float(cue.get("duration_s", 0.8))
         cue_vel = float(cue.get("velocity", 1.0))
-        cue_sig = synth_sfx(cue["type"], cue_dur, velocity=cue_vel)
-        cue_sig *= db_to_lin(float(cue.get("gain_db", -8.0)))
+        cue_type = str(cue["type"])
+        loaded = load_sfx_audio(cue_type, assets_root=audio_cfg.get("assets_root"), target_sr=SR)
+        if loaded is not None and cue.get("prefer_library"):
+            cue_sig, _ = loaded
+        else:
+            cue_sig = synth_sfx(cue_type, cue_dur, velocity=cue_vel)
+        cue_sig = cue_sig * db_to_lin(float(cue.get("gain_db", -8.0)))
         pan = float(cue.get("pan", 0.0))
         if abs(pan) > 1e-3:
             l_g = np.clip(1.0 - max(pan, 0.0), 0.2, 1.0)
@@ -602,19 +950,35 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
             cue_sig[:, 0] *= l_g
             cue_sig[:, 1] *= r_g
         if cue.get("align_peak") and cue.get("peak_time_s") is not None:
-            peak_frac = 0.95 if cue["type"] == "riser" else 0.50
+            peak_frac = 0.95 if cue_type == "riser" else 0.50
             start_s = float(cue["peak_time_s"]) - cue_dur * peak_frac
         else:
             start_s = float(cue["time_s"])
-        s0 = int(max(0.0, start_s) * SR)
-        s1 = min(n, s0 + len(cue_sig))
-        if s1 > s0:
-            sfx_mix[s0:s1] += cue_sig[:s1 - s0]
+        _place_on_sample_grid(sfx_duckable, cue_sig, start_s)
 
-    total = music + dlg_mix + sfx_mix
-    max_amp = np.max(np.abs(total)) + 1e-6
-    if max_amp > 0.92:
-        total = total / max_amp * 0.92
+    # Optional meme insert audio tracks (e.g. user vault MP4/MOV/WEBM green-screen memes)
+    for ins in audio_cfg.get("meme_inserts", []):
+        m_path = str(ins.get("asset_path") if isinstance(ins, dict) else getattr(ins, "asset_path", ""))
+        if not m_path or not os.path.isfile(m_path):
+            continue
+        if Path(m_path).suffix.lower() not in (".mp4", ".mov", ".webm", ".wav", ".mp3", ".ogg"):
+            continue
+        m_dur = float(ins.get("duration_sec", 1.5) if isinstance(ins, dict) else getattr(ins, "duration_sec", 1.5))
+        m_start = float(ins.get("start_sec", 0.0) if isinstance(ins, dict) else getattr(ins, "start_sec", 0.0))
+        try:
+            m_sig = _load_and_loop_stereo(m_path, m_dur, tmp_dir)
+            if m_sig is not None:
+                _place_on_sample_grid(sfx_duckable, m_sig * db_to_lin(-9.0), m_start)
+        except Exception:
+            pass
+
+    if has_dialogue and dlg_cfg.get("enabled", True):
+        sfx_duckable = apply_sidechain_ducking(sfx_duckable, dlg_mix, float(dlg_cfg.get("sfx_ducking_db", -6.0)))
+
+    total = music + dlg_mix + sfx_duckable + sfx_dry
+    max_amp = float(np.max(np.abs(total))) + 1e-6
+    if max_amp > 0.89:
+        total = total / max_amp * 0.89
 
     raw_wav = out_wav_path + ".raw.wav"
     sf.write(raw_wav, total.astype(np.float32), SR)
@@ -625,7 +989,7 @@ def render_master_audio(audio_cfg: dict, duration_s: float, dialogue_tracks: lis
             [
                 ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                 "-i", raw_wav,
-                "-af", f"loudnorm=I={target_lufs}:TP=-1.5:LRA=9:linear=true",
+                "-af", f"loudnorm=I={target_lufs}:TP=-1.2:LRA=9:linear=true",
                 "-ar", str(SR), "-ac", "2", out_wav_path,
             ],
             check=True,

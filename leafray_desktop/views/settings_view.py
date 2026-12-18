@@ -1,14 +1,19 @@
 """Settings: Operating Modes, Preferences & RSI Hooks, AI providers, Engine Diagnostics."""
 
+import os
+from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QPushButton,
     QScrollArea,
     QStackedWidget,
     QVBoxLayout,
@@ -27,6 +32,9 @@ class SettingsView(QWidget):
     operating_mode_changed = Signal(str)  # "autonomous" | "assisted" | "manual"
     llm_backend_changed = Signal(str)  # "llama_cpp" | "openvino_genai"
     open_manual_tools_requested = Signal()
+    sync_public_memes_requested = Signal()
+    sync_bollywood_memes_requested = Signal()
+    download_bollywood_sound_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -158,6 +166,68 @@ class SettingsView(QWidget):
         self._policy_lbl.setWordWrap(True)
         l3.addWidget(self._policy_lbl)
         pl.addWidget(c3)
+
+        # Audio & Meme Vault Manager Card
+        c_vault = QFrame()
+        c_vault.setObjectName("GlassCard")
+        apply_glass_shadow(c_vault, blur=18, y_offset=5, alpha=14)
+        lv = QVBoxLayout(c_vault)
+        lv.setContentsMargins(20, 18, 20, 18)
+        lv.setSpacing(10)
+        v_hdr = QHBoxLayout()
+        v_title = QLabel("Audio & Meme Vault (D:\\LeafRayData\\assets)")
+        v_title.setFont(ui_font(11.5, weight=ui_font().Weight.DemiBold))
+        self._vault_badge = StatusBadge("Offline Ready", "ready")
+        v_hdr.addWidget(v_title, 1)
+        v_hdr.addWidget(self._vault_badge)
+        lv.addLayout(v_hdr)
+
+        self._vault_counts_lbl = QLabel("Loading asset vault counts...")
+        self._vault_counts_lbl.setObjectName("MutedText")
+        self._vault_counts_lbl.setWordWrap(True)
+        lv.addWidget(self._vault_counts_lbl)
+
+        self._vault_paths: dict[str, str] = {}
+        v_btns = QHBoxLayout()
+        v_btns.setSpacing(10)
+        self._sync_memes_btn = QPushButton("Sync Public Memes Now")
+        self._sync_memes_btn.setObjectName("PrimaryPill")
+        self._sync_memes_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._sync_memes_btn.clicked.connect(self._on_sync_public_memes_clicked)
+
+        self._sync_bollywood_btn = QPushButton("Sync Bollywood Meme Pack")
+        self._sync_bollywood_btn.setObjectName("PearlPill")
+        self._sync_bollywood_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._sync_bollywood_btn.clicked.connect(self._on_sync_bollywood_clicked)
+
+        self._open_meme_vault_btn = QPushButton("Open My Meme Vault")
+        self._open_meme_vault_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._open_meme_vault_btn.clicked.connect(lambda: self._open_vault_folder("user_memes"))
+
+        self._open_music_vault_btn = QPushButton("Open My Music / SFX Folder")
+        self._open_music_vault_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._open_music_vault_btn.clicked.connect(lambda: self._open_vault_folder("user_music"))
+
+        v_btns.addWidget(self._sync_memes_btn)
+        v_btns.addWidget(self._sync_bollywood_btn)
+        v_btns.addWidget(self._open_meme_vault_btn)
+        v_btns.addWidget(self._open_music_vault_btn)
+        v_btns.addStretch(1)
+        lv.addLayout(v_btns)
+
+        bolly_row = QHBoxLayout()
+        bolly_row.setSpacing(8)
+        self._bollywood_query_edit = QLineEdit()
+        self._bollywood_query_edit.setPlaceholderText("Search e.g. paisa hi paisa hoga, baburao, control uday...")
+        self._bollywood_dl_btn = QPushButton("Search & Download Bollywood Sound")
+        self._bollywood_dl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._bollywood_dl_btn.clicked.connect(self._on_download_bollywood_clicked)
+        bolly_row.addWidget(self._bollywood_query_edit, 1)
+        bolly_row.addWidget(self._bollywood_dl_btn)
+        lv.addLayout(bolly_row)
+
+        pl.addWidget(c_vault)
+
         pl.addStretch(1)
 
         # ---------------------------------------------------------------------
@@ -242,6 +312,61 @@ class SettingsView(QWidget):
         self._reduced_chk.blockSignals(True)
         self._reduced_chk.setChecked(enabled)
         self._reduced_chk.blockSignals(False)
+
+    def _on_sync_public_memes_clicked(self) -> None:
+        self._sync_memes_btn.setEnabled(False)
+        self._vault_badge.set_status("Syncing...", "running")
+        self.sync_public_memes_requested.emit()
+
+    def _on_sync_bollywood_clicked(self) -> None:
+        self._sync_bollywood_btn.setEnabled(False)
+        self._vault_badge.set_status("Syncing Bollywood...", "running")
+        self.sync_bollywood_memes_requested.emit()
+
+    def _on_download_bollywood_clicked(self) -> None:
+        q = self._bollywood_query_edit.text().strip()
+        if not q:
+            return
+        self._bollywood_dl_btn.setEnabled(False)
+        self._vault_badge.set_status("Downloading...", "running")
+        self.download_bollywood_sound_requested.emit(q)
+
+    def _open_vault_folder(self, key: str) -> None:
+        from leafray_stack.runtime_paths import resolve_data_root
+
+        default_map = {
+            "user_memes": resolve_data_root() / "assets" / "user_memes",
+            "user_music": resolve_data_root() / "assets" / "user_music",
+        }
+        target = Path(self._vault_paths.get(key) or default_map[key])
+        target.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            try:
+                os.startfile(str(target))
+                return
+            except Exception:
+                pass
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+
+    def update_vault_status(self, vault: dict[str, Any] | None) -> None:
+        self._sync_memes_btn.setEnabled(True)
+        self._sync_bollywood_btn.setEnabled(True)
+        self._bollywood_dl_btn.setEnabled(True)
+        if not vault:
+            return
+        self._vault_paths = dict(vault.get("paths") or {})
+        self._vault_counts_lbl.setText(
+            f"CC0 SFX: {vault.get('cc0_sfx_count', 0)}  ·  "
+            f"Synthesized SFX: {vault.get('synth_sfx_count', 0)}  ·  "
+            f"Music Beds: {vault.get('music_beds_count', 0)}  ·  "
+            f"Built-in Safe Memes: {vault.get('builtin_memes_count', 0)}\n"
+            f"Cached Public Memes: {vault.get('public_memes_cached_count', 0)}  ·  "
+            f"Bollywood Meme Sounds: {vault.get('bollywood_sounds_count', 0)}  ·  "
+            f"Bollywood Visual Templates: {vault.get('bollywood_visuals_count', 0)}\n"
+            f"User Meme Vault Items: {vault.get('user_memes_count', 0)}  ·  "
+            f"Custom Music Tracks: {vault.get('user_music_count', 0)}"
+        )
+        self._vault_badge.set_status("Cached on D:", "ready")
 
     def update_health(self, health: dict[str, Any] | None, worker_pid: int | None) -> None:
         self.engine_view.update_health(health, worker_pid)

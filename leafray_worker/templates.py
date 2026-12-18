@@ -2,10 +2,16 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 AspectChoice = Literal["16:9", "9:16", "1:1"]
 QualityPreset = Literal["preview", "standard", "high"]
+MemeModeChoice = Literal["off", "subtle", "creator_viral", "user_vault_only"]
+MemeSourceChoice = Literal["builtin_safe", "public_memes", "user_vault"]
+MemeStyleChoice = Literal["global", "indian_desi", "gaming_sports", "reaction_only"]
+SfxPackChoice = Literal["off", "editorial", "creator_meme", "cinematic"]
+SfxIntensityChoice = Literal["low", "medium", "high"]
+MusicBedModeChoice = Literal["auto_cc0", "off", "custom"]
 
 ShortLabel = Annotated[str, Field(min_length=1, max_length=120)]
 ShortNotes = Annotated[str, Field(max_length=500)]
@@ -13,6 +19,25 @@ ShortNotes = Annotated[str, Field(max_length=500)]
 
 class StrictTemplateModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class CreativeChoicesModel(StrictTemplateModel):
+    """Typed desktop & worker contract mirroring leafray_stack.pro_studio.creative_contracts.CreativeChoices."""
+
+    meme_mode: MemeModeChoice = "off"
+    meme_sources: list[MemeSourceChoice] = Field(default_factory=list, max_length=3)
+    meme_style: MemeStyleChoice = "global"
+    sfx_pack: SfxPackChoice = "editorial"
+    sfx_intensity: SfxIntensityChoice = "medium"
+    music_bed_mode: MusicBedModeChoice = "auto_cc0"
+    custom_music_path: str | None = Field(default=None, max_length=1024)
+    allow_non_commercial_memes: bool = False
+
+    @model_validator(mode="after")
+    def validate_custom_music(self):
+        if self.music_bed_mode == "custom" and not (self.custom_music_path or "").strip():
+            raise ValueError("Custom music requires a path")
+        return self
 
 
 class CreativeIntent(StrictTemplateModel):
@@ -37,6 +62,8 @@ class CreativeIntent(StrictTemplateModel):
     enable_depth_parallax: bool = False
     asr_backend: Literal["auto", "faster_whisper", "sherpa_onnx", "whisper_cpp"] = "auto"
     llm_backend: Literal["llama_cpp", "openvino_genai"] = "llama_cpp"
+    creative_choices: CreativeChoicesModel = Field(default_factory=CreativeChoicesModel)
+    bollywood_sounds: bool = False
 
 
 class TemplateDefinition(StrictTemplateModel):
