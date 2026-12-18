@@ -14,6 +14,27 @@ PLACED_TYPES = {
     "lower_third", "vector_math_diagram", "anatomy_reveal", "teardown_cutaway",
     "lip_sync_overlay", "custom_svg_diagram", "fascia_network",
 }
+EDITORIAL_OVERLAY_TYPES = frozenset({
+    "kinetic_title", "glass_card", "monumental_behind", "caption_track", "chapter_badge",
+    "lower_third", "emphasis_card", "end_card", "infographic_panel", "threejs_shader",
+    "threejs_3d_object", "webgl_fluid", "quarks_vfx", "spark_splat", "anatomy_reveal",
+    "teardown_cutaway", "vector_math_diagram", "lottie_animation", "lip_sync_overlay",
+    "art_style_overlay", "custom_svg_diagram", "custom_html_overlay",
+})
+SPORTS_OVERLAY_TYPES = EDITORIAL_OVERLAY_TYPES | {"ground_telemetry", "subject_callout", "fascia_network"}
+TEMPLATE_OVERLAY_ALLOWLIST = {
+    template: EDITORIAL_OVERLAY_TYPES
+    for template in ("commercial-ads", "restaurant-food", "cinematic", "documentary", "podcast")
+}
+TEMPLATE_OVERLAY_ALLOWLIST["high-energy-motion"] = SPORTS_OVERLAY_TYPES
+
+
+def template_allows_overlay(template_id, kind, production_type=""):
+    allowed = TEMPLATE_OVERLAY_ALLOWLIST.get(template_id)
+    if allowed is None:
+        allowed = EDITORIAL_OVERLAY_TYPES if production_type == "commercial" else SPORTS_OVERLAY_TYPES
+    return kind in allowed
+
 ARCHETYPES = {
     "kinetic_title": "masked_baseline_slide", "end_card": "tracking_settle",
     "emphasis_card": "transient_punch", "glass_card": "odometer_counter",
@@ -154,6 +175,27 @@ def kinetic_timing(word_count, available_frames, fps, *, line_count=1, extra_wor
     return None
 
 
+def ensure_closing_card(layers, concept, duration_s, fps):
+    """Repair legacy commercial timelines and hold a single opaque card to EOF."""
+    end = round(duration_s * fps) / fps
+    existing = next((layer for layer in reversed(layers) if layer["type"] == "end_card"), None)
+    duration = 1.5
+    if existing is not None:
+        duration = float(existing["end_s"]) - float(existing["start_s"])
+    frames = min(floor(1.6 * fps), max(ceil(1.2 * fps), round(duration * fps)))
+    duration = min(end, frames / fps)
+    if existing is None:
+        existing = {"id": "required_brand_end_card", "type": "end_card", "content": {}}
+    content = dict(existing.get("content") or {})
+    brand = content.get("brand") or concept.get("brand_or_subject") or "LEAFRAY"
+    content.update(brand=brand, monogram=content.get("monogram") or "".join(
+        word[0] for word in str(brand).split()[:2]), tagline=content.get("tagline") or "")
+    content.pop("timing", None)
+    closing = {**existing, "content": content, "start_s": end - duration, "end_s": end,
+               "z_layer": "foreground_overlay"}
+    return [layer for layer in layers if layer["type"] != "end_card"] + [closing]
+
+
 def schedule_kinetic_layers(layers, shots, fps):
     scheduled = []
     rejected = []
@@ -168,6 +210,15 @@ def schedule_kinetic_layers(layers, shots, fps):
         content["archetype"] = ARCHETYPES[kind]
         if kind == "caption_track":
             scheduled.append(layer)
+            continue
+        if kind == "end_card":
+            # A brand resolution holds through the final output frame.
+            finish = floor(layer["end_s"] * fps + 1e-6)
+            start = max(0, min(ceil(layer["start_s"] * fps - 1e-6), finish - ceil(1.2 * fps)))
+            layer["start_s"], layer["end_s"] = start / fps, finish / fps
+            content.pop("timing", None)
+            scheduled.append(layer)
+            focal_end = finish
             continue
         midpoint = (layer["start_s"] + layer["end_s"]) * 0.5
         owner = next((shot for shot in reversed(shots) if shot["timeline_start_s"] <= midpoint < shot["timeline_end_s"]), None)
@@ -246,6 +297,139 @@ def choose_overlay_zone(preferred, boxes, width, height, *, vertical_inset=0.0):
         return None, None
     chosen = preferred if preferred in clear else clear[0]
     return chosen, zones[chosen]
+
+
+def choose_compact_overlay_zone(preferred, boxes, width, height, *, vertical_inset=0.0):
+    """Find a smaller OCR-safe box when full-size editorial zones are occupied."""
+    regions = overlay_regions(width, height, vertical_inset=vertical_inset)
+    ordered = sorted(regions, key=lambda name: name != preferred)
+    for name in ordered:
+        x1, y1, x2, y2 = regions[name]
+        reduced_width = (x2 - x1) * 0.7
+        reduced_height = (y2 - y1) * 0.55
+        left = x2 - reduced_width if "right" in name else x1
+        top = y2 - reduced_height if "bottom" in name else y1
+        box = [left, top, left + reduced_width, top + reduced_height]
+        if not any(box_overlaps(box, occupied) for occupied in boxes):
+            return name, box
+    # Search the whole title-safe area for a readable compact card, including
+    # top-center space overlooked by the six left/right editorial zones.
+    x_min, x_max = 0.055, 0.83 if height > width else 0.945
+    y_min, y_max = max(0.07, vertical_inset), min(0.93, 1 - vertical_inset)
+    bw, bh = 0.27 if height > width else 0.23, 0.10
+    candidates = []
+    if y_max - y_min >= bh:
+        for row in range(7):
+            for col in range(7):
+                left = x_min + (x_max - x_min - bw) * col / 6
+                top = y_min + (y_max - y_min - bh) * row / 6
+                box = [left, top, left + bw, top + bh]
+                if not any(box_overlaps(box, occupied) for occupied in boxes):
+                    candidates.append(box)
+    if candidates:
+        target = regions.get(preferred, regions.get("top_left", [x_min, y_min, x_max, y_max]))
+        best = min(candidates, key=lambda box: abs(box[0] - target[0]) + abs(box[1] - target[1]))
+        return preferred or "top_left", best
+    return None, None
+
+
+# Rendered pixel checks operate on decoded BGRA, independent of browser telemetry.
+def rendered_pixel_stats(plate, *, end_card=False, compact_card=True, expected_chars=0):
+    import cv2
+
+    if plate is None or plate.ndim != 3 or plate.shape[2] != 4:
+        return {"passed": False, "opaque_pixel_ratio": 0.0}
+    alpha = cv2.extractChannel(plate, 3)
+    opaque = cv2.compare(alpha, 240 if end_card else 128, cv2.CMP_GE)
+    ratio = cv2.countNonZero(opaque) / alpha.size
+    bx, by, bw, bh = cv2.boundingRect(opaque)
+    if not bw or not bh:
+        return {"passed": False, "opaque_pixel_ratio": ratio, "bright_pixel_ratio": 0.0,
+                "card_area_ratio": 0.0, "collapsed_glyphs": False}
+    # Restrict expensive glyph analysis to the occupied region.
+    crop = plate[by:by+bh, bx:bx+bw]
+    mask = opaque[by:by+bh, bx:bx+bw]
+    step = max(1, ceil(max(bw, bh) / 640))
+    if step > 1:
+        crop = crop[::step, ::step]
+        mask = mask[::step, ::step]
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGRA2GRAY)
+    visible_gray = cv2.bitwise_and(gray, gray, mask=mask)
+    card_area = bw * bh / alpha.size
+    bright = cv2.countNonZero(cv2.compare(visible_gray, 180, cv2.CMP_GT)) / gray.size * card_area
+    dead_space = compact_card and not end_card and card_area > 0.2 and bright < card_area * 0.1
+    collapsed = False
+    if expected_chars >= 3 and bw and bh:
+        # Look at connected bright components at bounded working resolution.
+        count, _, components, _ = cv2.connectedComponentsWithStats(
+            cv2.compare(visible_gray, 150, cv2.CMP_GT), connectivity=8)
+        glyph_components = sum(1 for component in components[1:count]
+                               if component[cv2.CC_STAT_AREA] >= 3)
+        collapsed = glyph_components < 2
+    passed = ratio >= (0.95 if end_card else 0.001) and bright >= 0.00015 and not dead_space and not collapsed
+    return {"passed": passed, "opaque_pixel_ratio": ratio, "bright_pixel_ratio": bright,
+            "card_area_ratio": card_area, "collapsed_glyphs": collapsed}
+
+
+def editorial_fallback_plate(layer, design, width, height, concept):
+    from PIL import Image, ImageDraw, ImageFont
+    import numpy as np
+    import cv2
+
+    palette = design.get("palette", {})
+    content = layer.get("content", {})
+    end_card = layer["type"] == "end_card"
+    lines = ([content.get("brand") or concept.get("brand_or_subject"), content.get("tagline")]
+             if end_card else [content.get("label"), content.get("headline"), *(content.get("lines") or []),
+                               content.get("name"), content.get("title"), content.get("metric"),
+                               content.get("desc"), content.get("subtitle"), content.get("text")])
+    lines = [str(line).strip() for line in lines if line and str(line).strip()]
+    if not lines:
+        lines = [concept.get("brand_or_subject") or "LEAFRAY"]
+    image = Image.new("RGBA", (width, height), "#111318" if end_card else (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    font_path = Path(r"C:\Windows\Fonts\segoeuib.ttf")
+    max_width = int(width * (0.84 if end_card else 0.44))
+    if not end_card and content.get("editorial_box"):
+        box = content["editorial_box"]
+        max_width = min(max_width, max(60, int((box[2] - box[0]) * width) - 48))
+    size = max(24, int(height * (0.085 if end_card else 0.045)))
+    while True:
+        font = ImageFont.truetype(str(font_path), size)
+        text_width = max(draw.textlength(line, font=font) for line in lines)
+        if (text_width <= max_width and size * 1.35 * len(lines) <= height * 0.24) or size <= 16:
+            break
+        size -= 2
+    pad = max(12, size // 2)
+    line_height = int(size * 1.35)
+    card_width = int(text_width) + pad * 2
+    card_height = line_height * len(lines) + pad * 2
+    if end_card:
+        x, y = (width - card_width) // 2, (height - card_height) // 2
+    else:
+        box = content.get("editorial_box", [0.06, 0.08, 0.5, 0.4])
+        x = min(width - card_width - pad, max(pad, int(box[0] * width)))
+        y = min(height - card_height - pad, max(pad, int(box[1] * height)))
+        draw.rounded_rectangle((x, y, x + card_width, y + card_height), radius=pad,
+                               fill="#111318", outline=palette.get("accent", "#e0a964"), width=2)
+    for i, line in enumerate(lines):
+        tx = x + (card_width - draw.textlength(line, font=font)) / 2 if end_card else x + pad
+        draw.text((tx, y + pad + i * line_height), line, font=font, fill="#ffffff")
+    return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGBA2BGRA)
+
+
+def verify_editorial_plate(plate, layer, design, width, height, concept):
+    """Validate an editorial BGRA plate and regenerate visible copy if needed."""
+    end_card = layer["type"] == "end_card"
+    stats = rendered_pixel_stats(plate, end_card=end_card,
+                                 compact_card=layer["type"] in {"chapter_badge", "glass_card", "emphasis_card", "lower_third"})
+    if stats["passed"]:
+        return stats, None
+    fallback = editorial_fallback_plate(layer, design, width, height, concept)
+    checked = rendered_pixel_stats(fallback, end_card=end_card)
+    if not checked["passed"]:
+        raise RuntimeError(f"Editorial fallback failed pixel gate: {layer.get('id', layer['type'])}")
+    return {**stats, "fallback": checked}, fallback
 
 
 if __name__ == "__main__":

@@ -427,12 +427,23 @@ class CriticReport:
         }
 
 
-def should_early_exit_v1(critic: CriticReport, user_feedback: str = "") -> bool:
+def should_early_exit_v1(critic: CriticReport, user_feedback: str = "", *,
+                         render_metrics: dict | None = None, composition: dict | None = None) -> bool:
     """Return True when v1 passes all objective/WCAG/copy checks and has zero high/medium blocking flaws."""
     if str(user_feedback or "").strip():
         return False
     if not critic.technical_passed:
         return False
+    if render_metrics is not None:
+        if not critic.critic_provider.startswith("local_qwen"):
+            return False
+        from .editorial_graphics import PLACED_TYPES
+        required = {l["id"] for l in (composition or {}).get("motion_graphics", {}).get("layers", [])
+                    if l["type"] in PLACED_TYPES | {"end_card", "monumental_behind"}}
+        verified = {check["layer"] for check in render_metrics.get("rendered_pixel_checks", [])
+                    if check.get("passed") or (check.get("fallback") or {}).get("passed")}
+        if not required <= verified:
+            return False
     if any(str(x.get("severity") or "") == "fail" for x in (critic.objective_issues or [])):
         return False
     blocking = [

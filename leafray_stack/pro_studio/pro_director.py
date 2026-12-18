@@ -48,7 +48,8 @@ from .creative_knowledge import (
     MEASURED_EASES,
     summarize_capabilities_for_director,
 )
-from .editorial_graphics import copy_glossary, design_tokens, enforce_copy, schedule_kinetic_layers, validate_copy
+from .creative_contracts import CreativeChoices
+from .editorial_graphics import template_allows_overlay, ensure_closing_card, copy_glossary, design_tokens, enforce_copy, schedule_kinetic_layers, validate_copy
 from .grader import compute_shot_lab_correction, select_sequence_wb_anchor
 from .math_motion import build_parametric_svg_spec
 from .narrative_editor import (
@@ -532,6 +533,74 @@ def _blueprint_schema(
     }
 
 
+# Compact fixed-order rows eliminate repeated JSON property names while
+# keeping the full set of shot and graphic decisions.
+BEAT_SHEET_ROWS = {
+    "shots": ("clip", "role", "source_in_s", "source_out_s", "speed_mode", "zoom_end",
+              "track_mode", "transition_in", "audio_mode", "sfx_at_start"),
+    "graphics": ("type", "start_s", "end_s", "zone", "kicker", "headline", "subtext", "metric"),
+}
+
+
+def _compact_beat_sheet_schema(schema: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
+    alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    aliases: dict[str, str] = {}
+
+    def compact(node):
+        result = dict(node)
+        if "properties" in node:
+            properties = {}
+            for key, value in node["properties"].items():
+                if key not in aliases:
+                    index = len(aliases)
+                    aliases[key] = alphabet[index] if index < len(alphabet) else "x" + str(index)
+                compressed_value = compact(value)
+                if key in BEAT_SHEET_ROWS:
+                    fields = BEAT_SHEET_ROWS[key]
+                    row = value["items"]["properties"]
+                    compressed_value["items"] = {
+                        "type": "array", "prefixItems": [row[field] for field in fields],
+                        "minItems": len(fields), "maxItems": len(fields),
+                    }
+                properties[aliases[key]] = compressed_value
+            result["properties"] = properties
+            result["required"] = [aliases[key] for key in node.get("required", [])]
+        if isinstance(node.get("items"), dict):
+            result["items"] = compact(node["items"])
+        return result
+
+    return compact(schema), aliases
+
+
+def _decode_beat_sheet(value: Any, aliases: dict[str, str]) -> Any:
+    reverse = {short: full for full, short in aliases.items()}
+
+    def expand(item):
+        if isinstance(item, dict):
+            result = {}
+            for key, val in item.items():
+                field = reverse.get(key, key)
+                if field in BEAT_SHEET_ROWS and isinstance(val, list):
+                    decoded = []
+                    for row in val:
+                        if isinstance(row, list):
+                            names = BEAT_SHEET_ROWS[field]
+                            if len(row) != len(names):
+                                raise ValueError(f"Invalid creative beat row length for {field}")
+                            decoded.append(dict(zip(names, row)))
+                        else:
+                            decoded.append(expand(row))
+                    result[field] = decoded
+                else:
+                    result[field] = expand(val)
+            return result
+        if isinstance(item, list):
+            return [expand(val) for val in item]
+        return item
+
+    return expand(value)
+
+
 def _expand_compact_blueprint(
     raw_bp: dict[str, Any],
     guidance: dict[str, Any],
@@ -698,8 +767,8 @@ def _enforce_graphics_discipline(
         ltype = str(lyr.get("type") or "")
         if ltype == "end_card":
             orig_len = float(lyr["end_s"]) - float(lyr["start_s"])
-            ec_len = _clamp(orig_len if orig_len > 0 else 1.5, 1.0, 1.5)
-            min_start = min(last_out - 1.0, last_in + 0.15)
+            ec_len = _clamp(orig_len if orig_len > 0 else 1.5, 1.2, 1.5)
+            min_start = min(last_out - 1.2, last_in + 0.15)
             lyr["start_s"] = round(max(min_start, last_out - ec_len), 3)
             lyr["end_s"] = round(last_out, 3)
         elif ltype == "monumental_behind":
@@ -1020,6 +1089,7 @@ def _compile_blueprint_to_composition(
     voiceover_text: str = "",
     denoise_dialogue: bool = False,
     enable_depth_parallax: bool = False,
+    creative_choices: dict[str, Any] | CreativeChoices | None = None,
 ) -> dict[str, Any]:
     by_alias = {a.alias: a for a in analyses if a.kind == "video"}
     video_clips = list(by_alias.values())
@@ -1299,6 +1369,12 @@ def _compile_blueprint_to_composition(
     if any(row.get("adjusted") for row in selection):
         total_dur = _recompute_shot_timeline(shots_out)
 
+    if not is_dialogue and bp["production_type"] == "commercial" and len(shots_out) >= 3:
+        first = shots_out[0]
+        if not first.get("audio_offset", {}).get("keep_source_audio"):
+            first["source_out_s"] = min(first["source_out_s"], first["source_in_s"] + 1.75)
+            total_dur = _recompute_shot_timeline(shots_out)
+
     # Upgrade 2: Dynamic camera motion & J/L audio overlap discipline for shots > 3.5s
     prompt_and_vis = " ".join([user_prompt, str(bp.get("niche") or ""), *(a.vision_summary for a in video_clips)])
     is_fitness_action = (bp["production_type"] == "vfx_cinematic") or bool(_FITNESS_ACTION_RE.search(prompt_and_vis))
@@ -1364,6 +1440,8 @@ def _compile_blueprint_to_composition(
     merged_beat_grid = next((a.beat_grid for a in audio_assets if a.beat_grid), None) or next(
         (v.beat_grid for v in video_clips if v.beat_grid), None
     )
+    beat_timestamps = sorted({round(float(beat) * float(bp["fps"])) / float(bp["fps"])
+                              for beat in (merged_beat_grid or {}).get("beats", [])})
     configure_camera_rig(
         shots_out,
         by_path,
@@ -1387,6 +1465,19 @@ def _compile_blueprint_to_composition(
             shots_out[idx_s - 1].setdefault("camera", {})["scale_through_exit"] = True
             shots_out[idx_s].setdefault("camera", {})["scale_through_enter"] = True
     total_dur = _recompute_shot_timeline(shots_out)
+    if beat_timestamps and not is_dialogue:
+        shots_out, _ = snap_cuts_to_transients(
+            shots_out, beat_timestamps, max_snap_s=0.18, min_shot_dur_s=0.8,
+            clip_durations={a.path: a.duration_s for a in video_clips},
+        )
+
+    for shot in shots_out:
+        cam = shot.get("camera") or {}
+        if beat_timestamps and cam.get("move_type") == "snap_punch_in":
+            shot_start = float(shot["timeline_start_s"])
+            local = [beat - shot_start for beat in beat_timestamps if 0 <= beat - shot_start <= 0.32]
+            if local:
+                cam["punch_frames"] = max(3, round(min(local, key=lambda t: abs(t - 0.2)) * float(bp["fps"])))
 
     # Phase 3a: Shot-to-shot CIE LAB WB/exposure anchor + Peak Action Window + Restrained Body FX + Climax Slowmo
     shot_lab_rows: list[dict[str, Any]] = []
@@ -1502,6 +1593,11 @@ def _compile_blueprint_to_composition(
         pal["ink"] = "#f7f2ea"
     if _hex_luma(pal.get("accent", "")) < 0.35 or wcag_contrast_ratio(pal.get("accent", "#000000"), primary_bg) < 3.0:
         pal["accent"] = "#e0a964"
+    if (wcag_contrast_ratio(pal["ink"], primary_bg) < 4.5
+            or wcag_contrast_ratio(pal["accent"], primary_bg) < 3.0):
+        pal["surface"] = "#111318"
+    else:
+        pal["surface"] = primary_bg
     family = " ".join(str(bp.get(key, "")) for key in ("production_type", "niche", "art_style"))
     tokens = design_tokens(pal, family, bp["display_font"], bp.get("motion_ease", "softLand"),
                            template_id=template_id)
@@ -1687,6 +1783,18 @@ def _compile_blueprint_to_composition(
             "why": g.get("why") or f"{zone} emphasis for '{g['headline'] or g['kicker']}'",
         })
 
+    if re.search(r"\bchapter[ _-]+badge\b", user_prompt, re.IGNORECASE) and not any(
+        layer["type"] == "chapter_badge" for layer in layers_out
+    ):
+        opening = next((layer for layer in layers_out if layer["type"] == "kinetic_title"), None)
+        if opening is not None:
+            content = opening["content"]
+            label = " ".join(content.get("lines") or []) or bp["brand_or_subject"]
+            opening.update(type="chapter_badge", content={
+                "label": label, "code": "01", "preferred_zone": content.get("preferred_zone", "top_left"),
+                "align": "top_left",
+            })
+
     # Add perspective ground telemetry ONLY when explicitly allowed by niche/template
     _sports_disallowed_tpl = {"commercial-ads", "restaurant-food", "cinematic", "documentary", "podcast"}
     _sports_prompt_hit = bool(re.search(
@@ -1811,6 +1919,12 @@ def _compile_blueprint_to_composition(
         except Exception:
             pass
 
+    for previous, current in zip(shots_out, shots_out[1:]):
+        if ((previous.get("audio_offset") or {}).get("keep_source_audio")
+                and (current.get("audio_offset") or {}).get("keep_source_audio")
+                and current.get("transition_in", {}).get("type", "cut") != "cut"):
+            previous["audio_offset"]["l_cut_trail_s"] = max(0.15, previous["audio_offset"].get("l_cut_trail_s", 0))
+            current["audio_offset"]["j_cut_lead_s"] = max(0.15, current["audio_offset"].get("j_cut_lead_s", 0))
     for shot in shots_out:
         source = by_path[shot["source_path"]]
         offsets = shot["audio_offset"]
@@ -1909,15 +2023,59 @@ def _compile_blueprint_to_composition(
     glossary = copy_glossary(user_prompt)
     copy_issues = validate_copy(layers_out, glossary)
     enforce_copy(layers_out, glossary)
+    layers_out = [layer for layer in layers_out
+                  if template_allows_overlay(template_id, layer["type"], bp["production_type"])]
+    if not template_allows_overlay(template_id, "ground_telemetry", bp["production_type"]):
+        for shot in shots_out:
+            if (shot.get("body_fx") or {}).get("primary") == "joint_callout_leader":
+                shot["body_fx"]["primary"] = "none"
     layers_out = _enforce_graphics_discipline(layers_out, shots_out, total_dur, analyses)
     layers_out = _enforce_short_shot_widget_cap(layers_out, shots_out)
+    if beat_timestamps:
+        for layer in layers_out:
+            if layer["type"] in ("kinetic_title", "chapter_badge", "emphasis_card"):
+                start = layer["start_s"]
+                beat = min(beat_timestamps, key=lambda t: abs(t - start))
+                owner = _find_best_owning_shot(start, layer["end_s"], shots_out)
+                if owner and abs(beat - start) <= 0.15 and owner["timeline_start_s"] <= beat < layer["end_s"]:
+                    layer["start_s"] = beat
     layers_out, timing_rejects = schedule_kinetic_layers(layers_out, shots_out, float(bp["fps"]))
+    if bp["production_type"] == "commercial" or template_id in ("commercial-ads", "restaurant-food", "personal-branding"):
+        layers_out = ensure_closing_card(layers_out, bp, total_dur, float(bp["fps"]))
+        closing = layers_out[-1]
+        for layer in layers_out[:-1]:
+            if layer["end_s"] > closing["start_s"] and layer["start_s"] < closing["start_s"]:
+                layer["end_s"] = closing["start_s"]
+        layers_out = [layer for layer in layers_out if layer is closing or layer["start_s"] < closing["start_s"]]
+    creative_fields = {}
+    if creative_choices is not None:
+        choices = creative_choices if isinstance(creative_choices, CreativeChoices) else CreativeChoices(**creative_choices)
+        creative_fields["creative_choices"] = choices.to_dict()
+        creative_fields["meme_inserts"] = []
+        creative_fields["audio_events"] = []
+        if choices.meme_mode != "off":
+            from importlib.util import find_spec
+
+            if find_spec("leafray_stack.pro_studio.meme_engine") is not None:
+                from .meme_engine import plan_memes_with_report
+
+                plan = plan_memes_with_report(
+                    choices, timeline_duration_s=total_dur, shots=shots_out, analyses=analyses,
+                    transcript_words=[word for analysis in video_clips for word in analysis.transcript_words],
+                    audio_peaks_s=beat_timestamps, template_id=template_id, production_type=bp["production_type"],
+                )
+                creative_fields["meme_inserts"] = [insert.to_dict() for insert in plan.inserts]
+                creative_fields["audio_events"] = [event.to_dict() for event in plan.audio_events]
+            else:
+                creative_fields["meme_planning_status"] = "optional_planner_unavailable"
 
     return {
+        **creative_fields,
         "meta": {
             "id": comp_id,
             "title": f"{bp['brand_or_subject']} — {bp['theme'][:60]}",
             "production_type": bp["production_type"],
+            "template_id": template_id,
             "version": version,
             "width": width,
             "height": height,
@@ -1925,6 +2083,7 @@ def _compile_blueprint_to_composition(
             "duration_s": total_dur,
             "output_path": str(output_mp4),
         },
+        "beat_timestamps": beat_timestamps,
         "creative_concept": {
             "theme": bp["theme"],
             "niche": bp["niche"],
@@ -1948,7 +2107,7 @@ def _compile_blueprint_to_composition(
         },
         "design_system": {
             "tokens": tokens,
-            "palette": {**pal, "surface": pal["primary"], "muted": "#9aa4b2"},
+            "palette": {**pal, "muted": "#9aa4b2"},
             "typography": {
                 "display_font": tokens["display_font"],
                 "body_font": tokens["body_font"],
@@ -2055,15 +2214,22 @@ def _generate_ai_blueprint(
         f"Niche: {json.dumps(niche_brief, separators=(',', ':'))}\n"
         f"Clips: {json.dumps(clip_summaries, separators=(',', ':'))}\n"
     )
+    beat_schema, aliases = _compact_beat_sheet_schema(schema)
+    prompt += "\nReturn the exact compact JSON keys in this glossary: " + json.dumps(
+        {short: full for full, short in aliases.items()}, separators=(",", ":")
+    )
+    prompt += "\nShot and graphic arrays use fixed-order rows; each row's columns are: " + json.dumps(
+        {aliases[key]: columns for key, columns in BEAT_SHEET_ROWS.items()}, separators=(",", ":")
+    )
     parsed, stats = run_qwen_text_json(
         prompt,
-        schema,
-        max_tokens=1150 if has_dialogue else 880,
+        beat_schema,
+        max_tokens=880 if has_dialogue else 600,
         context=3072,
         timeout=540,
     )
     expanded = _expand_compact_blueprint(
-        parsed,
+        _decode_beat_sheet(parsed, aliases),
         guidance,
         analyses,
         has_dialogue=has_dialogue,
@@ -2233,6 +2399,7 @@ def run_pro_studio_workflow(
     enable_depth_parallax: bool = False,
     asr_backend: str = "auto",
     llm_backend: str = "llama_cpp",
+    creative_choices: dict[str, Any] | CreativeChoices | None = None,
 ) -> dict[str, Any]:
     """Execute the full 9-step autonomous Pro Studio workflow and deliver initial + revised final 1080p MP4s."""
     configure_runtime_paths()
@@ -2269,6 +2436,7 @@ def run_pro_studio_workflow(
         bp_v1, analyses, comp_id=benchmark_id, version="v1_initial",
         output_mp4=v1_mp4, width=width, height=height, user_prompt=user_prompt, template_id=template_id,
         voiceover_text=voiceover_text, denoise_dialogue=denoise_dialogue, enable_depth_parallax=enable_depth_parallax,
+        creative_choices=creative_choices,
     )
     selection_path = work_dir / "clip_selection_report.json"
     _write_clip_selection_report(selection_path, comp_v1, comp_v1)
@@ -2309,7 +2477,8 @@ def run_pro_studio_workflow(
     critic_v2_s = 0.0
 
     # Clean-v1 Early-Exit Gate: promote v1 directly when technical/WCAG/copy pass & zero blocking defects
-    if should_early_exit_v1(critic_v1, user_feedback=user_feedback):
+    if should_early_exit_v1(critic_v1, user_feedback=user_feedback, render_metrics=render_v1_metrics,
+                            composition=comp_v1):
         print(f"[ProStudio] {benchmark_id}: Clean v1 early-exit passed; promoting v1 directly to final.", flush=True)
         bp_v2 = bp_v1
         comp_v2 = json.loads(json.dumps(comp_v1))
@@ -2342,6 +2511,7 @@ def run_pro_studio_workflow(
             bp_v2, analyses, comp_id=benchmark_id, version="v2_final",
             output_mp4=v2_mp4, width=width, height=height, user_prompt=user_prompt, template_id=template_id,
             voiceover_text=voiceover_text, denoise_dialogue=denoise_dialogue, enable_depth_parallax=enable_depth_parallax,
+            creative_choices=creative_choices,
         )
 
         pre_veto = validate_revision_candidate(

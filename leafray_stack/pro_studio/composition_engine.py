@@ -42,6 +42,7 @@ from leafray_worker.studio_segments import (
     active, concat_segments, digest, file_digest, plan_segments, qsv_runtime_error, stream_signature,
 )
 
+from .creative_contracts import CreativeChoices, AudioEvent, MemeInsert
 from .body_vfx import (
     FreezeCutoutPopState,
     GhostMotionTrailBuffer,
@@ -67,7 +68,7 @@ from .camera_rig import (
     compute_camera_state,
     ease_curve,
 )
-from .editorial_graphics import PLACED_TYPES, choose_overlay_zone
+from .editorial_graphics import PLACED_TYPES, choose_overlay_zone, choose_compact_overlay_zone, editorial_fallback_plate, rendered_pixel_stats, verify_editorial_plate, template_allows_overlay, ensure_closing_card
 from .moment_selection import occupancy_boxes
 from .pro_critic import editorial_overlay_issues, local_overlay_contrast, wcag_contrast_ratio
 from .grader import CinematicGrader
@@ -243,7 +244,6 @@ class VideoSourceCache:
 
     def get_frame(self, path: str, time_s: float, target_w: int, target_h: int, *, allow_oversample: bool = False) -> np.ndarray:
         apath = str(_resolve_path(path, self.base_dir))
-        mkey = (apath, bool(allow_oversample))
         if apath not in self.caps:
             cap = cv2.VideoCapture(apath)
             fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
@@ -264,21 +264,17 @@ class VideoSourceCache:
                 fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
             n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
             self.caps[apath] = cap
-            self.meta[mkey] = (fps, n_frames, -1, None)
-        elif mkey not in self.meta:
-            other = next(v for k, v in self.meta.items() if k[0] == apath)
-            self.meta[mkey] = (other[0], other[1], -1, None)
+            self.meta[apath] = (fps, n_frames, -1, None)
 
         cap = self.caps[apath]
-        fps, n_frames, last_idx, last_frame = self.meta[mkey]
+        fps, n_frames, last_idx, last_frame = self.meta[apath]
         idx = max(0, int(round(time_s * fps)))
         if n_frames > 0:
             idx = min(idx, n_frames - 1)
 
         if idx == last_idx and last_frame is not None:
-            return last_frame.copy()
-
-        if last_idx >= 0 and 0 < (idx - last_idx) <= 3:
+            frame = last_frame
+        elif last_idx >= 0 and 0 < (idx - last_idx) <= 3:
             frame = last_frame
             for _ in range(idx - last_idx):
                 ok, f = cap.read()
@@ -290,6 +286,9 @@ class VideoSourceCache:
             if not ok:
                 frame = last_frame if last_frame is not None else np.zeros((target_h, target_w, 3), dtype=np.uint8)
 
+        # Always cache the native decoded frame. OCR thumbnails and the final
+        # 1080p render may request the same source timestamp at different sizes.
+        self.meta[apath] = (fps, n_frames, idx, frame)
         fh, fw = frame.shape[:2]
         if fw != target_w or fh != target_h:
             if fw < target_w or fh < target_h:
@@ -302,7 +301,6 @@ class VideoSourceCache:
                 y0 = (nh - target_h) // 2
                 frame = resized[y0:y0 + target_h, x0:x0 + target_w]
 
-        self.meta[mkey] = (fps, n_frames, idx, frame)
         return frame.copy()
 
     def close(self):
@@ -360,14 +358,22 @@ def apply_camera_transform(
     return out
 
 
-def _extract_shot_audio(source_path: str, src_in: float, src_out: float, out_wav: str, base_dir: Optional[Path] = None) -> str:
+def _extract_shot_audio(source_path: str, src_in: float, src_out: float, out_wav: str,
+                        base_dir: Optional[Path] = None, *, fade_in: float = 0, fade_out: float = 0) -> str:
     dur = max(0.05, src_out - src_in)
+    fades = []
+    if fade_in > 0:
+        fades.append(f"afade=t=in:st=0:d={min(fade_in, dur / 2):.6f}")
+    if fade_out > 0:
+        tail = min(fade_out, dur / 2)
+        fades.append(f"afade=t=out:st={dur - tail:.6f}:d={tail:.6f}")
     subprocess.run(
         [
             resolve_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
             "-ss", f"{src_in:.3f}", "-t", f"{dur:.3f}",
             "-i", str(_resolve_path(source_path, base_dir)),
-            "-vn", "-ar", str(SR), "-ac", "2", "-c:a", "pcm_s16le", out_wav,
+            "-vn", *(["-af", ",".join(fades)] if fades else []),
+            "-ar", str(SR), "-ac", "2", "-c:a", "pcm_s16le", out_wav,
         ],
         check=True,
         **SAFE_SUBPROCESS_KWARGS,
@@ -413,6 +419,33 @@ def _video_encoder(path: Path, w: int, h: int, fps: float, encoder: str):
                 proc.stdin.close()
             except BrokenPipeError:
                 pass
+
+
+def _native_overlay_encode(base_path: Path, plate_path: Path, output: Path,
+                           start: int, stop: int, fps: float, encoder: str, bar_height: int = 0) -> None:
+    """Composite a lossless graded stem and aligned alpha plate using FFmpeg SIMD."""
+    qsv = encoder == "h264_qsv"
+    graph = (
+        f"[1:v]trim=start_frame={start}:end_frame={stop},setpts=PTS-STARTPTS[plate];"
+        "[0:v][plate]overlay=shortest=0:eof_action=pass:format=auto"
+    )
+    if bar_height:
+        graph += (f",drawbox=x=0:y=0:w=iw:h={bar_height}:color=0x050506:t=fill"
+                  f",drawbox=x=0:y=ih-{bar_height}:w=iw:h={bar_height}:color=0x050506:t=fill")
+    cmd = [
+        resolve_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+        "-filter_complex_threads", "2",
+        "-i", str(base_path), "-i", str(plate_path),
+        "-filter_complex", graph, "-frames:v", str(stop - start),
+        "-an", "-c:v", encoder, "-preset", "medium", "-profile:v", "high", "-bf", "0",
+        *(["-global_quality", "18", "-pix_fmt", "nv12"] if qsv else ["-crf", "17", "-pix_fmt", "yuv420p"]),
+        "-video_track_timescale", str(Fraction(str(fps)).numerator), str(output)
+    ]
+    result = subprocess.run(cmd, capture_output=True, timeout=180, **SAFE_SUBPROCESS_KWARGS)
+    if result.returncode:
+        if qsv and qsv_runtime_error(result.stderr):
+            raise _QsvError("FFmpeg native QSV overlay encode failed")
+        raise RuntimeError(f"FFmpeg native overlay encode failed: {result.stderr[:500]!r}")
 
 
 @contextmanager
@@ -472,6 +505,25 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
         override = {**(shot.get("grade_override") or {}), "film_grain": 0}
         return grader.grade_frame(frame, override=override, frame_idx=round(time_s * fps))
 
+    def source_text_at(frame):
+        from .ocr_scanner import detect_baked_text_boxes
+
+        boxes = detect_baked_text_boxes(frame, include_heuristic_fallback=False)
+        local = [box for box in boxes if (box[2] - box[0]) * (box[3] - box[1]) < 0.85]
+        if len(local) == len(boxes):
+            return local
+        # Near-full-frame OCR polygons cannot identify the text position. A
+        # tiled rescan retains genuine text while discarding frame-sized artifacts.
+        fh, fw = frame.shape[:2]
+        for y0, y1 in ((0, fh // 2), (fh // 2, fh)):
+            for x0, x1 in ((0, fw // 2), (fw // 2, fw)):
+                tile = frame[y0:y1, x0:x1]
+                for bx1, by1, bx2, by2 in detect_baked_text_boxes(tile, include_heuristic_fallback=False):
+                    if (bx2 - bx1) * (by2 - by1) < 0.85:
+                        local.append([(x0 + bx1 * (x1-x0)) / fw, (y0 + by1 * (y1-y0)) / fh,
+                                      (x0 + bx2 * (x1-x0)) / fw, (y0 + by2 * (y1-y0)) / fh])
+        return local
+
     portrait = h > w
     caption_box = [0.08, 0.64, 0.83, 0.79] if portrait else [0.15, 0.74, 0.85, min(0.93, 1-bar_height/h)]
     caption_spans = [(cue["start_s"], cue["end_s"]) for layer in layers if layer["type"] == "caption_track"
@@ -506,9 +558,7 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
                 fallback_zone_boxes = []
                 middle = read_at(mid)
                 if middle is not None:
-                    from .ocr_scanner import detect_baked_text_boxes
-
-                    fallback_zone_boxes = detect_baked_text_boxes(middle) + occupancy_boxes(
+                    fallback_zone_boxes = source_text_at(middle) + occupancy_boxes(
                         cv2.cvtColor(middle, cv2.COLOR_BGR2GRAY)
                     )
                 reserved = [caption_box] if any(a < end and start < b for a, b in caption_spans) else []
@@ -534,22 +584,36 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
                 continue
         if kind in PLACED_TYPES:
             occupancy = []
+            source_text = []
             middle = None
             for fraction in (0.20, 0.50, 0.80):
                 frame = read_at(start + fraction * (end - start))
                 if fraction == 0.50:
                     middle = frame
                 if frame is not None:
-                    from .ocr_scanner import detect_baked_text_boxes
-
                     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                    occupancy.extend(detect_baked_text_boxes(frame))
-                    occupancy.extend(occupancy_boxes(gray))
+                    detected_text = source_text_at(frame)
+                    source_text.extend(detected_text)
+                    occupancy.extend(detected_text)
+                    # A full-frame contour is scene texture, not an occupied object.
+                    occupancy.extend(box for box in occupancy_boxes(gray)
+                                     if (box[2] - box[0]) * (box[3] - box[1]) < 0.85)
             reserved = [caption_box] if any(a < end and start < b for a, b in caption_spans) else []
             zone, rect = choose_overlay_zone(content.get("preferred_zone"), occupancy + reserved, w, h,
                                              vertical_inset=bar_height / h + 0.012)
+            if rect is None and middle is not None:
+                zone, rect = choose_overlay_zone(content.get("preferred_zone"), source_text + reserved, w, h,
+                                                 vertical_inset=bar_height / h + 0.012)
+                if rect is None:
+                    zone, rect = choose_compact_overlay_zone(content.get("preferred_zone"), source_text + reserved, w, h,
+                                                              vertical_inset=bar_height / h + 0.012)
+                if rect is not None:
+                    result["placement_fallback"] = "source_text_safe_zone"
             if rect is None or middle is None:
-                diagnostics.append({**result, "rejected": "no_clear_safe_zone_or_frame", "occupied_boxes": occupancy})
+                diagnostics.append({**result, "rejected": "no_clear_safe_zone_or_frame",
+                                    "occupied_boxes": occupancy, "source_text_boxes": source_text})
+                if kind in {"kinetic_title", "chapter_badge", "lower_third"}:
+                    raise RuntimeError(f"No source-text-safe typography placement for scheduled layer {layer['id']}")
                 continue
             large = kind == "kinetic_title" and not any(content.get(k) for k in ("eyebrow", "subtitle"))
             contrast = local_overlay_contrast(middle, rect, palette["ink"], tokens["accent"], large=large,
@@ -630,12 +694,42 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     tmp_dir = (work_root or Path(r"D:\LeafRayData\temp\pro_studio_work")) / f"{meta['id']}_{meta['version']}"
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
+    choices = CreativeChoices(**comp.get("creative_choices", {}))
+    audio_events = [AudioEvent(**event) for event in comp.get("audio_events", [])]
+    meme_inserts = [MemeInsert(**insert) for insert in comp.get("meme_inserts", [])]
+    for insert in meme_inserts:
+        if insert.start_sec + insert.duration_sec > duration_s + 1 / fps:
+            raise ValueError("Meme insert extends past timeline")
+        if insert.license_tier == "CREATOR_MEME" and not choices.allow_non_commercial_memes:
+            raise ValueError("Meme license is incompatible with creative choices")
+        if choices.meme_mode != "off" and insert.mode in ("green_screen", "cutaway"):
+            source = Path(insert.asset_path).resolve()
+            if not source.is_relative_to(Path(r"D:\LeafRayData").resolve()) or not source.is_file():
+                raise ValueError("Meme asset must be a local LeafRayData file")
     shots = comp["timeline"]["shots"]
     vfx_cfg = comp.get("vfx_compositing", {})
     vfx_enabled = bool(vfx_cfg.get("enabled", False))
+    comp.setdefault("motion_graphics", {"engine": "chromium_gsap_three", "layers": []})
     graphics_enabled = comp.get("motion_graphics", {}).get("engine", "chromium_gsap_three") != "none"
     mg_layers = comp.get("motion_graphics", {}).get("layers", []) if graphics_enabled else []
+    if meta.get("template_id"):
+        prohibited = [l["type"] for l in mg_layers
+                      if not template_allows_overlay(meta["template_id"], l["type"], meta["production_type"])]
+        if prohibited:
+            raise ValueError(f"Template prohibits overlay types: {prohibited}")
+        if not template_allows_overlay(meta["template_id"], "ground_telemetry", meta["production_type"]):
+            if any((shot.get("body_fx") or {}).get("primary") == "joint_callout_leader" for shot in shots):
+                raise ValueError("Template prohibits joint telemetry")
+    required_closing = (
+        meta["production_type"] == "commercial" or meta.get("template_id") in
+        ("commercial-ads", "restaurant-food", "personal-branding")
+    )
+    if required_closing:
+        graphics_enabled = True
+        mg_layers = ensure_closing_card(mg_layers, comp["creative_concept"], duration_s, fps)
     design = comp.get("design_system", {})
+    if meme_inserts:
+        design = {**design, "meme_inserts": [insert.to_dict() for insert in meme_inserts]}
     letterbox = design.get("materials", {}).get("letterbox_ratio", 0)
     bar_height = 0
     if graphics_enabled and w >= h and letterbox > 1.78:
@@ -672,8 +766,14 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         return source_hashes[source]
 
     settings = {
-        "version": 1, "canvas": [w, h, fps], "encoder": encoder_used, "bar_height": bar_height,
+        "version": 5, "canvas": [w, h, fps], "encoder": encoder_used, "bar_height": bar_height,
         "grade": comp["color_grading"], "vfx": vfx_cfg,
+        "meme_inputs": [insert.to_dict() for insert in meme_inserts],
+        "meme_mode": choices.meme_mode,
+        "meme_asset_hashes": {insert.insert_id: source_hash(insert.asset_path)
+                              for insert in meme_inserts if insert.mode in ("cutaway", "green_screen")
+                              and choices.meme_mode != "off"},
+
     }
     lut = comp["color_grading"].get("lut_path")
     if lut:
@@ -689,7 +789,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         info_path = cache / f"{segment.key}.json"
         video_path = cache / f"{segment.key}.mp4"
         tail_path = cache / f"{segment.key}.npy"
-        if info_path.is_file() and video_path.is_file() and tail_path.is_file():
+        if not meme_inserts and info_path.is_file() and video_path.is_file() and tail_path.is_file():
             info = json.loads(info_path.read_text(encoding="utf-8"))
             hits[segment.start] = info
             continue
@@ -816,7 +916,12 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     z_passes: dict[str, AlphaMovReader] = {}
     needed_z = sorted(graphics_indices)
     browser_passes = []
+    graphics_paths = {}
     browser_launches = 0
+    pixel_checks = [check for info in hits.values() for check in info.get("rendered_pixel_checks", [])]
+    fallback_layers = {}
+    closing_reference = None
+    fallback_passes = set()
 
     if needed_z:
         configure_runtime_paths()
@@ -848,13 +953,12 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             pass_layers = [{**layer, "z_layer": pass_name} for layer in mg_layers if layer["z_layer"] == z_layer]
             last_needed = graphics_frames[z_layer][-1]
             pass_key = digest({
-                "canvas": [w, h, fps], "design": design, "layers": pass_layers, "tracking": track_map,
+                "renderer_version": 2, "canvas": [w, h, fps], "design": design, "layers": pass_layers, "tracking": track_map,
             })
             mov_path = cache / f"graphics-{pass_key}.mov"
+            graphics_paths[z_layer] = mov_path
             stamp = mov_path.with_suffix(".frames")
             if mov_path.is_file() and stamp.is_file() and int(stamp.read_text(encoding="ascii")) > last_needed:
-                z_passes[z_layer] = AlphaMovReader(str(mov_path), w, h, graphics_frames[z_layer])
-                resources.callback(z_passes[z_layer].release)
                 continue
             pass_comp = {
                 **comp, "meta": {**meta, "duration_s": (last_needed + 1) / fps},
@@ -889,19 +993,95 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 [node_exe, str(WEB_RENDERER), "--batch", str(batch_manifest)],
                 env=env, capture_output=True, text=True, timeout=600, **SAFE_SUBPROCESS_KWARGS
             )
-            if proc.returncode != 0:
-                raise RuntimeError(f"web_renderer failed ({[j['z_layer'] for j in batch_jobs]}): {proc.stderr[:400]}")
             browser_launches = 1
             for job in batch_jobs:
+                if proc.returncode != 0:
+                    pass_layers = [layer for layer in mg_layers if layer["z_layer"] == job["z_layer"]]
+                    if not all(layer["type"] in PLACED_TYPES | {"end_card", "monumental_behind"} for layer in pass_layers):
+                        raise RuntimeError(f"web_renderer failed ({job['z_layer']}): {proc.stderr[:400]}")
+                    fallback_passes.add(job["z_layer"])
+                    for layer in pass_layers:
+                        stats, fallback = verify_editorial_plate(None, layer, design, w, h, comp["creative_concept"])
+                        fallback_layers[layer["id"]] = fallback
+                        pixel_checks.append({"layer": layer["id"], "type": layer["type"],
+                                             "frame": min(total_frames - 1, round(layer["start_s"] * fps)),
+                                             **stats, "reason": "browser_render_failed"})
+                        if layer["type"] == "end_card":
+                            closing_reference = fallback
+                    continue
                 job["pending_mov"].replace(job["mov_path"])
                 job["stamp"].write_text(str(job["last_needed"] + 1), encoding="ascii")
                 z_layer = job["z_layer"]
                 browser_passes.append(z_layer)
-                z_passes[z_layer] = AlphaMovReader(str(job["mov_path"]), w, h, graphics_frames[z_layer])
-                resources.callback(z_passes[z_layer].release)
+        # Sample the actual decoded alpha channel at each scheduled editorial hold.
+        for z_layer in needed_z:
+            if z_layer in fallback_passes:
+                continue
+            for layer in (l for l in mg_layers if l["z_layer"] == z_layer
+                          and l["type"] in PLACED_TYPES | {"end_card", "monumental_behind"}):
+                layer_frames = [frame for frame in graphics_frames[z_layer] if active(layer, frame, fps)]
+                if not layer_frames:
+                    continue
+                midpoint = round((layer["start_s"] + layer["end_s"]) * fps * 0.5)
+                frame = min(layer_frames, key=lambda candidate: abs(candidate - midpoint))
+                end_card = layer["type"] == "end_card"
+                samples = sorted({layer_frames[0], frame, layer_frames[-1]}) if end_card else [frame]
+                probe = AlphaMovReader(str(graphics_paths[z_layer]), w, h, samples)
+                measured = []
+                content = layer.get("content") or {}
+                copy = " ".join(str(content.get(name) or "") for name in
+                                ("brand", "label", "headline", "lines", "name", "title", "text", "metric"))
+                expected_chars = sum(char.isalnum() for char in copy)
+                try:
+                    for sample in samples:
+                        ok, plate = probe.read()
+                        stats = rendered_pixel_stats(
+                            plate if ok else None, end_card=end_card,
+                            compact_card=layer["type"] in {"chapter_badge", "glass_card", "emphasis_card", "lower_third"},
+                            expected_chars=expected_chars)
+                        measured.append({"frame": sample, **stats})
+                        if end_card and ok and sample == total_frames - 1:
+                            closing_reference = plate
+                finally:
+                    probe.release()
+                stats = {**next(item for item in measured if item["frame"] == frame),
+                         "passed": all(item["passed"] for item in measured), "samples": measured}
+                if not stats["passed"]:
+                    checked, fallback = verify_editorial_plate(None, layer, design, w, h, comp["creative_concept"])
+                    fallback_layers[layer["id"]] = fallback
+                    stats["fallback"] = checked["fallback"]
+                    if end_card:
+                        closing_reference = fallback
+                pixel_checks.append({"layer": layer["id"], "type": layer["type"], **stats})
         if browser_passes:
             engines_executed.extend(["chromium_d3d11_webgl2", "gsap_3", "threejs_webgl"])
 
+    # Cache authorized insert plates once. The cache key includes the asset digest.
+    meme_plates = {}
+    freeze_frames = {}
+    if choices.meme_mode != "off":
+        for insert in meme_inserts:
+            if insert.mode == "top_bar_caption":
+                layer = {"type": "chapter_badge", "content": {"label": insert.caption_text,
+                         "editorial_box": [max(0.02, insert.position[0] - 0.22),
+                                           max(0.02, insert.position[1] - 0.05), 0.94, 0.18]}}
+                meme_plates[insert.insert_id] = editorial_fallback_plate(
+                    layer, design, w, h, comp["creative_concept"])
+            elif insert.mode in ("green_screen", "cutaway"):
+                source = Path(insert.asset_path).resolve()
+                if insert.mode == "green_screen":
+                    output = tmp_dir / f"meme-{file_digest(source)[:20]}-{insert.chromakey_hex[1:]}.mov"
+                    subprocess.run([resolve_ffmpeg(), "-y", "-loglevel", "error", "-i", str(source),
+                                    "-t", str(insert.duration_sec), "-vf",
+                                    f"fps={fps},format=rgba,colorkey=0x{insert.chromakey_hex[1:]}:0.18:0.08",
+                                    "-an", "-c:v", "qtrle", "-pix_fmt", "argb", str(output)],
+                                   check=True, **SAFE_SUBPROCESS_KWARGS)
+                    signature = stream_signature(output, resolve_ffprobe(), SAFE_SUBPROCESS_KWARGS)
+                    count = int(signature["nb_frames"])
+                    reader = AlphaMovReader(str(output), int(signature["width"]), int(signature["height"]),
+                                            list(range(count)))
+                    resources.callback(reader.release)
+                    meme_plates[insert.insert_id] = reader
     # 3. Initialize VFX Segmenter (ONNX optional -> MediaPipe fallback), FaceTracker, and CinematicGrader
     segmenter = None
     matte_provider_name = "none"
@@ -946,6 +1126,35 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     if vfx_enabled and plane_cfg.get("enabled"):
         engines_executed.append("perspective_homography_plane")
 
+    # Native-overlay shots never enter the BGRA Python decoder. Preserve the
+    # exact optical finishing pipeline for shots that require it.
+    native_starts = set()
+    native_frames = set()
+    for segment in segments:
+        shot = segment.shot
+        body = shot.get("body_fx") or {}
+        primary, atmosphere = enforce_body_fx_cap(body.get("primary"), body.get("atmospheric"))
+        grade = {**comp["color_grading"], **(shot.get("grade_override") or {})}
+        frame_range = set(range(segment.start, segment.stop))
+        has_depth_layers = any(frame_range.intersection(graphics_indices.get(z, ()))
+                               for z in ("ground_plane", "behind_subject"))
+        if (segment.start not in hits and segment.base_key and not meme_inserts and not fallback_layers
+                and primary == "none" and atmosphere == "none" and not frame_range.intersection(matte_frames)
+                and not has_depth_layers and frame_range.intersection(graphics_indices.get("foreground_overlay", ()))
+                and all(float(grade.get(key, 0.0)) <= limit for key, limit in
+                        (("film_grain", 0.001), ("halation_strength", 0.01), ("vignette_strength", 0.01)))):
+            native_starts.add(segment.start)
+            native_frames.update(frame_range)
+    for z_layer in needed_z:
+        if z_layer in fallback_passes:
+            continue
+        frames = graphics_frames[z_layer]
+        if z_layer == "foreground_overlay":
+            frames = [frame for frame in frames if frame not in native_frames]
+        if frames:
+            z_passes[z_layer] = AlphaMovReader(str(graphics_paths[z_layer]), w, h, frames)
+            resources.callback(z_passes[z_layer].release)
+
     def _apply_overlays_and_grain_last(
         frame_bgr: np.ndarray,
         fidx: int,
@@ -958,7 +1167,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     ) -> np.ndarray:
         out_f = frame_bgr
         # Composite ground_plane (perspective-warped behind subject)
-        if fidx in graphics_indices.get("ground_plane", ()):
+        if "ground_plane" in z_passes and fidx in graphics_indices.get("ground_plane", ()):
             ok_ov, ov = z_passes["ground_plane"].read()
             if ok_ov and ov is not None:
                 if ov.shape[2] == 3:
@@ -973,7 +1182,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 )
 
         # Composite behind_subject monumental typography (fallback to foreground if matte unstable)
-        if fidx in graphics_indices.get("behind_subject", ()):
+        if "behind_subject" in z_passes and fidx in graphics_indices.get("behind_subject", ()):
             ok_ov, ov = z_passes["behind_subject"].read()
             if ok_ov and ov is not None:
                 if ov.shape[2] == 3:
@@ -986,24 +1195,51 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                     contact_shadow_strength=float(light_cfg.get("contact_shadow_strength", 0.55)) if allow_behind_subject else 0.0,
                 )
 
-        # Keep the footage visible beneath a translucent closing card.
+        # The full-opacity closing plate covers the final hero image.
         active_end_card = next(
             (layer for layer in mg_layers if layer.get("type") == "end_card" and active(layer, fidx, fps)),
             None,
         )
-        if active_end_card is not None:
-            ec_env = min(1.0, max(0.0, (t_sec - float(active_end_card["start_s"])) / 0.30))
-            blur_sigma = 4.2 * ec_env
-            if blur_sigma >= 0.35:
-                out_f = cv2.GaussianBlur(out_f, (0, 0), sigmaX=blur_sigma, sigmaY=blur_sigma)
-
         # Composite foreground_overlay
-        if fidx in graphics_indices.get("foreground_overlay", ()):
+        if "foreground_overlay" in z_passes and fidx in graphics_indices.get("foreground_overlay", ()):
             ok_ov, ov = z_passes["foreground_overlay"].read()
             if ok_ov and ov is not None:
                 if ov.shape[2] == 3:
                     ov = cv2.cvtColor(ov, cv2.COLOR_BGR2BGRA)
                 out_f = composite_rgba_over_bgr(out_f, ov, opacity=1.0)
+
+        for layer in mg_layers:
+            if active_end_card and layer["type"] != "end_card":
+                continue
+            if layer["id"] in fallback_layers and active(layer, fidx, fps):
+                out_f = composite_rgba_over_bgr(out_f, fallback_layers[layer["id"]])
+
+        for insert in meme_inserts if choices.meme_mode != "off" else ():
+            if not insert.start_sec <= t_sec < insert.start_sec + insert.duration_sec or active_end_card:
+                continue
+            if insert.mode == "top_bar_caption":
+                out_f = composite_rgba_over_bgr(out_f, meme_plates[insert.insert_id])
+            elif insert.mode == "cutaway":
+                out_f = src_cache.get_frame(insert.asset_path, t_sec - insert.start_sec, w, h)
+            elif insert.mode == "freeze_zoom":
+                if insert.insert_id not in freeze_frames:
+                    freeze_frames[insert.insert_id] = out_f.copy()
+                still = freeze_frames[insert.insert_id]
+                zoom = max(1.0, insert.scale)
+                crop_w, crop_h = round(w / zoom), round(h / zoom)
+                x = round((w - crop_w) * insert.position[0])
+                y = round((h - crop_h) * insert.position[1])
+                out_f = cv2.resize(still[y:y + crop_h, x:x + crop_w], (w, h), interpolation=cv2.INTER_CUBIC)
+            elif insert.mode == "green_screen":
+                reader = meme_plates[insert.insert_id]
+                ok, plate = reader.read()
+                if ok:
+                    scale = min(w / plate.shape[1], h / plate.shape[0]) * min(1.0, insert.scale)
+                    pw, ph = max(1, round(plate.shape[1] * scale)), max(1, round(plate.shape[0] * scale))
+                    canvas = np.zeros((h, w, 4), dtype=np.uint8)
+                    x, y = round((w - pw) * insert.position[0]), round((h - ph) * insert.position[1])
+                    canvas[y:y+ph, x:x+pw] = cv2.resize(plate, (pw, ph), interpolation=cv2.INTER_AREA)
+                    out_f = composite_rgba_over_bgr(out_f, canvas)
 
         # Grain-last optical unification pass AFTER graphics & VFX compositing
         out_f = grader.finish_frame(out_f, override=shot.get("grade_override"), frame_idx=fidx)
@@ -1064,6 +1300,8 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             })
             continue
 
+        native_overlay = segment.start in native_starts
+
         # Fast-path when base_stem_key hits (only overlays/tokens/copy/grain changed -> skip MediaPipe & base grade!)
         base_info = base_hits.get(segment.start)
         if base_info is not None:
@@ -1079,22 +1317,28 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 face_tracker._smooth_xy = tuple(face_xy) if face_xy is not None else None
             pending_video = stem.with_suffix(".pending.mp4")
             try:
-                with _video_encoder(pending_video, w, h, fps, encoder_used) as video_pipe:
-                    for fidx in range(segment.start, segment.stop):
-                        ok_b, base_frame = cap_base.read()
-                        if not ok_b or base_frame is None:
-                            base_frame = np.zeros((h, w, 3), dtype=np.uint8)
-                        fg_mask = None
-                        if cap_mask is not None:
-                            ok_m, m_img = cap_mask.read()
-                            if ok_m and m_img is not None:
-                                fg_mask = (m_img[:, :, 0] if m_img.ndim == 3 else m_img).astype(np.float32) / 255.0
-                        frame = _apply_overlays_and_grain_last(
-                            base_frame, fidx, fidx / fps, shot, fg_mask,
-                            float(light_cfg.get("ambient_tint_strength", 0.35)),
-                            allow_behind_subject=bool(base_info.get("matte_stable", True)),
-                        )
-                        video_pipe.write(frame.tobytes())
+                if native_overlay:
+                    cap_base.release()
+                    _native_overlay_encode(b_video, graphics_paths["foreground_overlay"], pending_video,
+                                           segment.start, segment.stop, fps, encoder_used, bar_height)
+                    engines_executed.append("ffmpeg_native_overlay")
+                else:
+                    with _video_encoder(pending_video, w, h, fps, encoder_used) as video_pipe:
+                        for fidx in range(segment.start, segment.stop):
+                            ok_b, base_frame = cap_base.read()
+                            if not ok_b or base_frame is None:
+                                base_frame = np.zeros((h, w, 3), dtype=np.uint8)
+                            fg_mask = None
+                            if cap_mask is not None:
+                                ok_m, m_img = cap_mask.read()
+                                if ok_m and m_img is not None:
+                                    fg_mask = (m_img[:, :, 0] if m_img.ndim == 3 else m_img).astype(np.float32) / 255.0
+                            frame = _apply_overlays_and_grain_last(
+                                base_frame, fidx, fidx / fps, shot, fg_mask,
+                                float(light_cfg.get("ambient_tint_strength", 0.35)),
+                                allow_behind_subject=bool(base_info.get("matte_stable", True)),
+                            )
+                            video_pipe.write(frame.tobytes())
             finally:
                 cap_base.release()
                 if cap_mask is not None:
@@ -1113,6 +1357,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 "matte_confidence": base_info.get("matte_confidence"),
                 "matte_temporal_iou": base_info.get("matte_temporal_iou"),
                 "matte_fallback_reason": base_info.get("matte_fallback_reason"),
+                "rendered_pixel_checks": [check for check in pixel_checks if segment.start <= check["frame"] < segment.stop],
             }
             pending_info.write_text(json.dumps(seg_meta), encoding="utf-8")
             pending_info.replace(info_path)
@@ -1154,7 +1399,9 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         pending_video = stem.with_suffix(".pending.mp4")
 
         with ExitStack() as seg_stack:
-            video_pipe = seg_stack.enter_context(_video_encoder(pending_video, w, h, fps, encoder_used))
+            native_overlay = native_overlay and base_pending is not None
+            video_pipe = (None if native_overlay else
+                          seg_stack.enter_context(_video_encoder(pending_video, w, h, fps, encoder_used)))
             base_pipe = seg_stack.enter_context(_ffv1_encoder(base_pending, w, h, fps, pix_fmt="bgr24")) if base_pending else None
             mask_pipe = seg_stack.enter_context(_ffv1_encoder(mask_pending, w, h, fps, pix_fmt="gray")) if mask_pending else None
 
@@ -1367,13 +1614,18 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                     mask_pipe.write(m_u8.tobytes())
 
                 # Evaluate provisional matte stability on the shot so far (or preflight)
-                frame = _apply_overlays_and_grain_last(
-                    frame, fidx, t_sec, shot, fg_mask,
-                    float(light_cfg.get("ambient_tint_strength", 0.35)),
-                    allow_behind_subject=True,
-                )
-                video_pipe.write(frame.tobytes())
+                if video_pipe is not None:
+                    frame = _apply_overlays_and_grain_last(
+                        frame, fidx, t_sec, shot, fg_mask,
+                        float(light_cfg.get("ambient_tint_strength", 0.35)),
+                        allow_behind_subject=True,
+                    )
+                    video_pipe.write(frame.tobytes())
 
+        if native_overlay:
+            _native_overlay_encode(base_pending, graphics_paths["foreground_overlay"], pending_video,
+                                   segment.start, segment.stop, fps, encoder_used, bar_height)
+            engines_executed.append("ffmpeg_native_overlay")
         stream = stream_signature(pending_video, resolve_ffprobe(), SAFE_SUBPROCESS_KWARGS)
         if int(stream["nb_frames"]) != segment.stop - segment.start:
             raise RuntimeError("FFmpeg segment frame count mismatch")
@@ -1407,6 +1659,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             "matte_confidence": matte_eval["matte_confidence"],
             "matte_temporal_iou": matte_eval["matte_temporal_iou"],
             "matte_fallback_reason": matte_eval["matte_fallback_reason"],
+            "rendered_pixel_checks": [check for check in pixel_checks if segment.start <= check["frame"] < segment.stop],
         }), encoding="utf-8")
         pending_info.replace(info_path)
         entries.append((video_path, stream))
@@ -1446,13 +1699,15 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     for idx, shot in enumerate(shots):
         ao = shot.get("audio_offset") or {}
         if ao.get("keep_source_audio"):
-            j_lead = float(ao.get("j_cut_lead_s", 0.0))
-            l_trail = float(ao.get("l_cut_trail_s", 0.0))
+            j_lead = max(0.0, min(float(ao.get("j_cut_lead_s", 0.0)),
+                                   float(shot["source_in_s"]), float(shot["timeline_start_s"])))
+            l_trail = max(0.0, float(ao.get("l_cut_trail_s", 0.0)))
             src_in = max(0.0, shot["source_in_s"] - j_lead)
             src_out = shot["source_out_s"] + l_trail
             tl_start = max(0.0, shot["timeline_start_s"] - j_lead)
             wav_p = str(tmp_dir / f"src_audio_{idx}.wav")
-            _extract_shot_audio(shot["source_path"], src_in, src_out, wav_p, base_dir=base_dir)
+            _extract_shot_audio(shot["source_path"], src_in, src_out, wav_p, base_dir=base_dir,
+                                fade_in=min(j_lead, 0.30), fade_out=min(l_trail, 0.30))
             dialogue_tracks.append({
                 "wav_path": wav_p,
                 "timeline_start_s": tl_start,
@@ -1460,7 +1715,25 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             })
 
     master_wav = str(tmp_dir / "master_audio.wav")
-    render_master_audio(comp["audio_design"], duration_s, dialogue_tracks, master_wav)
+    audio_config = dict(comp["audio_design"])
+    if "creative_choices" in comp or audio_events:
+        audio_config["creative_choices"] = choices.to_dict()
+        audio_config["audio_events"] = [event.to_dict() for event in audio_events]
+        audio_config["cut_timestamps"] = [float(shot["timeline_start_s"]) for shot in shots[1:]]
+        audio_config["beat_timestamps"] = comp.get("beat_timestamps", [])
+        audio_config["shots"] = shots
+        audio_config["layers"] = mg_layers
+        audio_config["meme_inserts"] = [insert.to_dict() for insert in meme_inserts]
+        if choices.music_bed_mode == "off":
+            audio_config["music_bed"] = {**audio_config.get("music_bed", {}),
+                                         "style": "none", "external_audio_path": ""}
+        elif choices.music_bed_mode == "custom":
+            music = Path(choices.custom_music_path).resolve()
+            if not music.is_relative_to(Path(r"D:\LeafRayData").resolve()) or not music.is_file():
+                raise ValueError("Custom music must be a local LeafRayData file")
+        if choices.sfx_pack == "off":
+            audio_config["sfx_cues"] = []
+    render_master_audio(audio_config, duration_s, dialogue_tracks, master_wav)
     engines_executed.append("sound_engine_r128")
 
     # 6. Final mux (H.264 + AAC 192kbps + faststart)
@@ -1476,6 +1749,34 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         **SAFE_SUBPROCESS_KWARGS,
     )
 
+    closing_output_check = None
+    if required_closing:
+        cap = cv2.VideoCapture(str(out_mp4))
+        try:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, total_frames - 1)
+            ok, final_frame = cap.read()
+        finally:
+            cap.release()
+        if not ok or final_frame is None:
+            raise RuntimeError("Failed to decode the closing output frame")
+        gray = cv2.cvtColor(final_frame, cv2.COLOR_BGR2GRAY)
+        bright_ratio = cv2.countNonZero(cv2.compare(gray, 125, cv2.CMP_GT)) / gray.size
+        closing_output_check = {"frame": total_frames - 1, "bright_pixel_ratio": bright_ratio,
+                                "duration_s": mg_layers[-1]["end_s"] - mg_layers[-1]["start_s"]}
+        if closing_reference is not None:
+            reference = cv2.cvtColor(closing_reference, cv2.COLOR_BGRA2GRAY)
+            glyphs = cv2.compare(reference, 180, cv2.CMP_GT)
+            if bar_height:
+                glyphs[:bar_height] = 0
+                glyphs[-bar_height:] = 0
+            expected = cv2.countNonZero(glyphs)
+            covered = cv2.countNonZero(cv2.bitwise_and(glyphs, cv2.compare(gray, 100, cv2.CMP_GT)))
+            closing_output_check["glyph_coverage_ratio"] = covered / max(expected, 1)
+            if covered / max(expected, 1) < 0.75:
+                raise RuntimeError("Closing card did not survive final compositing")
+        if bright_ratio < 0.00015 or closing_output_check["duration_s"] < 1.2:
+            raise RuntimeError("Closing card failed final output sanity gate")
+
     mem_info = psutil.Process(os.getpid()).memory_info()
     peak_rss_mb = round(getattr(mem_info, "peak_wset", mem_info.rss) / (1024.0 * 1024.0), 1)
     return {
@@ -1483,6 +1784,8 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             "editorial_overlay_report": str(diagnostics_path)} if "tokens" in design else {}),
         "camera_transition_report": str(cam_report_path),
         "vfx_body_report": str(vfx_report_path),
+        "rendered_pixel_checks": pixel_checks,
+        "closing_output_check": closing_output_check,
         "composition": str(comp_abs),
         "output_mp4": str(out_mp4),
         "resolution": f"{w}x{h}",

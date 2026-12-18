@@ -179,7 +179,9 @@ class PhaseOneEditorialTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "browser boundary"):
                     render_composition(path, work_root=root / "work")
             self.assertEqual(json.loads((conn / "design_tokens.json").read_text(encoding="utf-8")), tokens)
-            decision, = json.loads((conn / "editorial_overlay_report.json").read_text(encoding="utf-8"))
+            decisions = json.loads((conn / "editorial_overlay_report.json").read_text(encoding="utf-8"))
+            decision = next(item for item in decisions if item["layer"] == "t")
+            self.assertTrue(any(item["layer"] == "required_brand_end_card" for item in decisions))
             self.assertEqual(decision["zone"], "top_left")
             self.assertEqual(decision["contrast"]["mode"], "dark_ink")
             self.assertEqual(tokens["script_fallback"], "Noto Sans Devanagari")

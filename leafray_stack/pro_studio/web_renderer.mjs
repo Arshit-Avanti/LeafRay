@@ -407,7 +407,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
     position: absolute; inset: 0;
     width: 100%; height: 100%; opacity: 1;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: radial-gradient(circle at 50% 44%, ${pal.primary || '#161922'} 0%, #07080c 100%);
+    background: radial-gradient(circle at 50% 44%, ${pal.surface || pal.primary || '#161922'} 0%, #07080c 100%);
   }
   .end-monogram {
     width: 96px; height: 96px; border: 1.5px solid ${pal.accent};
@@ -419,6 +419,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
     font-size: 36px; color: ${pal.accent}; font-weight: 700;
   }
   .end-brand {
+    max-width: 88%; overflow-wrap: normal; text-wrap: balance;
     font-family: '${typo.display_font}', '${scriptFallback}', serif; font-size: ${isPortrait ? 72 : 114}px; font-weight: 700;
     letter-spacing: 0.22em; color: ${pal.ink}; text-transform: uppercase; text-align: center;
   }
@@ -509,7 +510,7 @@ const activeEaseFn = MEASURED_EASE[(COMP.design_system.tokens?.easing || MAT.mot
 
 // 1. Native WebGL2 GLSL Volumetric Specular Light Sweep, Dust Motes & Orbital Rings Shader
 let gl = null, glProg = null, uTimeLoc = null, uOpLoc = null, uColLoc = null, uRingsLoc = null, uModeLoc = null;
-const hasGL = LAYERS.some(l => l.type === 'threejs_shader' || l.type === 'end_card');
+const hasGL = LAYERS.some(l => l.type === 'threejs_shader');
 if (hasGL) {
   const canvas = document.getElementById('webgl-bg');
   gl = canvas.getContext('webgl2', { alpha: true, antialias: true, preserveDrawingBuffer: true })
@@ -713,7 +714,7 @@ if (threeLayers.length > 0) {
 }
 
 // 2c. PixiJS WebGL2 Crisp 2D Accent Layer & Deterministic Mo.js Beat Bursts
-let pixiApp = null, pixiGraphic = null;
+let pixiApp = null, pixiGraphic = null, pixiFallback = null;
 const pixiLayers = LAYERS.filter(l => l.type === 'chapter_badge' || l.type === 'emphasis_card' || l.type === 'quarks_vfx');
 if (pixiLayers.length > 0 && window.PIXI && window.PIXI.Application) {
   try {
@@ -721,6 +722,7 @@ if (pixiLayers.length > 0 && window.PIXI && window.PIXI.Application) {
     const app = new window.PIXI.Application();
     await app.init({
       canvas: pc,
+      preference: "webgl",
       width: W,
       height: H,
       backgroundAlpha: 0,
@@ -735,6 +737,13 @@ if (pixiLayers.length > 0 && window.PIXI && window.PIXI.Application) {
     pixiApp = null;
   }
 }
+function usePixiCanvasFallback() {
+  const original = document.getElementById('pixi-stage');
+  const replacement = original.cloneNode(false);
+  original.replaceWith(replacement);
+  pixiFallback = replacement.getContext('2d', { alpha: true });
+}
+if (pixiLayers.length && !pixiApp) usePixiCanvasFallback();
 const moBursts = [];
 if (window.mojs) {
   const moParent = document.getElementById('mojs-stage');
@@ -1109,8 +1118,8 @@ const domLayers = LAYERS.map(layer => {
       box.style.top = (y1 * H) + 'px';
       box.style.width = 'fit-content';
       box.style.height = 'fit-content';
-      box.style.maxWidth = Math.max(320, (x2 - x1) * W) + 'px';
-      box.style.maxHeight = Math.max(120, (y2 - y1) * H) + 'px';
+      box.style.maxWidth = Math.max(1, (x2 - x1) * W) + 'px';
+      box.style.maxHeight = Math.max(1, (y2 - y1) * H) + 'px';
     } else {
       box.style.left = (x1 * W) + 'px';
       box.style.top = (y1 * H) + 'px';
@@ -1120,6 +1129,7 @@ const domLayers = LAYERS.map(layer => {
     }
     if (layer.type === 'monumental_behind') box.style.padding = 'var(--grid)';
     box.style.textAlign = 'left';
+    if (layer.type === 'chapter_badge') { box.style.flexWrap = 'nowrap'; box.style.overflowWrap = 'normal'; }
     box.style.color = contrast.ink;
     box.style.setProperty('--local-accent', contrast.accent);
     box.style.background = contrast.scrim_alpha
@@ -1256,7 +1266,33 @@ window.__setFrame = function(frameIdx, t) {
         }
       }
     }
-    pixiApp.render();
+    try {
+      pixiApp.render();
+      const context = pixiApp.renderer.gl;
+      if (context) {
+        context.finish();
+        if (context.isContextLost()) throw new Error('Pixi WebGL context lost');
+      }
+    } catch (error) {
+      console.warn('Pixi canvas fallback:', error);
+      pixiApp = null;
+      usePixiCanvasFallback();
+    }
+  }
+  if (pixiFallback) {
+    pixiFallback.clearRect(0, 0, W, H);
+    for (const layer of pixiLayers) {
+      const box = layer.content?.editorial_box;
+      if (!box || t < layer.start_s || t > layer.end_s) continue;
+      const progress = ease.clamp((t - layer.start_s) / 0.45);
+      pixiFallback.globalAlpha = 0.72 * progress;
+      pixiFallback.strokeStyle = PAL.accent || '#e0a964';
+      pixiFallback.lineWidth = 1.5;
+      pixiFallback.beginPath();
+      pixiFallback.arc(box[0] * W - 6, box[1] * H - 6, 4 + 8 * (1 - progress), 0, Math.PI * 2);
+      pixiFallback.stroke();
+    }
+    pixiFallback.globalAlpha = 1;
   }
   for (const mb of moBursts) {
     const active = t >= mb.layer.start_s && t <= mb.layer.start_s + 0.50;
@@ -1284,7 +1320,7 @@ window.__setFrame = function(frameIdx, t) {
         : activeEaseFn(ease.clamp(local / (layer.type === 'monumental_behind' ? 0.45 : 0.65))));
     const outP = timing ? ease.clamp(remaining / timing.exit_frames)
       : (layer.type === 'end_card' ? 1.0 : ease.clamp((dur - local) / 0.45));
-    const alpha = Math.min(inP, outP);
+    const alpha = layer.type === 'end_card' ? 1 : Math.min(inP, outP);
     el.style.opacity = String(alpha);
 
     if (layer.type === 'kinetic_title') {
@@ -1604,6 +1640,11 @@ async function renderSinglePass({
       if (splitText?.create) {
         for (const line of document.querySelectorAll('.editorial-box .display-word')) {
           splitText.create(line, { type: 'words', wordsClass: 'split-word' });
+        }
+      }
+      for (const title of document.querySelectorAll('.end-brand')) {
+        for (let step = 0; step < 12 && title.scrollWidth > title.clientWidth; step++) {
+          title.style.fontSize = (parseFloat(getComputedStyle(title).fontSize) * 0.9) + 'px';
         }
       }
       for (const box of document.querySelectorAll('.editorial-box:not(.caption-dock)')) {
