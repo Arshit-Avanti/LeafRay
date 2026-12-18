@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -27,6 +28,8 @@ import time
 from typing import Any, Optional
 
 from leafray_stack.autonomous.local_inference import (
+    QwenInvalidJSON,
+    _parse_qwen_json,
     run_qwen_text_json,
     run_qwen_vision_json,
 )
@@ -533,8 +536,7 @@ def _blueprint_schema(
     }
 
 
-# Compact fixed-order rows eliminate repeated JSON property names while
-# keeping the full set of shot and graphic decisions.
+# Legacy row order is retained for reading older responses only.
 BEAT_SHEET_ROWS = {
     "shots": ("clip", "role", "source_in_s", "source_out_s", "speed_mode", "zoom_end",
               "track_mode", "transition_in", "audio_mode", "sfx_at_start"),
@@ -545,6 +547,9 @@ BEAT_SHEET_ROWS = {
 def _compact_beat_sheet_schema(schema: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
     alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
     aliases: dict[str, str] = {}
+    named = {"type": "t", "start_s": "s", "end_s": "e", "zone": "pos", "headline": "txt",
+             "clip": "clip", "role": "role", "source_in_s": "in", "source_out_s": "out"}
+    pool = iter(char for char in alphabet if char not in named.values())
 
     def compact(node):
         result = dict(node)
@@ -552,16 +557,8 @@ def _compact_beat_sheet_schema(schema: dict[str, Any]) -> tuple[dict[str, Any], 
             properties = {}
             for key, value in node["properties"].items():
                 if key not in aliases:
-                    index = len(aliases)
-                    aliases[key] = alphabet[index] if index < len(alphabet) else "x" + str(index)
+                    aliases[key] = named[key] if key in named else next(pool, "x" + str(len(aliases)))
                 compressed_value = compact(value)
-                if key in BEAT_SHEET_ROWS:
-                    fields = BEAT_SHEET_ROWS[key]
-                    row = value["items"]["properties"]
-                    compressed_value["items"] = {
-                        "type": "array", "prefixItems": [row[field] for field in fields],
-                        "minItems": len(fields), "maxItems": len(fields),
-                    }
                 properties[aliases[key]] = compressed_value
             result["properties"] = properties
             result["required"] = [aliases[key] for key in node.get("required", [])]
@@ -599,6 +596,158 @@ def _decode_beat_sheet(value: Any, aliases: dict[str, str]) -> Any:
         return item
 
     return expand(value)
+
+
+def _recover_beat_sheet_json(raw: bytes) -> dict[str, Any]:
+    """Repair syntax conservatively; schema validation decides whether it is usable."""
+    try:
+        return _parse_qwen_json(raw)
+    except QwenInvalidJSON:
+        pass
+    text = raw.decode("utf-8", errors="replace")
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("Beat Sheet contains no JSON object")
+    text = text[start:]
+    try:
+        from json_repair import repair_json
+    except ImportError:
+        repair_json = None
+    if repair_json is not None:
+        repaired = repair_json(text, return_objects=True)
+        if isinstance(repaired, dict):
+            return repaired
+
+    # A quote followed by prose inside a string is recoverable; a quote
+    # followed by structural punctuation or another value ends the string.
+    chars = []
+    in_string = False
+    escaped = False
+    for index, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif in_string and char == "\\":
+            escaped = True
+        elif char == '"':
+            if in_string:
+                following = text[index + 1:].lstrip()
+                if following and following[0].isalpha() and not re.match(r"(?:true|false|null)\b", following):
+                    chars.append("\\")
+                else:
+                    in_string = False
+            else:
+                in_string = True
+        chars.append(char)
+    text = "".join(chars)
+    # Tokenize strings as indivisible units so punctuation in copy stays intact.
+    token_pattern = re.compile(r'"(?:\\.|[^"\\])*"|[{}\[\]:,]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null')
+    tokens = []
+    stack = []
+    pos = 0
+    previous = ""
+    for match in token_pattern.finditer(text):
+        if text[pos:match.start()].strip():
+            raise ValueError("Unrepairable Beat Sheet text or quote")
+        token = match.group()
+        pos = match.end()
+        if token in ("}", "]") and tokens and tokens[-1] == ",":
+            tokens.pop()
+        if previous and previous not in ("{", "[", ":", ",") and token not in ("}", "]", ":", ","):
+            tokens.append(",")
+        if token in ("{", "["):
+            stack.append("}" if token == "{" else "]")
+        elif token in ("}", "]"):
+            if not stack or stack.pop() != token:
+                raise ValueError("Unbalanced Beat Sheet delimiters")
+        tokens.append(token)
+        previous = token
+        if not stack:
+            break
+    if stack:
+        if text[pos:].strip() or previous in ("{", "[", ":", ","):
+            raise ValueError("Truncated Beat Sheet value")
+        tokens.extend(reversed(stack))
+    result = json.loads("".join(tokens))
+    if not isinstance(result, dict):
+        raise ValueError("Beat Sheet must be a JSON object")
+    return result
+
+
+def _request_valid_beat_sheet(prompt, beat_schema, aliases, schema, *, fallback, max_tokens):
+    """Parse, repair, validate, retry once, then use the scout plan."""
+    from jsonschema import Draft202012Validator, ValidationError
+
+    validator = Draft202012Validator(schema)
+    error = ""
+    for attempt in range(2):
+        parse_error = ""
+        current_prompt = prompt if not attempt else (
+            prompt + "\nPrevious response failed JSON validation: " + error[:400]
+            + "\nReturn a complete valid object with all required keys."
+        )
+        try:
+            try:
+                parsed, stats = run_qwen_text_json(
+                    current_prompt, beat_schema, max_tokens=max_tokens, context=4096, timeout=540,
+                )
+            except QwenInvalidJSON as exc:
+                parse_error = str(exc)
+                try:
+                    parsed = _recover_beat_sheet_json(exc.raw)
+                except (ValueError, QwenInvalidJSON) as repair_error:
+                    raise ValueError(f"{exc}; repair failed: {repair_error}") from repair_error
+                stats = {**getattr(exc, "stats", {}), "json_repaired": True}
+            decoded = _decode_beat_sheet(parsed, aliases)
+            validator.validate(decoded)
+            if any(shot["source_out_s"] <= shot["source_in_s"] for shot in decoded["shots"]):
+                raise ValueError("Shot out point must follow its in point")
+            return decoded, {**stats, "beat_sheet_retry_count": attempt}
+        except (ValueError, ValidationError) as exc:
+            error = f"{parse_error}; {exc}" if parse_error else str(exc)
+            logging.getLogger(__name__).warning("Director Beat Sheet attempt %s failed: %s", attempt + 1, error[:400])
+    logging.getLogger(__name__).warning("Director using deterministic scout Beat Sheet after two invalid responses")
+    return fallback(), {"beat_sheet_fallback": True, "beat_sheet_retry_count": 1, "beat_sheet_error": error[:400]}
+
+
+def _scout_beat_sheet(clips, ranked, guidance, *, has_dialogue, has_human, is_coffee):
+    """Build the same compiler contract from ranked, bounded source windows."""
+    shots = []
+    for clip in clips[:5]:
+        windows = ranked.get(clip.alias, [])
+        best = windows[0] if windows else {}
+        start = float(best.get("in", 0))
+        stop = float(best.get("out", min(clip.duration_s, 3.0)))
+        if stop > start:
+            shots.append({"clip": clip.alias, "role": "process", "source_in_s": start, "source_out_s": stop,
+                          "speed_mode": "constant", "zoom_end": 1.05, "track_mode": "none",
+                          "transition_in": "cut", "audio_mode": "keep_dialogue" if has_dialogue else "bed_only",
+                          "sfx_at_start": "none"})
+    if len(shots) == 1:
+        shot = shots[0]
+        midpoint = (shot["source_in_s"] + shot["source_out_s"]) / 2
+        shots = [{**shot, "source_out_s": midpoint}, {**shot, "source_in_s": midpoint}]
+    if not shots:
+        raise ValueError("Director requires usable video footage")
+    shots[0]["role"], shots[-1]["role"] = "prep", "reveal"
+    duration = sum(max(1.2, shot["source_out_s"] - shot["source_in_s"]) for shot in shots)
+    title = "ESPRESSO" if is_coffee else "SEQUENCE"
+    label = ground_chapter_copy(title, vision_summary=clips[0].vision_summary, role="prep", shot_idx=0)
+    graphics = [
+        {"type": "kinetic_title", "start_s": 0.0, "end_s": min(2.2, duration / 2),
+         "zone": "top_left", "kicker": "", "headline": label[:32], "subtext": "", "metric": ""},
+        {"type": "end_card", "start_s": max(0, duration - 1.5), "end_s": duration,
+         "zone": "center", "kicker": "", "headline": title, "subtext": "", "metric": ""},
+    ]
+    bpm = next((c.beat_grid.get("bpm") for c in clips if c.beat_grid and c.beat_grid.get("bpm")), 100)
+    return {"production_type": "dialogue_short" if has_dialogue else "vfx_cinematic" if has_human else "commercial",
+            "brand_or_subject": title, "theme": str(guidance.get("niche") or "Editorial sequence")[:44],
+            "tagline": "", "monogram": title[:2], "art_style": "swiss_minimalist_coffee" if is_coffee else "cinematic_editorial",
+            "motion_ease": "softLand", "selected_capabilities": ["gsap_seek_safe_timeline", "cinetic_film_grammar"],
+            "palette": {"primary": "#0c0a09", "secondary": "#241914", "accent": "#e0a964"},
+            "color_grade": {"preset": "cinematic", "exposure_ev": 0.0, "contrast": 1.1, "saturation": 1.02,
+                            "temperature": 0.08 if is_coffee else 0, "halation_strength": 0.08, "lut_filename": "none"},
+            "audio": {"music_style": "minimal_ambient", "bpm": max(70, min(150, float(bpm))), "music_gain_db": -14},
+            "shots": shots, "graphics": graphics}
 
 
 def _expand_compact_blueprint(
@@ -2258,18 +2407,15 @@ def _generate_ai_blueprint(
     prompt += "\nReturn the exact compact JSON keys in this glossary: " + json.dumps(
         {short: full for full, short in aliases.items()}, separators=(",", ":")
     )
-    prompt += "\nShot and graphic arrays use fixed-order rows; each row's columns are: " + json.dumps(
-        {aliases[key]: columns for key, columns in BEAT_SHEET_ROWS.items()}, separators=(",", ":")
-    )
-    parsed, stats = run_qwen_text_json(
-        prompt,
-        beat_schema,
-        max_tokens=880 if has_dialogue else 600,
-        context=3072,
-        timeout=540,
+    prompt += "\nShots and graphics must be arrays of JSON objects with the named keys above; never positional arrays."
+    decoded, stats = _request_valid_beat_sheet(
+        prompt, beat_schema, aliases, schema,
+        max_tokens=1024 if has_dialogue else 896,
+        fallback=lambda: _scout_beat_sheet(video_clips, ranked, guidance, has_dialogue=has_dialogue,
+                                           has_human=has_human, is_coffee=is_coffee),
     )
     expanded = _expand_compact_blueprint(
-        _decode_beat_sheet(parsed, aliases),
+        decoded,
         guidance,
         analyses,
         has_dialogue=has_dialogue,
@@ -2418,7 +2564,19 @@ def _revise_blueprint_with_ai(
         f"Graphics: {json.dumps(compact_g, separators=(',', ':'))}\n"
         f"Findings: {json.dumps(critic.revision_instructions, separators=(',', ':'))}"
     )
-    patch, stats = run_qwen_text_json(prompt, schema, max_tokens=320, context=2048, timeout=240)
+    from jsonschema import Draft202012Validator, ValidationError
+
+    try:
+        try:
+            patch, stats = run_qwen_text_json(prompt, schema, max_tokens=320, context=2048, timeout=240)
+        except QwenInvalidJSON as exc:
+            patch = _recover_beat_sheet_json(exc.raw)
+            stats = {**getattr(exc, "stats", {}), "json_repaired": True}
+        Draft202012Validator(schema).validate(patch)
+    except (ValueError, ValidationError) as exc:
+        logging.getLogger(__name__).warning("Invalid Director revision; retaining initial Beat Sheet: %s", str(exc)[:400])
+        return bp, {"revision_rationale": "Retained initial Beat Sheet after invalid revision JSON",
+                    "revision_json_fallback": True, "patch": {}}
     updated, rationale = _apply_revision_patch(bp, patch)
     return updated, {**stats, "revision_rationale": rationale, "patch": patch}
 

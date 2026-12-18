@@ -283,18 +283,27 @@ def _strip_json_fences(raw_text: str) -> str:
     return text
 
 
+class QwenInvalidJSON(ValueError):
+    """Preserve the bounded raw response for callers with a recovery policy."""
+
+    def __init__(self, message: str, raw: bytes):
+        super().__init__(message)
+        self.raw = raw
+
+
 def _parse_qwen_json(raw: bytes) -> dict:
     if len(raw) > 512 * 1024:
         raise ValueError("Oversized Qwen JSON output")
     text = _strip_json_fences(raw.decode("utf-8", errors="replace"))
     # Strip any <think>...</think> block if present.
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    parse_error = None
     try:
         parsed = json.loads(text)
         if isinstance(parsed, dict):
             return parsed
-    except json.JSONDecodeError:
-        pass
+    except json.JSONDecodeError as exc:
+        parse_error = exc
     start = text.find("{")
     end = text.rfind("}")
     if start != -1 and end > start:
@@ -303,8 +312,10 @@ def _parse_qwen_json(raw: bytes) -> dict:
             if isinstance(parsed, dict):
                 return parsed
         except json.JSONDecodeError as exc:
-            raise ValueError(f"Qwen invalid JSON ({exc}): {text[-220:]}") from exc
-    raise ValueError(f"Qwen output did not contain a valid JSON object: {text[-220:]}")
+            raise QwenInvalidJSON(f"Qwen invalid JSON ({exc}): {text[-220:]}", raw) from exc
+    if parse_error is not None:
+        raise QwenInvalidJSON(f"Qwen invalid JSON ({parse_error}): {text[-220:]}", raw) from parse_error
+    raise QwenInvalidJSON(f"Qwen output did not contain a valid JSON object: {text[-220:]}", raw)
 
 
 def _encode_rgb_or_png(image_bytes: bytes, dst_path: Path, *, width: int = 0, height: int = 0) -> None:
@@ -368,12 +379,18 @@ def run_qwen_text_json(
             "--no-display-prompt",
             "--no-conversation",
             "--reasoning", "off",
-            "-jf", "schema.json",
+            # The pinned llama-completion CLI accepts a schema file and
+            # compiles it to GBNF. HTTP response_format is not a CLI option.
+            "--json-schema-file", "schema.json",
             "-f", "prompt.txt",
         ]
         stats = _run(exe, args, folder, limit, timeout, benchmark=True, min_phys_mib=512, min_commit_mib=512)
         raw = (folder / "result.txt").read_bytes()
-        parsed = _parse_qwen_json(raw)
+        try:
+            parsed = _parse_qwen_json(raw)
+        except QwenInvalidJSON as exc:
+            exc.stats = dict(stats, model=model.name, mode="text")
+            raise
         stats["model"] = model.name
         stats["mode"] = "text"
         return parsed, stats

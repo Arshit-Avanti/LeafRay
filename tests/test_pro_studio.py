@@ -34,6 +34,79 @@ from leafray_stack.pro_studio.vfx_effects import (
 
 
 class ProStudioUnitTests(unittest.TestCase):
+    def test_director_recovers_malformed_beat_sheet(self):
+        from unittest.mock import patch
+        from leafray_stack.autonomous.local_inference import _parse_qwen_json, QwenInvalidJSON
+        from leafray_stack.pro_studio.pro_director import _generate_ai_blueprint
+
+        raw = ('{"graphics":[["kinetic_title", 0.0, 2.2, "top_left", "none", '
+               '"01 \u2014 ESPRESSO PREP", "Freshly Brewed", "],],], "],'
+               '["glass_card", 2.2, 4.5, "bottom_right", "none", "02 \u2014 EXTRACTION", '
+               '"Golden Crema", ""], ["end_card", 4.5').encode()
+        with self.assertRaises(QwenInvalidJSON) as failure:
+            _parse_qwen_json(raw)
+        source = SourceAnalysis("c0", "coffee.mp4", "video", 8, 1920, 1080, 24, False,
+                                vision_summary="Barista prepares espresso")
+        with patch("leafray_stack.pro_studio.pro_director._shortlist_moments", return_value={}), \
+             patch("leafray_stack.pro_studio.pro_director.run_qwen_text_json", side_effect=failure.exception) as infer:
+            blueprint, stats = _generate_ai_blueprint([source], {}, "espresso")
+        self.assertTrue(stats["beat_sheet_fallback"])
+        self.assertEqual(infer.call_count, 2)
+        self.assertIn("Previous response failed JSON validation", infer.call_args.args[0])
+        self.assertIn(str(failure.exception).split("):", 1)[0], infer.call_args.args[0])
+        self.assertTrue(all(shot["source_out_s"] > shot["source_in_s"] for shot in blueprint["shots"]))
+        self.assertEqual(blueprint["graphics"][-1]["type"], "end_card")
+
+    def test_director_repairs_missing_delimiter_and_normalizes_legacy_rows(self):
+        from leafray_stack.pro_studio.pro_director import _recover_beat_sheet_json, _decode_beat_sheet
+        raw = '{"graphics":[["kinetic_title",0.0,2.2,"top_left","none" "01 \u2014 ESPRESSO PREP","Freshly Brewed",""]]}'
+        decoded = _decode_beat_sheet(_recover_beat_sheet_json(raw.encode()), {})
+        self.assertEqual(decoded["graphics"][0]["headline"], "01 \u2014 ESPRESSO PREP")
+        self.assertEqual(_recover_beat_sheet_json(b'{"headline":"He said "hello" today"}')["headline"],
+                         'He said "hello" today')
+        self.assertEqual(_recover_beat_sheet_json(b'{"headline":"Espresso"'), {"headline": "Espresso"})
+
+    def test_director_retry_accepts_schema_valid_named_objects(self):
+        from unittest.mock import patch
+        from leafray_stack.autonomous.local_inference import QwenInvalidJSON
+        from leafray_stack.pro_studio.pro_director import (
+            _blueprint_schema, _compact_beat_sheet_schema, _request_valid_beat_sheet, _scout_beat_sheet,
+        )
+        scout = SourceAnalysis("c0", "coffee.mp4", "video", 8, 1920, 1080, 24, False)
+        schema = _blueprint_schema(["c0"], [], include_vfx=False)
+        compact, aliases = _compact_beat_sheet_schema(schema)
+        plan = _scout_beat_sheet([scout], {}, {}, has_dialogue=False, has_human=False, is_coffee=True)
+        plan["color_grade"].pop("lut_filename")
+
+        def encode(value):
+            if isinstance(value, dict):
+                return {aliases[key]: encode(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [encode(item) for item in value]
+            return value
+
+        broken = QwenInvalidJSON("Expecting ',' delimiter", b'{"graphics":[')
+        with patch("leafray_stack.pro_studio.pro_director.run_qwen_text_json",
+                   side_effect=[broken, (encode(plan), {"generation_tokens": 500})]):
+            result, stats = _request_valid_beat_sheet(
+                "test", compact, aliases, schema, fallback=lambda: self.fail("Unexpected fallback"), max_tokens=896,
+            )
+        self.assertEqual(result, plan)
+        self.assertEqual(stats["beat_sheet_retry_count"], 1)
+        self.assertEqual(stats["generation_tokens"], 500)
+
+    def test_invalid_director_revision_keeps_initial_blueprint(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from leafray_stack.autonomous.local_inference import QwenInvalidJSON
+        from leafray_stack.pro_studio.pro_director import _revise_blueprint_with_ai
+        bp = {"color_grade": {"contrast": 1.1}, "graphics": []}
+        broken = QwenInvalidJSON("Truncated revision", b'{"graphic_patches":[')
+        with patch("leafray_stack.pro_studio.pro_director.run_qwen_text_json", side_effect=broken):
+            result, stats = _revise_blueprint_with_ai(bp, SimpleNamespace(revision_instructions=[]), "espresso")
+        self.assertEqual(result, bp)
+        self.assertTrue(stats["revision_json_fallback"])
+
     def test_schema_file_present_and_valid_json(self):
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         self.assertEqual(schema["type"], "object")

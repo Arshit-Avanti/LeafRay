@@ -118,11 +118,14 @@ class LockOneTests(unittest.TestCase):
         assert _decode_beat_sheet(compressed, aliases) == {"shots": [{"clip": "c0", "source_in_s": 0.5}],
                                                            "graphics": [{"headline": "FRESH ROAST"}]}
 
-    def test_fixed_order_beat_rows(self):
+    def test_named_beat_objects_and_legacy_row_decode(self):
         from leafray_stack.pro_studio.pro_director import _compact_beat_sheet_schema, _decode_beat_sheet, _blueprint_schema
         schema, aliases = _compact_beat_sheet_schema(_blueprint_schema(["c0"], [], include_vfx=False))
         item = schema["properties"][aliases["shots"]]["items"]
-        self.assertEqual(item["minItems"], 10)
+        self.assertEqual(item["type"], "object")
+        self.assertEqual(len(item["required"]), 10)
+        self.assertFalse(item["additionalProperties"])
+        self.assertNotIn("prefixItems", item)
         row = ["c0", "hook", 0, 1.5, "constant", 1.08, "none", "cut", "bed_only", "none"]
         decoded = _decode_beat_sheet({aliases["shots"]: [row]}, aliases)
         self.assertEqual(decoded["shots"][0]["source_out_s"], 1.5)
