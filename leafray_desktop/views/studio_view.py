@@ -216,6 +216,24 @@ class UnifiedStudioView(QWidget):
         self._tpl_desc_lbl.setObjectName("MutedText")
         self._tpl_desc_lbl.setWordWrap(True)
         s2.addWidget(self._tpl_desc_lbl)
+
+        arch_row = QHBoxLayout()
+        arch_row.setSpacing(10)
+        arch_lbl = QLabel("Visual Archetype")
+        arch_lbl.setObjectName("CaptionText")
+        self._visual_archetype_combo = QComboBox()
+        self._visual_archetype_combo.addItem("Auto (Template Default)", "auto")
+        self._visual_archetype_combo.addItem("Swiss Minimalist Coffee", "swiss_minimalist_coffee")
+        self._visual_archetype_combo.addItem("Quiet Editorial A24", "quiet_editorial_a24")
+        self._visual_archetype_combo.addItem("High-Contrast Luxury", "high_contrast_luxury_aesop")
+        self._visual_archetype_combo.addItem("Punchy Kinetic Reels", "punchy_kinetic_reels")
+        self._visual_archetype_combo.setToolTip(
+            "Select the 1920x1080 human-directed typography, margin, and color-finishing studio archetype."
+        )
+        self._visual_archetype_combo.currentIndexChanged.connect(self._on_audio_meme_changed)
+        arch_row.addWidget(arch_lbl)
+        arch_row.addWidget(self._visual_archetype_combo, 1)
+        s2.addLayout(arch_row)
         cc.addWidget(step2)
 
         # Step 2b: Audio, SFX & Memes Choice Card
@@ -870,6 +888,10 @@ class UnifiedStudioView(QWidget):
                 self._bollywood_sounds_chk.blockSignals(True)
                 self._bollywood_sounds_chk.setChecked(bool(intent.get("bollywood_sounds", False)))
                 self._bollywood_sounds_chk.blockSignals(False)
+                self._visual_archetype_combo.blockSignals(True)
+                va_idx = self._visual_archetype_combo.findData(intent.get("visual_archetype", "auto"))
+                self._visual_archetype_combo.setCurrentIndex(va_idx if va_idx >= 0 else 0)
+                self._visual_archetype_combo.blockSignals(False)
                 self._on_audio_meme_changed()
             self.select_template(intent.get("template_id", "ai-auto-director"))
 
@@ -938,6 +960,7 @@ class UnifiedStudioView(QWidget):
             "llm_backend": self._llm_backend,
             "creative_choices": self.get_creative_choices(),
             "bollywood_sounds": self._bollywood_sounds_chk.isChecked(),
+            "visual_archetype": str(self._visual_archetype_combo.currentData() or "auto"),
         }
 
     def _on_meme_style_changed(self, *_args) -> None:
@@ -987,7 +1010,11 @@ class UnifiedStudioView(QWidget):
         }.get(choices["music_bed_mode"], "Auto CC0 Bed")
         bolly_lbl = " · Bollywood Audio" if self._bollywood_sounds_chk.isChecked() else ""
         self._audio_meme_badge.set_status(f"{meme_lbl} · {sfx_lbl} · {bed_lbl}{bolly_lbl}", "sky")
-        self.creative_choices_changed.emit({**choices, "bollywood_sounds": self._bollywood_sounds_chk.isChecked()})
+        self.creative_choices_changed.emit({
+            **choices,
+            "bollywood_sounds": self._bollywood_sounds_chk.isChecked(),
+            "visual_archetype": str(self._visual_archetype_combo.currentData() or "auto"),
+        })
 
     def get_creative_choices(self) -> dict[str, Any]:
         sources: list[str] = []
@@ -1027,6 +1054,7 @@ class UnifiedStudioView(QWidget):
             self._bollywood_sounds_chk,
             self._allow_non_commercial_memes_chk,
             self._custom_music_edit,
+            self._visual_archetype_combo,
         )
         for w in widgets:
             w.blockSignals(True)
@@ -1050,6 +1078,10 @@ class UnifiedStudioView(QWidget):
             self._allow_non_commercial_memes_chk.setChecked(bool(choices.get("allow_non_commercial_memes", False)))
             if "bollywood_sounds" in choices:
                 self._bollywood_sounds_chk.setChecked(bool(choices.get("bollywood_sounds", False)))
+            if "visual_archetype" in choices:
+                va_idx = self._visual_archetype_combo.findData(choices.get("visual_archetype"))
+                if va_idx >= 0:
+                    self._visual_archetype_combo.setCurrentIndex(va_idx)
         finally:
             for w in widgets:
                 w.blockSignals(False)

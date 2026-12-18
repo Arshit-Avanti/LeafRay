@@ -1072,6 +1072,7 @@ async def _run_pro_studio_in_worker(
                 if getattr(payload.intent, "creative_choices", None) is not None
                 else {},
                 "bollywood_sounds": bool(getattr(payload.intent, "bollywood_sounds", False)),
+                "visual_archetype": str(getattr(payload.intent, "visual_archetype", "auto") or "auto"),
                 "report_path": str(rep_path),
             },
             indent=2,

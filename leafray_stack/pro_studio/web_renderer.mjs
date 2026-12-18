@@ -18,7 +18,8 @@ const NODE_STACK_MODULES = process.env.LEAFRAY_NODE_MODULES || 'D:\\LeafRayData\
 const require = createRequire(import.meta.url);
 const puppeteer = require(path.join(NODE_STACK_MODULES, 'puppeteer-core'));
 
-const FONT_DIR = path.join(
+const ASSETS_FONT_DIR = process.env.LEAFRAY_FONTS_DIR || 'D:\\LeafRayData\\assets\\fonts';
+const LEGACY_FONT_DIR = path.join(
   REPO_ROOT,
   'leafray_stack',
   'engines',
@@ -126,10 +127,14 @@ function startLocalAssetServer() {
       let contentType = 'application/octet-stream';
       if (urlPath.startsWith('/fonts/')) {
         const fname = path.basename(urlPath);
-        const cand = path.join(FONT_DIR, fname);
-        if (cand.startsWith(FONT_DIR) && fs.existsSync(cand)) {
-          filePath = cand;
-          contentType = 'font/ttf';
+        const candAssets = path.join(ASSETS_FONT_DIR, fname);
+        const candLegacy = path.join(LEGACY_FONT_DIR, fname);
+        if (candAssets.startsWith(ASSETS_FONT_DIR) && fs.existsSync(candAssets)) {
+          filePath = candAssets;
+          contentType = fname.endsWith('.woff2') ? 'font/woff2' : 'font/ttf';
+        } else if (candLegacy.startsWith(LEGACY_FONT_DIR) && fs.existsSync(candLegacy)) {
+          filePath = candLegacy;
+          contentType = fname.endsWith('.woff2') ? 'font/woff2' : 'font/ttf';
         }
       } else if (urlPath === '/vendor/gsap.min.js' && fs.existsSync(GSAP_PATH)) {
         filePath = GSAP_PATH;
@@ -182,29 +187,340 @@ function startLocalAssetServer() {
 }
 
 function buildFontCss(baseUrl) {
-  const mappings = [
-    ['Cormorant Garamond', 'CormorantGaramond-Variable.ttf', 'normal'],
-    ['EB Garamond', 'CormorantGaramond-Variable.ttf', 'normal'],
+  const rules = [];
+  const coveredFamilies = new Set();
+  const manifestPath = path.join(ASSETS_FONT_DIR, 'font_manifest.json');
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      for (const face of (manifest.faces || [])) {
+        const srcs = [];
+        if (face.woff2_file && fs.existsSync(path.join(ASSETS_FONT_DIR, face.woff2_file))) {
+          srcs.push(`url('${baseUrl}/fonts/${face.woff2_file}') format('woff2')`);
+        }
+        if (face.ttf_file && fs.existsSync(path.join(ASSETS_FONT_DIR, face.ttf_file))) {
+          srcs.push(`url('${baseUrl}/fonts/${face.ttf_file}') format('truetype')`);
+        }
+        if (srcs.length) {
+          coveredFamilies.add(face.family);
+          rules.push(
+            `@font-face { font-family: '${face.family}'; font-style: ${face.style || 'normal'}; font-weight: ${face.weight || 400}; font-display: block; src: ${srcs.join(', ')}; }`
+          );
+        }
+      }
+    } catch (e) {
+      console.warn('font_manifest.json read warning:', e.message);
+    }
+  }
+  const legacyMappings = [
     ['Instrument Serif', 'InstrumentSerif-Regular.ttf', 'normal'],
     ['Barlow Condensed', 'BarlowCondensed-ExtraBoldItalic.ttf', 'normal'],
-    ['Bebas Neue', 'BarlowCondensed-ExtraBoldItalic.ttf', 'normal'],
-    ['Archivo Black', 'Syne-Variable.ttf', 'normal'],
     ['Syne', 'Syne-Variable.ttf', 'normal'],
-    ['DM Sans', 'Inter-Variable.ttf', 'normal'],
-    ['Inter', 'Inter-Variable.ttf', 'normal'],
-    ['Courier Prime', 'JetBrainsMono-Variable.ttf', 'normal'],
     ['JetBrains Mono', 'JetBrainsMono-Variable.ttf', 'normal'],
     ['Noto Sans Devanagari', 'NotoSansDevanagari-Variable.ttf', 'normal'],
+    ['Inter', 'Inter-Variable.ttf', 'normal'],
+    ['Cormorant Garamond', 'CormorantGaramond-Variable.ttf', 'normal'],
   ];
-  return mappings
-    .filter(([, file]) => fs.existsSync(path.join(FONT_DIR, file)))
-    .map(([fam, file, style]) =>
-      `@font-face { font-family: '${fam}'; font-style: ${style}; font-weight: 100 900; src: url('${baseUrl}/fonts/${file}') format('truetype'); }`
-    )
-    .join('\n');
+  for (const [fam, file, style] of legacyMappings) {
+    if (!coveredFamilies.has(fam) && fs.existsSync(path.join(LEGACY_FONT_DIR, file))) {
+      rules.push(
+        `@font-face { font-family: '${fam}'; font-style: ${style}; font-weight: 100 900; font-display: block; src: url('${baseUrl}/fonts/${file}') format('truetype'); }`
+      );
+    }
+  }
+  return rules.join('\n');
+}
+
+function _srgbLuma(hexColor) {
+  const raw = String(hexColor || '').trim().replace(/^#/, '');
+  const full = raw.length === 3 ? raw.split('').map(c => c + c).join('') : raw;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return 0.5;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+}
+
+function _wcagContrast(hexA, hexB) {
+  const rel = (h) => {
+    const raw = String(h || '#141312').trim().replace(/^#/, '');
+    const full = raw.length === 3 ? raw.split('').map(c => c + c).join('') : raw;
+    if (!/^[0-9a-fA-F]{6}$/.test(full)) return 0.05;
+    const ch = [0, 2, 4].map(i => {
+      const s = parseInt(full.slice(i, i + 2), 16) / 255.0;
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  };
+  const la = rel(hexA), lb = rel(hexB);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/**
+ * 10-Rule Anti-AI-Slop Linter (enforced before rendering).
+ */
+function lintScene(sceneSpec, designTokens = null, { mutate = true } = {}) {
+  const spec = mutate ? sceneSpec : JSON.parse(JSON.stringify(sceneSpec || {}));
+  spec.design_system = spec.design_system || {};
+  const tok = designTokens || spec.design_system.tokens || {};
+  if (mutate) spec.design_system.tokens = tok;
+  const pal = spec.design_system.palette || {};
+  const archPal = tok.palette || {};
+  const darkLifted = (_srgbLuma(tok.surface_dark || archPal.matteBlack) >= 0.04)
+    ? (tok.surface_dark || archPal.matteBlack || '#141312') : '#141312';
+  const lightLifted = (_srgbLuma(tok.surface_light || archPal.warmPaperWhite || archPal.warmParchment) <= 0.96)
+    ? (tok.surface_light || archPal.warmPaperWhite || archPal.warmParchment || '#F4F0EA') : '#F4F0EA';
+
+  const violations = [];
+  const clamped = [];
+  const rec = (rule, layerId, detail, severity = 'clamped') => {
+    const entry = { rule, layerId, severity, detail };
+    clamped.push(entry);
+    if (severity === 'rejected') violations.push(entry);
+  };
+  const layers = spec.motion_graphics?.layers || spec.layers || [];
+
+  // Rule 1 (no-slop-fx): Ban text-shadow blur glow, neon halos, metallic gradients, 3D bevels, sparkles, crests
+  for (const k of ['textShadow', 'text_shadow', 'textGlow', 'neonHalo', 'metallicGradient', 'bevel3d']) {
+    if (tok[k]) {
+      delete tok[k];
+      rec('no-slop-fx', 'design_tokens', `Stripped slop effect '${k}'.`);
+    }
+  }
+  if (tok.shadow && tok.shadow !== 'none') {
+    tok.shadow = 'none';
+    rec('no-slop-fx', 'design_tokens', 'Stripped CSS box-shadow glow.');
+  }
+  for (const lyr of layers) {
+    const c = (lyr.content = lyr.content || {});
+    const lid = String(lyr.id || lyr.type || 'layer');
+    for (const k of ['textShadow', 'text_shadow', 'textGlow', 'neonHalo', 'metallicGradient', 'bevel3d', 'sparkles', 'lensFlare', 'filigree']) {
+      if (c[k]) {
+        delete c[k];
+        rec('no-slop-fx', lid, `Stripped slop fx '${k}'.`);
+      }
+    }
+    if (c.show_rings) {
+      c.show_rings = false;
+      rec('no-slop-fx', lid, 'Disabled ornamental diamond/rings on end card.');
+    }
+    if (lyr.type === 'end_card' && c.monogram) {
+      delete c.monogram;
+      rec('max-frame-density', lid, 'Removed diamond crest monogram from end card.');
+    }
+  }
+
+  // Rule 2 (no-web-ui-chrome): Ban borderRadius > 2px, backdrop-filter, floating corner tags, stray dots
+  if ((tok.radius_px ?? 0) > 2) {
+    tok.radius_px = 0;
+    rec('no-web-ui-chrome', 'design_tokens', 'Clamped radius_px > 2px to 0px.');
+  }
+  for (const lyr of layers) {
+    const c = (lyr.content = lyr.content || {});
+    const lid = String(lyr.id || lyr.type || 'layer');
+    if (Number(c.borderRadius ?? c.radius_px ?? 0) > 2) {
+      c.borderRadius = 0;
+      c.radius_px = 0;
+      rec('no-web-ui-chrome', lid, 'Clamped borderRadius > 2px to 0px.');
+    }
+    if (c.backdropFilter || c.backdrop_filter) {
+      delete c.backdropFilter;
+      delete c.backdrop_filter;
+      rec('no-web-ui-chrome', lid, 'Stripped frosted backdrop-filter pill.');
+    }
+    if (c.showDot) {
+      c.showDot = false;
+      rec('no-web-ui-chrome', lid, 'Stripped decorative status dot.');
+    }
+    if (lyr.type === 'chapter_badge') {
+      const cs = String(c.containerStyle || tok.inShotChapter?.containerStyle || 'none');
+      if (cs !== 'none' && cs !== 'hairline_rule') {
+        c.containerStyle = 'none';
+        rec('no-web-ui-chrome', lid, `Replaced '${cs}' badge container with bare editorial text.`);
+      }
+    }
+  }
+
+  // Rule 3 (no-clipped-bw): Ban pure #000000 (luma < 0.04) and #FFFFFF (luma > 0.96)
+  for (const [sname, store] of [['design_tokens', tok], ['palette', pal]]) {
+    for (const ck of ['primary', 'surface', 'surface_dark', 'surface_light', 'ink', 'matteBlack', 'warmPaperWhite', 'warmParchment']) {
+      const val = store[ck];
+      if (typeof val === 'string' && val.startsWith('#')) {
+        const luma = _srgbLuma(val);
+        if (luma < 0.04 || luma > 0.96) {
+          const fixed = luma < 0.04 ? darkLifted : lightLifted;
+          store[ck] = fixed;
+          rec('no-clipped-bw', sname, `Clamped clipped color ${ck}=${val} -> ${fixed}.`);
+        }
+      }
+    }
+  }
+  for (const lyr of layers) {
+    const lc = lyr.content?.local_contrast;
+    if (lc && typeof lc === 'object') {
+      for (const ck of ['ink', 'scrim', 'accent']) {
+        const val = lc[ck];
+        if (typeof val === 'string' && val.startsWith('#')) {
+          const luma = _srgbLuma(val);
+          if (luma < 0.04 || luma > 0.96) {
+            const fixed = luma < 0.04 ? darkLifted : lightLifted;
+            lc[ck] = fixed;
+            rec('no-clipped-bw', String(lyr.id), `Clamped local_contrast.${ck}=${val} -> ${fixed}.`);
+          }
+        }
+      }
+    }
+  }
+
+  // Rule 4 (no-muddy-radials): Ban CSS radial-gradient() on end cards & intertitles
+  for (const lyr of layers) {
+    const c = lyr.content || {};
+    const lid = String(lyr.id || lyr.type || 'layer');
+    for (const bk of ['background', 'bg', 'scrim']) {
+      if (typeof c[bk] === 'string' && /radial-gradient\(/i.test(c[bk])) {
+        c[bk] = darkLifted;
+        rec('no-muddy-radials', lid, `Replaced radial-gradient() in '${bk}' with flat matte plate.`);
+      }
+    }
+  }
+  if (typeof tok.background === 'string' && /radial-gradient\(/i.test(tok.background)) {
+    tok.background = darkLifted;
+    rec('no-muddy-radials', 'design_tokens', 'Stripped radial-gradient() background.');
+  }
+
+  // Rule 5 (safe-margins): Enforce >= 6.5% X (125px) and >= 7.5% Y (81px)
+  const sm = tok.safeMargins || {};
+  const minX = Math.max(0.065, Number(sm.marginXPct ?? 6.5) / 100.0);
+  const minY = Math.max(0.075, Number(sm.marginYPct ?? 7.5) / 100.0);
+  for (const lyr of layers) {
+    const c = lyr.content || {};
+    const box = c.editorial_box;
+    if (Array.isArray(box) && box.length === 4 && lyr.type !== 'end_card' && lyr.type !== 'monumental_behind') {
+      const [x1, y1, x2, y2] = box.map(Number);
+      const nx1 = Math.max(minX, x1);
+      const ny1 = Math.max(minY, y1);
+      let nx2 = Math.min(1.0 - minX, x2);
+      let ny2 = Math.min(1.0 - minY, y2);
+      if (nx2 <= nx1 + 0.05) nx2 = Math.min(1.0 - minX, nx1 + 0.22);
+      if (ny2 <= ny1 + 0.04) ny2 = Math.min(1.0 - minY, ny1 + 0.12);
+      if (nx1 !== x1 || ny1 !== y1 || nx2 !== x2 || ny2 !== y2) {
+        c.editorial_box = [Number(nx1.toFixed(4)), Number(ny1.toFixed(4)), Number(nx2.toFixed(4)), Number(ny2.toFixed(4))];
+        rec('safe-margins', String(lyr.id || lyr.type), `Clamped editorial_box inside safe margins (${minX.toFixed(3)}, ${minY.toFixed(3)}).`);
+      }
+    }
+  }
+
+  // Rule 6 (max-frame-density): Max 2 font families per project, >= 70% negative space, max 3 elements on end card
+  const typo = spec.design_system.typography || {};
+  const fams = [...new Set([
+    typo.display_font || tok.display_font,
+    typo.body_font || tok.body_font,
+    typo.mono_font || tok.mono_font,
+  ].filter(Boolean))];
+  if (fams.length > 2) {
+    const keep = fams.slice(0, 2);
+    if (tok.mono_font && !keep.includes(tok.mono_font)) tok.mono_font = keep[1];
+    if (typo.mono_font && !keep.includes(typo.mono_font)) typo.mono_font = keep[1];
+    rec('max-frame-density', 'design_tokens', `Clamped font families ${fams.join(',')} -> max 2 (${keep.join(',')}).`);
+  }
+  if (Number(sm.minNegativeSpacePct ?? 72) < 70) {
+    sm.minNegativeSpacePct = 70;
+    rec('max-frame-density', 'safeMargins', 'Clamped minNegativeSpacePct to >= 70%.');
+  }
+
+  // Rule 7 (wcag-legibility): >= 4.5:1 sublines/chapters, >= 3.0:1 display >= 48px
+  for (const lyr of layers) {
+    const lc = lyr.content?.local_contrast;
+    if (lc && lc.ink) {
+      const minRatio = (lyr.type === 'kinetic_title' && !lyr.content?.subtitle) ? 3.0 : 4.5;
+      const bg = lc.scrim || darkLifted;
+      const ratio = _wcagContrast(lc.ink, bg);
+      if (ratio < minRatio) {
+        lc.ink = _wcagContrast(lightLifted, bg) >= _wcagContrast(darkLifted, bg) ? lightLifted : darkLifted;
+        lc.ratio = Number(_wcagContrast(lc.ink, bg).toFixed(4));
+        rec('wcag-legibility', String(lyr.id), `Adjusted ink contrast to ${lc.ratio}:1 (>= ${minRatio}:1).`);
+      }
+    }
+  }
+
+  // Rule 8 (no-canva-bounce): Ban overshoot bezier (y2>1 or y1<0), elastic/bounce, 3D flips, zoom>1.05, translate>32px, clamp 650-2000ms
+  const motion = (tok.motion = tok.motion || {});
+  const easeStr = String(tok.easing || motion.easing || '');
+  const bez = easeStr.match(/cubic-bezier\(\s*([-.\d]+)\s*,\s*([-.\d]+)\s*,\s*([-.\d]+)\s*,\s*([-.\d]+)\s*\)/);
+  if (bez) {
+    const y1 = Number(bez[2]), y2 = Number(bez[4]);
+    if (y1 < 0 || y2 > 1.0) {
+      tok.easing = 'cubic-bezier(0.16, 1.0, 0.3, 1.0)';
+      motion.easing = tok.easing;
+      rec('no-canva-bounce', 'motion', `Clamped overshoot bezier (${y1}, ${y2}) -> ${tok.easing}.`);
+    }
+  } else if (/bounce|elastic|back|overshoot/i.test(easeStr)) {
+    tok.easing = 'cubic-bezier(0.16, 1.0, 0.3, 1.0)';
+    motion.easing = tok.easing;
+    rec('no-canva-bounce', 'motion', `Replaced banned preset '${easeStr}'.`);
+  }
+  const durMs = Number(motion.durationMs ?? 1400);
+  if (durMs < 650 || durMs > 2000) {
+    motion.durationMs = Math.max(650, Math.min(2000, durMs));
+    rec('no-canva-bounce', 'motion', `Clamped motion.durationMs ${durMs} -> ${motion.durationMs}.`);
+  }
+  if (motion.inShot && Number(motion.inShot.risePx ?? 0) > 32) {
+    motion.inShot.risePx = 32;
+    rec('no-canva-bounce', 'motion.inShot', 'Clamped risePx > 32px to 32px.');
+  }
+  if (motion.inShot && Number(motion.inShot.scaleFrom ?? 1.0) > 1.05) {
+    motion.inShot.scaleFrom = 1.05;
+    rec('no-canva-bounce', 'motion.inShot', 'Clamped scaleFrom > 1.05x to 1.05x.');
+  }
+  if (motion.endCard && Number(motion.endCard.scaleFrom ?? 1.0) > 1.05) {
+    motion.endCard.scaleFrom = 1.05;
+    rec('no-canva-bounce', 'motion.endCard', 'Clamped endCard scaleFrom > 1.05x to 1.05x.');
+  }
+  for (const lyr of layers) {
+    if (lyr.content?.rotateX || lyr.content?.rotateY) {
+      delete lyr.content.rotateX;
+      delete lyr.content.rotateY;
+      rec('no-canva-bounce', String(lyr.id), 'Removed banned 3D flip rotation.');
+    }
+  }
+
+  // Rule 9 (hierarchy-ratio): brandMark / subline >= 3.0 and uppercase <= 24px tracking >= 0.08em
+  const bm = tok.brandMark || {};
+  const sl = tok.subline || {};
+  const bmPx = Number(bm.fontSizePx ?? 68);
+  const slPx = Number(sl.fontSizePx ?? 17);
+  if (slPx > 0 && bmPx / slPx < 3.0) {
+    sl.fontSizePx = Math.max(14, Math.floor(bmPx / 3.0));
+    sl.scaleRatio = Number((bmPx / sl.fontSizePx).toFixed(2));
+    rec('hierarchy-ratio', 'subline', `Clamped subline fontSizePx so ratio >= 3.0x (${sl.scaleRatio}x).`);
+  }
+  for (const secName of ['subline', 'inShotChapter']) {
+    const sec = tok[secName];
+    if (sec && String(sec.textTransform || '').toLowerCase() === 'uppercase' && Number(sec.fontSizePx ?? 18) <= 24) {
+      if (Number(sec.letterSpacingEm ?? 0) < 0.08) {
+        sec.letterSpacingEm = 0.08;
+        rec('hierarchy-ratio', secName, 'Clamped uppercase small-text tracking to >= 0.08em.');
+      }
+    }
+  }
+
+  // Rule 10 (filmic-finish-guard): Ensure post-composite noise + gradfun filtergraph
+  if (tok.ffmpegFiltergraph && (!tok.ffmpegFiltergraph.includes('noise=') || !tok.ffmpegFiltergraph.includes('gradfun='))) {
+    if (!tok.ffmpegFiltergraph.includes('noise=')) tok.ffmpegFiltergraph += ',noise=c0s=3:c1s=1:c2s=1:allf=t+u';
+    if (!tok.ffmpegFiltergraph.includes('gradfun=')) tok.ffmpegFiltergraph += ',gradfun=strength=1.0:radius=16';
+    rec('filmic-finish-guard', 'design_tokens', 'Appended post-composite noise + gradfun filtergraph.');
+  }
+
+  return {
+    passed: violations.length === 0,
+    rulesChecked: 10,
+    violations,
+    clamped,
+  };
 }
 
 function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
+  lintScene(comp, comp.design_system?.tokens, { mutate: true });
   const { meta, design_system, motion_graphics } = comp;
   const token = design_system.tokens || {};
   const pal = { ...design_system.palette, primary: token.primary || design_system.palette.primary,
@@ -214,6 +530,19 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   const mat = design_system.materials || {};
   const layers = (motion_graphics?.layers || []).filter(l => l.z_layer === targetZLayer);
   const isPortrait = meta.height > meta.width;
+  const sx = meta.width / 1920.0;
+  const sy = meta.height / 1080.0;
+  const sMin = Math.min(sx, sy);
+  const bm = token.brandMark || {};
+  const sl = token.subline || {};
+  const ch = token.inShotChapter || {};
+  const ec = token.endCard || {};
+  const sm = token.safeMargins || {};
+  const archPal = token.palette || {};
+  const matteDark = token.surface_dark || archPal.matteBlack || '#141312';
+  const paperLight = token.surface_light || archPal.warmPaperWhite || archPal.warmParchment || '#F4F0EA';
+  const ecBg = ec.plateMode === 'footage_hold' ? 'transparent' : matteDark;
+  const ecIsLeftCol2 = ec.alignment === 'left-col-2';
   const fontCss = buildFontCss(baseUrl);
 
   return `<!DOCTYPE html>
@@ -223,11 +552,11 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
 <style>
   ${fontCss}
   :root {
-    --surface-dark: ${token.surface_dark || '#111318'};
-    --surface-light: ${token.surface_light || '#f7f2ea'};
-    --radius: ${token.radius_px ?? 16}px;
+    --surface-dark: ${matteDark};
+    --surface-light: ${paperLight};
+    --radius: ${Math.min(2, token.radius_px ?? 0)}px;
     --stroke: ${token.stroke_px ?? 1}px;
-    --shadow: ${token.shadow || '0 14px 36px #0007'};
+    --shadow: none;
     --grid: ${token.grid_px ?? 8}px;
   }
   * { font-variant-numeric: ${token.numeric_variant || 'tabular-nums'}; box-sizing: border-box; margin: 0; padding: 0; }
@@ -237,7 +566,7 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
     overflow: hidden;
     background: transparent !important;
     font-family: '${typo.body_font}', '${scriptFallback}', sans-serif;
-    color: ${pal.ink || "var(--surface-light)"};
+    color: ${pal.ink || paperLight};
     -webkit-font-smoothing: antialiased;
   }
   #webgl-bg {
@@ -251,96 +580,123 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   }
   .layer { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
 
-  /* Editorial Kinetic Typography */
+  /* Editorial Kinetic Typography (10-Rule Anti-AI-Slop Compliant) */
   .kinetic-hero {
     display: flex; flex-direction: column; justify-content: center;
-    padding: 0 ${isPortrait ? 56 : 110}px;
+    padding: ${Math.round((sm.marginYPx ?? 86) * sy)}px ${Math.round((sm.marginXPx ?? 144) * sx)}px;
   }
-  .kinetic-hero.align-center { align-items: center; text-align: center; background: radial-gradient(circle at 50% 50%, rgba(6,5,5,0.48) 0%, rgba(6,5,5,0.0) 68%); }
-  .kinetic-hero.align-left { align-items: flex-start; text-align: left; background: linear-gradient(90deg, rgba(6,5,5,0.74) 0%, rgba(6,5,5,0.36) 45%, rgba(6,5,5,0.0) 76%); }
-  .kinetic-hero.align-right { align-items: flex-end; text-align: right; background: linear-gradient(270deg, rgba(6,5,5,0.74) 0%, rgba(6,5,5,0.36) 45%, rgba(6,5,5,0.0) 76%); }
+  .kinetic-hero.align-center { align-items: center; text-align: center; background: linear-gradient(0deg, rgba(20,19,18,0.38) 0%, rgba(20,19,18,0.16) 50%, rgba(20,19,18,0.0) 100%); }
+  .kinetic-hero.align-left { align-items: flex-start; text-align: left; background: linear-gradient(90deg, rgba(20,19,18,0.44) 0%, rgba(20,19,18,0.18) 45%, rgba(20,19,18,0.0) 72%); }
+  .kinetic-hero.align-right { align-items: flex-end; text-align: right; background: linear-gradient(270deg, rgba(20,19,18,0.44) 0%, rgba(20,19,18,0.18) 45%, rgba(20,19,18,0.0) 72%); }
   .eyebrow {
-    font-family: '${typo.mono_font || 'JetBrains Mono'}', '${scriptFallback}', monospace;
-    font-size: ${isPortrait ? 15 : 18}px; letter-spacing: 0.34em; text-transform: uppercase;
-    color: ${pal.accent}; margin-bottom: 18px;
-    display: flex; align-items: center; gap: 16px;
-    text-shadow: 0 2px 10px rgba(0,0,0,0.82);
+    font-family: '${sl.fontFamily || typo.mono_font || 'Space Mono'}', '${scriptFallback}', monospace;
+    font-size: ${Math.round((sl.fontSizePx || 17) * sMin)}px; font-weight: ${sl.fontWeight || 400};
+    letter-spacing: ${Math.max(0.08, sl.letterSpacingEm ?? 0.12)}em; text-transform: uppercase;
+    color: ${pal.accent}; margin-bottom: 16px;
+    display: flex; align-items: center; gap: 14px;
   }
   .eyebrow-rule {
-    display: inline-block; height: 1.5px; width: 56px; background: ${pal.accent};
+    display: inline-block; height: 1px; width: 48px; background: ${pal.accent};
   }
-  .mask-line { overflow: hidden; display: block; padding-bottom: 6px; }
+  .mask-line { overflow: hidden; display: block; padding-bottom: 4px; }
   .display-word {
     display: inline-block;
-    font-family: '${typo.display_font}', '${scriptFallback}', serif;
-    font-weight: 700;
-    line-height: 0.96;
-    letter-spacing: ${typo.display_tracking_em ?? 0.04}em;
-    text-shadow: 0 4px 16px rgba(0,0,0,0.72), 0 14px 42px rgba(0,0,0,0.58);
+    font-family: '${bm.fontFamily || typo.display_font}', '${scriptFallback}', serif;
+    font-weight: ${bm.fontWeight || 500};
+    line-height: ${bm.lineHeight || 1.05};
+    letter-spacing: ${bm.letterSpacingEm ?? (typo.display_tracking_em ?? 0.02)}em;
+    text-transform: ${bm.textTransform || 'none'};
   }
   .sub-copy {
-    margin-top: 22px; font-size: ${isPortrait ? 20 : 24}px; font-weight: 400; letter-spacing: 0.05em;
-    color: rgba(248, 244, 236, 0.94); max-width: 720px; line-height: 1.45;
-    text-shadow: 0 2px 12px rgba(0,0,0,0.82);
+    margin-top: 18px;
+    font-family: '${sl.fontFamily || typo.body_font}', '${scriptFallback}', monospace;
+    font-size: ${Math.round((sl.fontSizePx || 18) * sMin)}px;
+    font-weight: ${sl.fontWeight || 400};
+    letter-spacing: ${sl.letterSpacingEm ?? 0.10}em;
+    text-transform: ${sl.textTransform || 'none'};
+    color: ${paperLight}; max-width: 720px; line-height: 1.45;
   }
 
-  /* Glassmorphic Specification / Insight Card */
+  /* Bare Editorial Containers (No Web UI Pill Chrome) */
   .editorial-box {
     position: absolute; inset: auto; display: flex; flex-direction: column;
     justify-content: center; align-items: stretch; overflow: hidden;
-    border-radius: var(--radius); padding: calc(2 * var(--grid));
+    border-radius: 0px; padding: calc(1.5 * var(--grid));
     overflow-wrap: anywhere;
   }
-  .editorial-box.glass-card, .editorial-box.caption-dock, .editorial-box.end-card, .editorial-box.chapter-box {
-    border: var(--stroke) solid color-mix(in srgb, currentColor 24%, transparent);
-    box-shadow: var(--shadow); transform: none;
+  .editorial-box.glass-card, .editorial-box.caption-dock {
+    border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+    box-shadow: none; transform: none;
     background-color: var(--surface-dark);
   }
+  .editorial-box.chapter-box {
+    border: none; box-shadow: none; transform: none;
+    background: transparent !important; padding: 0;
+  }
   .editorial-box .cap-word { font-size: clamp(18px, 3vw, 38px); }
-  .editorial-box.caption-dock, .editorial-box.chapter-box { flex-direction: row; align-items: center; flex-wrap: wrap; align-content: center; }
+  .editorial-box.caption-dock, .editorial-box.chapter-box { flex-direction: row; align-items: center; flex-wrap: nowrap; align-content: center; }
   .editorial-box.end-card, .editorial-box.monumental-wrap { align-items: center; }
   .editorial-box.monumental-wrap { text-align: center !important; }
   .editorial-box svg text { fill: currentColor; }
-  .editorial-box .end-monogram { width: 0.65em; height: 0.65em; font-size: 56px; margin-bottom: var(--grid); border-color: var(--local-accent); }
-  .editorial-box .end-monogram span { font-size: 0.35em; }
-  .editorial-box .end-rule { background: linear-gradient(90deg, transparent, var(--local-accent), transparent); margin: var(--grid) 0; max-width: 80%; }
-  .editorial-box .end-brand { font-size: clamp(20px, 6vw, 88px); line-height: 1.08; letter-spacing: 0.12em; }
-  .editorial-box .end-tag { font-size: clamp(14px, 1.8vw, 18px); }
   .editorial-box .glass-metric { font-size: clamp(26px, 6vw, 66px); }
   .editorial-box .display-word { max-width: 100%; }
-  .editorial-box .glass-kicker, .editorial-box .eyebrow, .editorial-box .cap-word.active, .editorial-box .end-monogram span {
+  .editorial-box .glass-kicker, .editorial-box .eyebrow, .editorial-box .cap-word.active {
     color: var(--local-accent) !important;
   }
-  .editorial-box :is(span,div):not(.glass-kicker,.eyebrow,.cap-word.active,.end-monogram span) { color: inherit; text-shadow: none; }
+  .editorial-box :is(span,div):not(.glass-kicker,.eyebrow,.cap-word.active) { color: inherit; text-shadow: none; }
   .editorial-box .cap-word.emphasis { border-color: var(--local-accent); }
   .editorial-box .display-word.is-accent { color: var(--local-accent) !important; }
   .editorial-box .eyebrow-rule { background: var(--local-accent); }
   .glass-card {
     position: absolute;
-    background: linear-gradient(135deg, rgba(10,11,15,0.86), rgba(22,20,24,0.76));
-    border: 1px solid rgba(255, 224, 178, 0.24);
-    box-shadow: 0 24px 64px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.16);
-    border-radius: 16px;
-    padding: 26px 32px;
-    color: ${pal.ink};
+    background: ${matteDark};
+    border: 1px solid color-mix(in srgb, ${paperLight} 20%, transparent);
+    box-shadow: none;
+    border-radius: 0px;
+    padding: 24px 28px;
+    color: ${paperLight};
   }
   .glass-kicker {
-    font-family: '${typo.mono_font || 'JetBrains Mono'}', '${scriptFallback}', monospace;
-    font-size: 14px; letter-spacing: 0.28em; text-transform: uppercase;
-    color: ${pal.accent}; margin-bottom: 10px; font-weight: 600;
+    font-family: '${typo.mono_font || 'Space Mono'}', '${scriptFallback}', monospace;
+    font-size: 14px; letter-spacing: 0.16em; text-transform: uppercase;
+    color: ${pal.accent}; margin-bottom: 10px; font-weight: 400;
   }
   .glass-metric {
     font-family: '${typo.display_font}', '${scriptFallback}', serif;
-    font-size: 66px; font-weight: 700; line-height: 1.0; color: ${pal.ink};
+    font-size: 64px; font-weight: 500; line-height: 1.0; color: ${paperLight};
   }
   .glass-desc {
-    margin-top: 8px; font-size: 18px; color: rgba(245,240,232,0.88); letter-spacing: 0.02em; line-height: 1.38;
+    margin-top: 8px; font-size: 18px; color: ${paperLight}; letter-spacing: 0.02em; line-height: 1.38;
   }
   .bar-track {
-    margin-top: 16px; height: 4px; width: 100%; background: rgba(255,255,255,0.12); border-radius: 2px; overflow: hidden;
+    margin-top: 16px; height: 2px; width: 100%; background: rgba(244,240,234,0.18); border-radius: 0px; overflow: hidden;
   }
   .bar-fill {
-    height: 100%; background: linear-gradient(90deg, ${pal.accent}, #fff2d6); width: 0%;
+    height: 100%; background: ${pal.accent}; width: 0%;
+  }
+
+  /* In-Shot Chapter Marker (Bare Editorial Type + Optional 1px Swiss Hairline + Bottom Scrim) */
+  .chapter-scrim {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 34%; pointer-events: none;
+    background: ${ch.scrim || 'linear-gradient(0deg, rgba(20,19,18,0.36) 0%, rgba(20,19,18,0.0) 28%)'};
+  }
+  .chapter-editorial {
+    position: absolute; display: inline-flex; flex-direction: column; gap: 8px;
+    white-space: nowrap; pointer-events: none;
+  }
+  .chapter-text-row {
+    display: inline-flex; align-items: baseline; gap: 12px;
+    font-family: '${ch.fontFamily || typo.mono_font || 'Space Mono'}', '${scriptFallback}', monospace;
+    font-size: ${Math.round((ch.fontSizePx || 18) * sMin)}px;
+    font-weight: ${ch.fontWeight || 400};
+    letter-spacing: ${Math.max(ch.fontSizePx <= 24 ? 0.08 : -0.02, ch.letterSpacingEm ?? 0.10)}em;
+    text-transform: ${ch.textTransform || 'uppercase'};
+    color: ${paperLight};
+    line-height: 1.15;
+  }
+  .chapter-hairline {
+    height: 1px; width: 100%; transform-origin: left center;
+    background: ${ch.hairlineRuleColor || 'rgba(244,240,234,0.45)'};
   }
 
   /* Behind-Subject Monumental Architectural Typography */
@@ -350,22 +706,20 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   }
   .monumental-text {
     font-family: '${typo.display_font}', '${scriptFallback}', sans-serif;
-    font-size: 270px; font-weight: 900; letter-spacing: 0.08em; line-height: 0.88;
+    font-size: 270px; font-weight: 800; letter-spacing: 0.08em; line-height: 0.88;
     text-transform: uppercase;
-    color: rgba(248, 245, 238, 0.92);
-    text-shadow: 0 28px 70px rgba(0,0,0,0.58);
+    color: ${paperLight};
   }
   .monumental-sub {
     font-family: '${typo.mono_font || typo.body_font}', '${scriptFallback}', monospace;
-    font-size: 22px; font-weight: 700; letter-spacing: 0.36em;
+    font-size: 22px; font-weight: 500; letter-spacing: 0.24em;
     color: ${pal.accent}; margin-top: 18px; text-transform: uppercase;
-    text-shadow: 0 6px 20px rgba(0,0,0,0.75);
   }
 
   .ground-plane {
     width: 100%; height: 100%; position: relative;
-    border-top: 3px solid ${pal.accent};
-    border-bottom: 3px solid ${pal.accent};
+    border-top: 2px solid ${pal.accent};
+    border-bottom: 2px solid ${pal.accent};
   }
 
   /* Broadcast Animated Captions */
@@ -373,47 +727,45 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
     position: absolute; left: 50%; transform: translateX(-50%);
     width: fit-content; height: fit-content;
     max-width: ${isPortrait ? 880 : 1120}px; text-align: center;
-    padding: 12px 26px; border-radius: 14px;
-    background: linear-gradient(180deg, rgba(12,14,18,0.84), rgba(10,12,15,0.92));
-    border: 1px solid rgba(255,255,255,0.16);
-    box-shadow: 0 14px 36px rgba(0,0,0,0.44);
+    padding: 10px 22px; border-radius: 0px;
+    background: rgba(20, 19, 18, 0.84);
+    border: 1px solid rgba(244, 240, 234, 0.16);
   }
   .cap-word {
     display: inline-block; margin: 0 9px;
     font-family: '${typo.body_font}', '${scriptFallback}', sans-serif;
-    font-size: ${isPortrait ? 34 : 40}px; font-weight: 600; letter-spacing: 0.01em;
-    color: rgba(240, 242, 246, 0.56);
+    font-size: ${isPortrait ? 34 : 40}px; font-weight: 500; letter-spacing: 0.01em;
+    color: rgba(244, 240, 234, 0.62);
   }
-  .cap-word.spoken { color: rgba(248, 249, 252, 0.96); }
+  .cap-word.spoken { color: ${paperLight}; }
   .cap-word.active {
     color: ${pal.accent};
-    transform: translateY(-3px) scale(1.06);
-    text-shadow: 0 4px 20px rgba(232, 168, 72, 0.45);
+    transform: translateY(-2px) scale(1.03);
   }
   .cap-word.emphasis {
-    font-weight: 800;
-    color: #ffffff;
-    border-bottom: 3px solid ${pal.accent};
+    font-weight: 700;
+    color: ${paperLight};
+    border-bottom: 2px solid ${pal.accent};
   }
 
   .lower-third {
-    position: absolute; left: 92px; bottom: 185px;
-    display: flex; align-items: stretch; gap: 18px;
-    background: rgba(10,12,16,0.72); padding: 14px 24px 14px 16px; border-radius: 10px;
-    border: 1px solid rgba(255,255,255,0.10);
+    position: absolute; left: ${Math.round((sm.marginXPx ?? 144) * sx)}px; bottom: ${Math.round((sm.marginYPx ?? 97) * sy + 36)}px;
+    display: flex; align-items: stretch; gap: 16px;
+    background: rgba(20, 19, 18, 0.82); padding: 12px 20px 12px 14px; border-radius: 0px;
+    border: 1px solid rgba(244, 240, 234, 0.12);
   }
-  .lt-bar { width: 4px; background: ${pal.accent}; border-radius: 2px; }
+  .lt-bar { width: 2px; background: ${pal.accent}; }
   .lt-name {
-    font-family: '${typo.display_font}', '${scriptFallback}', serif; font-size: 36px; font-weight: 700;
-    letter-spacing: 0.04em; color: #ffffff; text-shadow: 0 4px 18px rgba(0,0,0,0.6);
+    font-family: '${typo.display_font}', '${scriptFallback}', serif; font-size: 34px; font-weight: 500;
+    letter-spacing: 0.04em; color: ${paperLight};
   }
   .lt-role {
-    font-size: 15px; letter-spacing: 0.22em; text-transform: uppercase;
-    color: ${pal.accent}; margin-top: 4px; font-weight: 600;
+    font-size: 15px; letter-spacing: 0.16em; text-transform: uppercase;
+    color: ${pal.accent}; margin-top: 4px; font-weight: 400;
   }
 
   .letterbox-top, .letterbox-bot {
-    position: absolute; left: 0; right: 0; background: #050506; z-index: 999;
+    position: absolute; left: 0; right: 0; background: ${matteDark}; z-index: 999;
   }
   .letterbox-top { top: 0; }
   .letterbox-bot { bottom: 0; }
@@ -421,31 +773,36 @@ function buildHtml(comp, targetZLayer, trackingData, baseUrl) {
   .end-card {
     position: absolute; inset: 0;
     width: 100%; height: 100%; opacity: 1;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: radial-gradient(circle at 50% 44%, ${pal.surface || pal.primary || '#161922'} 0%, #07080c 100%);
-  }
-  .end-monogram {
-    width: 96px; height: 96px; border: 1.5px solid ${pal.accent};
-    display: flex; align-items: center; justify-content: center;
-    transform: rotate(45deg); margin-bottom: 42px;
-  }
-  .end-monogram span {
-    transform: rotate(-45deg); font-family: '${typo.display_font}', '${scriptFallback}', serif;
-    font-size: 36px; color: ${pal.accent}; font-weight: 700;
+    display: flex; flex-direction: column;
+    background: ${ecBg};
+    ${ecIsLeftCol2
+      ? `align-items: flex-start; justify-content: flex-start; padding-left: ${Math.round((ec.xPx ?? 280) * sx)}px; padding-top: ${Math.round((ec.yPx ?? 490) * sy)}px; padding-right: ${Math.round((sm.marginXPx ?? 144) * sx)}px;`
+      : `align-items: center; justify-content: center; padding: ${Math.round((sm.marginYPx ?? 97) * sy)}px ${Math.round((sm.marginXPx ?? 144) * sx)}px; transform: translateY(${Math.round((ec.offsetY ?? 0) * sy)}px);`}
   }
   .end-brand {
     max-width: 88%; overflow-wrap: normal; text-wrap: balance;
-    font-family: '${typo.display_font}', '${scriptFallback}', serif; font-size: ${isPortrait ? 72 : 114}px; font-weight: 700;
-    letter-spacing: 0.22em; color: ${pal.ink}; text-transform: uppercase; text-align: center;
+    font-family: '${bm.fontFamily || typo.display_font}', '${scriptFallback}', serif;
+    font-size: ${Math.round((bm.fontSizePx || (isPortrait ? 56 : 76)) * sMin)}px;
+    font-weight: ${bm.fontWeight || 500};
+    line-height: ${bm.lineHeight || 1.08};
+    letter-spacing: ${bm.letterSpacingEm ?? 0.12}em;
+    text-transform: ${bm.textTransform || 'uppercase'};
+    color: ${paperLight};
+    text-align: ${ecIsLeftCol2 ? 'left' : 'center'};
   }
   .end-rule {
-    height: 1.5px; background: linear-gradient(90deg, transparent, ${pal.accent}, transparent);
-    margin: 26px 0;
+    height: 1px; background: ${ch.hairlineRuleColor || pal.accent};
+    margin: ${Math.round((ec.gapPx ?? 24) * sy)}px 0;
+    align-self: ${ecIsLeftCol2 ? 'flex-start' : 'center'};
   }
   .end-tag {
-    font-family: '${typo.mono_font || 'JetBrains Mono'}', '${scriptFallback}', monospace;
-    font-size: ${isPortrait ? 15 : 20}px; letter-spacing: 0.32em; text-transform: uppercase;
-    color: rgba(246, 236, 220, 0.82); text-align: center;
+    font-family: '${sl.fontFamily || typo.mono_font || 'Space Mono'}', '${scriptFallback}', monospace;
+    font-size: ${Math.round((sl.fontSizePx || 18) * sMin)}px;
+    font-weight: ${sl.fontWeight || 400};
+    letter-spacing: ${Math.max(sl.fontSizePx <= 24 && (sl.textTransform || 'uppercase') === 'uppercase' ? 0.08 : 0.0, sl.letterSpacingEm ?? 0.14)}em;
+    text-transform: ${sl.textTransform || 'uppercase'};
+    color: ${archPal.mutedInkSecondary || paperLight};
+    text-align: ${ecIsLeftCol2 ? 'left' : 'center'};
   }
 </style>
 </head>
@@ -521,7 +878,26 @@ const MEASURED_EASE = {
   accelExit: _guard(t => Math.pow(t, 2.6)),
   crashOut: _guard(t => Math.pow(t, 3.97)),
 };
-const activeEaseFn = MEASURED_EASE[(COMP.design_system.tokens?.easing || MAT.motion_ease || 'softLand')] || MEASURED_EASE.softLand;
+function _parseCubicBezier(spec) {
+  const m = String(spec || '').match(/cubic-bezier\(\s*([-.\d]+)\s*,\s*([-.\d]+)\s*,\s*([-.\d]+)\s*,\s*([-.\d]+)\s*\)/);
+  if (!m) return null;
+  const x1 = Number(m[1]), y1 = Math.max(0, Math.min(1, Number(m[2])));
+  const x2 = Number(m[3]), y2 = Math.max(0, Math.min(1, Number(m[4])));
+  const sample = (a, b, t) => ((1 - 3 * b + 3 * a) * t + (3 * b - 6 * a)) * t * t + 3 * a * t;
+  const slope = (a, b, t) => 3 * (1 - 3 * b + 3 * a) * t * t + 2 * (3 * b - 6 * a) * t + 3 * a;
+  return _guard((x) => {
+    let u = x;
+    for (let i = 0; i < 6; i++) {
+      const err = sample(x1, x2, u) - x;
+      const d = slope(x1, x2, u);
+      if (Math.abs(err) < 1e-4 || Math.abs(d) < 1e-5) break;
+      u = Math.max(0, Math.min(1, u - err / d));
+    }
+    return sample(y1, y2, u);
+  });
+}
+const _rawEaseSpec = COMP.design_system.tokens?.easing || COMP.design_system.tokens?.motion?.easing || MAT.motion_ease || 'softLand';
+const activeEaseFn = _parseCubicBezier(_rawEaseSpec) || MEASURED_EASE[_rawEaseSpec] || MEASURED_EASE.softLand;
 
 // 1. Native WebGL2 GLSL Volumetric Specular Light Sweep, Dust Motes & Orbital Rings Shader
 let gl = null, glProg = null, uTimeLoc = null, uOpLoc = null, uColLoc = null, uRingsLoc = null, uModeLoc = null;
@@ -728,9 +1104,9 @@ if (threeLayers.length > 0) {
   threeCtx = { renderer, composer, scene, cam, meshes, quarksBatch, quarkSystems, sparkEntries };
 }
 
-// 2c. PixiJS WebGL2 Crisp 2D Accent Layer & Deterministic Mo.js Beat Bursts
+// 2c. PixiJS WebGL2 Crisp 2D Accent Layer & Deterministic Mo.js Beat Bursts (VFX layers only — never on editorial chapter_badge/end_card)
 let pixiApp = null, pixiGraphic = null, pixiFallback = null;
-const pixiLayers = LAYERS.filter(l => l.type === 'chapter_badge' || l.type === 'emphasis_card' || l.type === 'quarks_vfx');
+const pixiLayers = LAYERS.filter(l => l.type === 'quarks_vfx');
 if (pixiLayers.length > 0 && window.PIXI && window.PIXI.Application) {
   try {
     const pc = document.getElementById('pixi-stage');
@@ -763,7 +1139,7 @@ const moBursts = [];
 if (window.mojs) {
   const moParent = document.getElementById('mojs-stage');
   for (const l of LAYERS) {
-    if (l.type === 'chapter_badge' || l.type === 'emphasis_card' || l.type === 'spark_splat') {
+    if (l.type === 'spark_splat') {
       const c = l.content || {};
       const ex = (c.editorial_box ? (c.editorial_box[0] + c.editorial_box[2]) * 0.5 * W : (c.left_px != null ? c.left_px + 60 : W - 140));
       const ey = (c.editorial_box ? c.editorial_box[1] * H + 28 : (c.top_px != null ? c.top_px + 24 : 96));
@@ -941,12 +1317,24 @@ const domLayers = LAYERS.map(layer => {
     el.style.opacity = '0';
     el.innerHTML = \`<div class="caption-dock" style="bottom:\${botPx}px;"></div>\`;
   } else if (layer.type === 'chapter_badge') {
-    const pos = c.align === 'top_left' ? 'left:84px; top:68px;' : 'right:84px; top:68px;';
+    const chTok = TOKEN.inShotChapter || {};
+    const cstyle = String(c.containerStyle || chTok.containerStyle || 'none');
+    const defX = Math.round((chTok.xPx ?? (c.align === 'top_left' ? 144 : 154)) * ${sx});
+    const defY = Math.round((chTok.yPx ?? 955) * ${sy});
+    const isBottomCenter = chTok.anchor === 'bottom-center';
+    const posCss = isBottomCenter
+      ? \`left:50%; top:\${defY}px; transform:translateX(-50%);\`
+      : \`left:\${defX}px; top:\${defY}px;\`;
+    const codeTxt = c.code ? esc(c.code) : '';
+    const labelTxt = esc(c.label || '');
+    const sep = codeTxt && labelTxt ? ' — ' : '';
+    const hairlineHtml = cstyle === 'hairline_rule'
+      ? \`<div class="chapter-hairline" style="transform:scaleX(0);"></div>\` : '';
     el.innerHTML = \`
-      <div style="position:absolute; \${pos} width:fit-content; height:fit-content; white-space:nowrap; display:inline-flex; align-items:center; gap:calc(1.5 * var(--grid)); background:color-mix(in srgb, var(--surface-dark) 88%, transparent); border:var(--stroke) solid color-mix(in srgb, \${PAL.accent} 42%, transparent); border-radius:var(--radius); padding:14px 24px; box-shadow:var(--shadow);">
-        <span style="width:10px; height:10px; border-radius:50%; background:\${PAL.accent}; display:inline-block; flex-shrink:0;"></span>
-        <span style="font-family:'${typo.mono_font || 'JetBrains Mono'}','${scriptFallback}',monospace; font-size:20px; letter-spacing:0.20em; color:\${PAL.accent}; font-weight:700;">\${esc(c.code || '01')}</span>
-        <span style="font-family:'${typo.body_font}','${scriptFallback}',sans-serif; font-size:22px; letter-spacing:0.14em; text-transform:uppercase; color:var(--surface-light); font-weight:600;">\${esc(c.label || '')}</span>
+      <div class="chapter-scrim"></div>
+      <div class="chapter-editorial" style="\${posCss}">
+        <div class="chapter-text-row"><span>\${codeTxt}\${sep}\${labelTxt}</span></div>
+        \${hairlineHtml}
       </div>
     \`;
   } else if (layer.type === 'lower_third') {
@@ -1103,7 +1491,6 @@ const domLayers = LAYERS.map(layer => {
   } else if (layer.type === 'end_card') {
     el.innerHTML = \`
       <div class="end-card">
-        <div class="end-monogram"><span>\${esc(c.monogram || 'LR')}</span></div>
         <div class="end-brand">\${esc(c.brand ?? COMP.creative_concept.brand_or_subject)}</div>
         <div class="end-rule" style="width:0px;"></div>
         <div class="end-tag">\${esc(c.tagline ?? COMP.creative_concept.tagline ?? '')}</div>
@@ -1115,7 +1502,7 @@ const domLayers = LAYERS.map(layer => {
 
   if (c.editorial_box && c.local_contrast && layer.type !== 'end_card') {
     const [x1, y1, x2, y2] = c.editorial_box;
-    const box = el.querySelector('.glass-card, .caption-dock, .lower-third, .monumental-wrap') || (layer.type === 'chapter_badge' ? el.firstElementChild : el);
+    const box = el.querySelector('.glass-card, .caption-dock, .lower-third, .monumental-wrap, .chapter-editorial') || el;
     box.className = box.className.replace(/align-\w+/g, '');
     box.classList.add('editorial-box');
     if (layer.type === 'chapter_badge') box.classList.add('chapter-box');
@@ -1129,8 +1516,14 @@ const domLayers = LAYERS.map(layer => {
       box.style.maxWidth = ((x2 - x1) * W) + 'px';
       box.style.bottom = Math.max(48, Math.round((1 - y2) * H)) + 'px';
     } else if (layer.type === 'chapter_badge' || layer.type === 'lower_third' || layer.type === 'emphasis_card' || layer.type === 'glass_card') {
-      box.style.left = (x1 * W) + 'px';
-      box.style.top = (y1 * H) + 'px';
+      if (layer.type === 'chapter_badge' && (TOKEN.inShotChapter || {}).anchor === 'bottom-center') {
+        box.style.left = '50%';
+        box.style.transform = 'translateX(-50%)';
+        box.style.top = Math.min(H - Math.round((${sm.marginYPx ?? 86}) * ${sy}) - 36, Math.round(y1 * H)) + 'px';
+      } else {
+        box.style.left = Math.max(Math.round((${sm.marginXPx ?? 125}) * ${sx}), Math.round(x1 * W)) + 'px';
+        box.style.top = Math.max(Math.round((${sm.marginYPx ?? 81}) * ${sy}), Math.round(y1 * H)) + 'px';
+      }
       box.style.width = 'fit-content';
       box.style.height = 'fit-content';
       box.style.maxWidth = Math.max(1, (x2 - x1) * W) + 'px';
@@ -1147,9 +1540,11 @@ const domLayers = LAYERS.map(layer => {
     if (layer.type === 'chapter_badge') { box.style.flexWrap = 'nowrap'; box.style.overflowWrap = 'normal'; }
     box.style.color = contrast.ink;
     box.style.setProperty('--local-accent', contrast.accent);
-    box.style.background = contrast.scrim_alpha
-      ? contrast.scrim + Math.round(contrast.scrim_alpha * 255).toString(16).padStart(2, '0')
-      : 'transparent';
+    box.style.background = (layer.type === 'chapter_badge')
+      ? 'transparent'
+      : (contrast.scrim_alpha
+          ? contrast.scrim + Math.round(Math.min(0.45, contrast.scrim_alpha) * 255).toString(16).padStart(2, '0')
+          : 'transparent');
     for (const copyEl of box.querySelectorAll('div, span')) {
       copyEl.style.color = '';
     }
@@ -1361,8 +1756,8 @@ window.__setFrame = function(frameIdx, t) {
       _stateKey += '|gc:' + layer.id + ':' + ((local < 1.35 || (dur - local) < 0.5) ? frameIdx : 'hold');
       const card = el.querySelector('.glass-card');
       const transform = c.archetype === 'transient_punch'
-        ? 'scale(' + (0.94 + 0.06 * MEASURED_EASE.snapSettle(ease.clamp(localFrame / timing.enter_frames))) + ')'
-        : 'translateY(' + ((1 - inP) * 34) + 'px)';
+        ? 'scale(' + (0.96 + 0.04 * MEASURED_EASE.snapSettle(ease.clamp(localFrame / timing.enter_frames))) + ')'
+        : 'translateY(' + ((1 - inP) * 24) + 'px)';
       for (const part of c.editorial_box ? card.children : [card]) part.style.transform = transform;
       const metric = card.querySelector('.glass-metric');
       if (metric && c.archetype === 'odometer_counter') {
@@ -1381,7 +1776,7 @@ window.__setFrame = function(frameIdx, t) {
     } else if (layer.type === 'infographic_panel') {
       _stateKey += '|ip:' + layer.id + ':' + ((local < 1.35 || (dur - local) < 0.5) ? frameIdx : 'hold');
       const card = el.querySelector('.glass-card');
-      for (const part of c.editorial_box ? card.children : [card]) part.style.transform = 'translateX(' + ((1 - inP) * 38) + 'px)';
+      for (const part of c.editorial_box ? card.children : [card]) part.style.transform = 'translateX(' + ((1 - inP) * 28) + 'px)';
       const bp = timing ? inP : ease.inOutCubic(ease.clamp((local - 0.15) / 1.1));
       if (timing) el.querySelectorAll('.info-value').forEach(value => {
         const match = value.dataset.value.match(/^(\\d+(?:\\.\\d+)?)(.*)$/);
@@ -1456,17 +1851,42 @@ window.__setFrame = function(frameIdx, t) {
       }
 
     } else if (layer.type === 'chapter_badge') {
-      _stateKey += '|cb:' + layer.id + ':' + ((local < 0.7 || (dur - local) < 0.5) ? frameIdx : 'hold');
+      _stateKey += '|cb:' + layer.id + ':' + ((local < 1.4 || (dur - local) < 0.7) ? frameIdx : 'hold');
+      const mot = TOKEN.motion || {};
+      const inShotM = mot.inShot || {};
+      const inDur = Math.max(0.35, (inShotM.durationMs ?? 1200) / 1000.0);
+      const cp = activeEaseFn(ease.clamp(local / inDur));
+      const ed = el.querySelector('.chapter-editorial');
+      const hl = el.querySelector('.chapter-hairline');
+      const row = el.querySelector('.chapter-text-row');
+      if (ed) {
+        if (inShotM.clipWipeUp && row) {
+          const rise = Math.min(32, Number(inShotM.risePx ?? 16));
+          row.style.clipPath = \`inset(\${((1 - cp) * 100).toFixed(1)}% 0% 0% 0%)\`;
+          row.style.transform = \`translateY(\${((1 - cp) * rise).toFixed(1)}px)\`;
+        } else if (inShotM.blurPxFrom != null) {
+          const blurPx = (1 - cp) * Math.min(3.0, Number(inShotM.blurPxFrom));
+          ed.style.filter = blurPx > 0.05 ? \`blur(\${blurPx.toFixed(2)}px)\` : 'none';
+          el.style.opacity = String(Math.min(Number(inShotM.opacityTo ?? 0.92), cp * Number(inShotM.opacityTo ?? 0.92)) * outP);
+        } else if (inShotM.scaleFrom != null) {
+          const sc = Number(inShotM.scaleFrom) - (Number(inShotM.scaleFrom) - 1.0) * cp;
+          ed.style.transform = ((TOKEN.inShotChapter || {}).anchor === 'bottom-center' ? 'translateX(-50%) ' : '') + \`scale(\${sc.toFixed(4)})\`;
+          el.style.opacity = String(Math.min(Number(inShotM.opacityTo ?? 0.94), cp * Number(inShotM.opacityTo ?? 0.94)) * outP);
+        }
+      }
+      if (hl) {
+        hl.style.transform = \`scaleX(\${cp.toFixed(4)})\`;
+      }
     } else if (layer.type === 'lower_third') {
       _stateKey += '|lt:' + layer.id + ':' + ((local < 0.7 || (dur - local) < 0.5) ? frameIdx : 'hold');
       const lt = el.querySelector('.lower-third');
-      lt.style.transform = \`translateX(\${(1 - inP) * -45}px)\`;
+      lt.style.transform = \`translateX(\${(1 - inP) * -28}px)\`;
     } else if (layer.type === 'custom_svg_diagram' || layer.type === 'fascia_network') {
       _stateKey += '|svg:' + layer.id + ':' + ((local < 0.7 || (dur - local) < 0.5) ? frameIdx : 'hold');
     } else if (layer.type === 'emphasis_card') {
       _stateKey += '|ec:' + layer.id + ':' + ((local < 0.7 || (dur - local) < 0.5) ? frameIdx : 'hold');
       const card = el.querySelector('.glass-card');
-      card.style.transform = \`translateX(\${(1 - inP) * 40}px)\`;
+      card.style.transform = \`translateX(\${(1 - inP) * 28}px)\`;
     } else if (layer.type === 'vector_math_diagram') {
     // Manim & Motion-Canvas inspired animated SVG path draw-on + nodes
     const nodes = Array.isArray(c.nodes) ? c.nodes : [{ x: 70, y: 150, label: 'T0' }, { x: 220, y: 46, label: 'PEAK' }, { x: 370, y: 120, label: 'END' }];
@@ -1554,11 +1974,28 @@ window.__setFrame = function(frameIdx, t) {
       const rule = el.querySelector('.end-rule');
       const brand = el.querySelector('.end-brand');
       const tag = el.querySelector('.end-tag');
-      const rp = timing ? inP : ease.outExpo(ease.clamp((local - 0.08) / 0.55));
-      rule.style.width = Math.round(420 * rp) + 'px';
-      brand.style.letterSpacing = (0.14 + 0.08 * rp) + 'em';
-      brand.style.transform = \`scale(\${0.95 + 0.05 * rp})\`;
-      tag.style.opacity = String(timing ? 1 : ease.clamp((local - 0.18) / 0.40));
+      const mot = TOKEN.motion || {};
+      const ecM = mot.endCard || {};
+      const bmTok = TOKEN.brandMark || {};
+      const rp = activeEaseFn(ease.clamp(local / Math.max(0.35, (mot.durationMs ?? 1400) / 1000.0)));
+      if (rule) rule.style.width = Math.round(320 * rp) + 'px';
+      if (brand) {
+        if (ecM.trackingFromEm != null && ecM.trackingToEm != null) {
+          const trk = Number(ecM.trackingFromEm) + (Number(ecM.trackingToEm) - Number(ecM.trackingFromEm)) * rp;
+          brand.style.letterSpacing = trk.toFixed(4) + 'em';
+        } else if (bmTok.letterSpacingEm != null) {
+          brand.style.letterSpacing = Number(bmTok.letterSpacingEm).toFixed(4) + 'em';
+        }
+        const scFrom = Math.min(1.05, Number(ecM.scaleFrom ?? 1.0));
+        const scTo = Number(ecM.scaleTo ?? 1.0);
+        brand.style.transform = \`scale(\${(scFrom + (scTo - scFrom) * rp).toFixed(4)})\`;
+        const baseOp = ((TOKEN.endCard || {}).plateMode === 'footage_hold') ? 0.55 : 0.0;
+        brand.style.opacity = String(baseOp + (1.0 - baseOp) * ease.clamp(local / 0.32));
+      }
+      if (tag) {
+        const delayS = Number(ecM.sublineDelayMs ?? 180) / 1000.0;
+        tag.style.opacity = String(ease.clamp((local - delayS) / 0.38));
+      }
     } else if (layer.type === 'vector_math_diagram') {
       _stateKey += '|vm:' + layer.id + ':' + frameIdx;
       const drawP = activeEaseFn(ease.clamp((local - 0.1) / Math.max(0.6, dur * 0.55)));
@@ -1649,8 +2086,19 @@ async function renderSinglePass({
     await page.goto(`${baseUrl}/stage.html`, { waitUntil: 'load' });
     await page.setContent(html, { waitUntil: 'load' });
     await page.waitForFunction(() => typeof window.__setFrame === 'function', { timeout: 15000 });
-    await page.evaluate(async () => {
+    const fontVerify = await page.evaluate(async (tok) => {
+      const wantFams = [...new Set([
+        tok?.brandMark?.fontFamily, tok?.subline?.fontFamily, tok?.inShotChapter?.fontFamily,
+        tok?.display_font, tok?.body_font, tok?.mono_font,
+      ].filter(Boolean))];
+      for (const fam of wantFams) {
+        try { await document.fonts.load(`400 32px "${fam}"`); } catch {}
+        try { await document.fonts.load(`500 32px "${fam}"`); } catch {}
+        try { await document.fonts.load(`700 32px "${fam}"`); } catch {}
+        try { await document.fonts.load(`800 32px "${fam}"`); } catch {}
+      }
       await document.fonts.ready;
+      const loaded = [...new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => f.family))];
       const splitText = window.SplitText?.SplitText || window.SplitText;
       if (splitText?.create) {
         for (const line of document.querySelectorAll('.editorial-box .display-word')) {
@@ -1668,7 +2116,16 @@ async function renderSinglePass({
           for (const item of text) item.style.fontSize = (parseFloat(getComputedStyle(item).fontSize) * 0.9) + 'px';
         }
       }
-    });
+      return { wantFams, loaded };
+    }, comp.design_system?.tokens || {});
+    if (fontVerify?.wantFams?.length) {
+      const missing = fontVerify.wantFams.filter(f => !fontVerify.loaded.includes(f));
+      if (missing.length) {
+        console.warn('Warning: requested fonts not loaded:', missing.join(', '));
+      } else {
+        console.log('Offline fonts verified loaded:', fontVerify.wantFams.join(', '));
+      }
+    }
 
     const ff = spawn(ffmpegExe, [
       '-y', '-loglevel', 'error',
@@ -1783,13 +2240,13 @@ async function main() {
       headless: executablePath.toLowerCase().endsWith('chrome-headless-shell.exe') ? 'shell' : 'new',
       dumpio: process.env.LEAFRAY_BROWSER_DIAGNOSTICS === '1',
       timeout,
-      pipe: true,
+      pipe: executablePath.toLowerCase().endsWith('chrome-headless-shell.exe'),
       userDataDir: browserProfile.userDataDir,
       env: browserProfile.browserEnv,
       args: [...launchArgs, ...browserProfile.profileArgs],
     });
     try {
-      browser = await launchBatch(exePath, fallbackExecutable ? 15000 : 30000);
+      browser = await launchBatch(exePath, fallbackExecutable ? 5000 : 30000);
     } catch (error) {
       if (!fallbackExecutable) throw error;
       // Edge can refuse remote debugging before creating a usable session,
@@ -1834,4 +2291,9 @@ async function main() {
   }
 }
 
-main().catch(err => { console.error(err); process.exit(1); });
+export { buildFontCss, lintScene, renderSinglePass, startLocalAssetServer };
+
+const _isMainModule = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (_isMainModule) {
+  main().catch(err => { console.error(err); process.exit(1); });
+}

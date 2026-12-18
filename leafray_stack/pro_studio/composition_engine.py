@@ -68,7 +68,7 @@ from .camera_rig import (
     compute_camera_state,
     ease_curve,
 )
-from .editorial_graphics import PLACED_TYPES, choose_overlay_zone, choose_compact_overlay_zone, editorial_fallback_plate, rendered_pixel_stats, verify_editorial_plate, template_allows_overlay, ensure_closing_card
+from .editorial_graphics import PLACED_TYPES, choose_overlay_zone, choose_compact_overlay_zone, editorial_fallback_plate, lint_scene, rendered_pixel_stats, verify_editorial_plate, template_allows_overlay, ensure_closing_card
 from .moment_selection import occupancy_boxes
 from .pro_critic import editorial_overlay_issues, local_overlay_contrast, wcag_contrast_ratio
 from .grader import CinematicGrader
@@ -386,12 +386,15 @@ class _QsvError(RuntimeError):
 
 
 @contextmanager
-def _video_encoder(path: Path, w: int, h: int, fps: float, encoder: str):
+def _video_encoder(path: Path, w: int, h: int, fps: float, encoder: str, post_filtergraph: str = ""):
     pipe_kwargs = {k: v for k, v in SAFE_SUBPROCESS_KWARGS.items() if k != "stdin"}
     qsv = encoder == "h264_qsv"
+    pix_fmt = "nv12" if qsv else "yuv420p"
+    vf_args = ["-vf", f"{post_filtergraph},format={pix_fmt}"] if post_filtergraph else []
     cmd = [
         resolve_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
         "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+        *vf_args,
         "-an", "-c:v", encoder, "-preset", "medium", "-profile:v", "high", "-bf", "0",
         *(["-global_quality", "18", "-pix_fmt", "nv12"] if qsv else ["-crf", "17", "-pix_fmt", "yuv420p"]),
         "-video_track_timescale", str(Fraction(str(fps)).numerator),
@@ -422,9 +425,11 @@ def _video_encoder(path: Path, w: int, h: int, fps: float, encoder: str):
 
 
 def _native_overlay_encode(base_path: Path, plate_path: Path, output: Path,
-                           start: int, stop: int, fps: float, encoder: str, bar_height: int = 0) -> None:
+                           start: int, stop: int, fps: float, encoder: str, bar_height: int = 0,
+                           post_filtergraph: str = "") -> None:
     """Composite a lossless graded stem and aligned alpha plate using FFmpeg SIMD."""
     qsv = encoder == "h264_qsv"
+    pix_fmt = "nv12" if qsv else "yuv420p"
     graph = (
         f"[1:v]trim=start_frame={start}:end_frame={stop},setpts=PTS-STARTPTS[plate];"
         "[0:v][plate]overlay=shortest=0:eof_action=pass:format=auto"
@@ -432,6 +437,8 @@ def _native_overlay_encode(base_path: Path, plate_path: Path, output: Path,
     if bar_height:
         graph += (f",drawbox=x=0:y=0:w=iw:h={bar_height}:color=0x050506:t=fill"
                   f",drawbox=x=0:y=ih-{bar_height}:w=iw:h={bar_height}:color=0x050506:t=fill")
+    if post_filtergraph:
+        graph += f",{post_filtergraph},format={pix_fmt}"
     cmd = [
         resolve_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
         "-filter_complex_threads", "2",
@@ -469,6 +476,22 @@ def _ffv1_encoder(path: Path, w: int, h: int, fps: float, *, pix_fmt: str = "bgr
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def _apply_footage_hold_bgr(frame_bgr: np.ndarray, treatment: dict[str, Any]) -> np.ndarray:
+    """Darken, desaturate, and gently blur the final hero frame for footage-hold end cards."""
+    exp_ev = float(treatment.get("exposureEv", -1.2))
+    sat = float(treatment.get("saturation", 0.78))
+    blur_px = float(treatment.get("gaussianBlurPx", 0.0))
+    gain = float(2.0 ** exp_ev)
+    work = frame_bgr.astype(np.float32) * gain
+    if abs(sat - 1.0) > 1e-3:
+        luma = (0.114 * work[:, :, 0] + 0.587 * work[:, :, 1] + 0.299 * work[:, :, 2])[:, :, None]
+        work = luma + (work - luma) * sat
+    out = np.clip(work, 0, 255).astype(np.uint8)
+    if blur_px > 0.2:
+        out = cv2.GaussianBlur(out, (0, 0), sigmaX=blur_px, sigmaY=blur_px)
+    return out
 
 
 def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, bar_height):
@@ -629,9 +652,13 @@ def _prepare_editorial_overlays(comp, layers, src_cache, base_dir, resources, ba
             if frame is not None:
                 contrast = local_overlay_contrast(frame, rect, palette["ink"], tokens["accent"],
                                                   surface_dark=tokens["surface_dark"])
-                accent = tokens["accent"] if wcag_contrast_ratio(tokens["accent"], tokens["surface_dark"]) >= 4.5 else "#ffffff"
-                contrast.update(ink="#ffffff", accent=accent, scrim=tokens["surface_dark"], scrim_alpha=1,
-                                ratio=round(wcag_contrast_ratio(accent, tokens["surface_dark"]), 4), mode="pill")
+                ink_lifted = tokens.get("surface_light") or "#F4F0EA"
+                accent = tokens["accent"] if wcag_contrast_ratio(tokens["accent"], tokens["surface_dark"]) >= 4.5 else ink_lifted
+                is_footage_hold = kind == "end_card" and (tokens.get("endCard") or {}).get("plateMode") == "footage_hold"
+                contrast.update(ink=ink_lifted, accent=accent, scrim=tokens["surface_dark"],
+                                scrim_alpha=0 if is_footage_hold else 1,
+                                ratio=round(wcag_contrast_ratio(ink_lifted, tokens["surface_dark"]), 4),
+                                mode="footage_hold" if is_footage_hold else "pill")
                 content = {**content, "editorial_box": rect, "local_contrast": contrast}
                 diagnostics.append({**result, "box": rect, "contrast": contrast})
         elif kind == "monumental_behind":
@@ -746,12 +773,19 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
 
     src_cache = VideoSourceCache(tmp_dir, base_dir=base_dir)
     resources.callback(src_cache.close)
+    lint_report = None
     if "tokens" in design:
+        lint_report = lint_scene(comp, design["tokens"], mutate=True)
+        design = comp.get("design_system", design)
         (tmp_dir / "design_tokens.json").write_text(json.dumps(design["tokens"], indent=2), encoding="utf-8")
+        (tmp_dir / "visual_lint_report.json").write_text(json.dumps(lint_report, indent=2), encoding="utf-8")
         issues = editorial_overlay_issues(comp)
         if issues:
             raise ValueError("Pro Studio copy/overlay gate: " + "; ".join(issue["detail"] for issue in issues))
         mg_layers, diagnostics = _prepare_editorial_overlays(comp, mg_layers, src_cache, base_dir, resources, bar_height)
+        comp["motion_graphics"]["layers"] = mg_layers
+        lint_report = lint_scene(comp, design["tokens"], mutate=True)
+        mg_layers = comp["motion_graphics"]["layers"]
         diagnostics_path = tmp_dir / "editorial_overlay_report.json"
         diagnostics_path.write_text(json.dumps(diagnostics, indent=2), encoding="utf-8")
 
@@ -1037,8 +1071,10 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 try:
                     for sample in samples:
                         ok, plate = probe.read()
+                        end_card_cfg = (design.get("tokens") or {}).get("endCard") or {}
                         stats = rendered_pixel_stats(
                             plate if ok else None, end_card=end_card,
+                            transparent_end_card=end_card and (end_card_cfg.get("plateMode") == "footage_hold"),
                             compact_card=layer["type"] in {"chapter_badge", "glass_card", "emphasis_card", "lower_third"},
                             expected_chars=expected_chars)
                         measured.append({"frame": sample, **stats})
@@ -1122,8 +1158,20 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
             resources.callback(face_tracker.close)
             engines_executed.append("mediapipe_face_detector")
 
-    grader = CinematicGrader(comp["color_grading"], repo_root=REPO_ROOT)
+    post_filtergraph = str((design.get("tokens") or {}).get("ffmpegFiltergraph") or "")
+    end_card_cfg = (design.get("tokens") or {}).get("endCard") or {}
+    footage_hold_active = end_card_cfg.get("plateMode") == "footage_hold"
+    footage_hold_treatment = dict(end_card_cfg.get("footageHoldTreatment") or {})
+    end_hold_state: dict[str, Any] = {"held_bgr": None, "start_fidx": None}
+
+    effective_grade = dict(comp["color_grading"])
+    if post_filtergraph:
+        effective_grade["film_grain"] = 0.0
+        effective_grade["vignette_strength"] = 0.0
+    grader = CinematicGrader(effective_grade, repo_root=REPO_ROOT)
     engines_executed.append("cinematic_filmic_grader")
+    if post_filtergraph:
+        engines_executed.append("ffmpeg_post_composite_film_finish")
     plane_cfg = vfx_cfg.get("perspective_plane", {})
     if vfx_enabled and plane_cfg.get("enabled"):
         engines_executed.append("perspective_homography_plane")
@@ -1132,15 +1180,24 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     # exact optical finishing pipeline for shots that require it.
     native_starts = set()
     native_frames = set()
+    end_card_layers = [l for l in mg_layers if l.get("type") == "end_card"]
     for segment in segments:
         shot = segment.shot
         body = shot.get("body_fx") or {}
         primary, atmosphere = enforce_body_fx_cap(body.get("primary"), body.get("atmospheric"))
         grade = {**comp["color_grading"], **(shot.get("grade_override") or {})}
+        if post_filtergraph:
+            grade["film_grain"] = 0.0
+            grade["vignette_strength"] = 0.0
         frame_range = set(range(segment.start, segment.stop))
         has_depth_layers = any(frame_range.intersection(graphics_indices.get(z, ()))
                                for z in ("ground_plane", "behind_subject"))
+        overlaps_footage_hold_ec = footage_hold_active and any(
+            ec["start_s"] < segment.stop / fps and ec["end_s"] > segment.start / fps
+            for ec in end_card_layers
+        )
         if (segment.start not in hits and segment.base_key and not meme_inserts and not fallback_layers
+                and not overlaps_footage_hold_ec
                 and primary == "none" and atmosphere == "none" and not frame_range.intersection(matte_frames)
                 and not has_depth_layers and frame_range.intersection(graphics_indices.get("foreground_overlay", ()))
                 and all(float(grade.get(key, 0.0)) <= limit for key, limit in
@@ -1197,11 +1254,21 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                     contact_shadow_strength=float(light_cfg.get("contact_shadow_strength", 0.55)) if allow_behind_subject else 0.0,
                 )
 
-        # The full-opacity closing plate covers the final hero image.
+        # The closing plate holds over a darkened/desaturated/blurred final hero frame (or flat matte plate).
         active_end_card = next(
             (layer for layer in mg_layers if layer.get("type") == "end_card" and active(layer, fidx, fps)),
             None,
         )
+        if active_end_card is not None and footage_hold_active:
+            if end_hold_state["held_bgr"] is None:
+                end_hold_state["held_bgr"] = _apply_footage_hold_bgr(out_f, footage_hold_treatment)
+                end_hold_state["start_fidx"] = fidx
+            elapsed = max(0, fidx - int(end_hold_state["start_fidx"]))
+            blend_p = min(1.0, (elapsed + 1) / 6.0)
+            if blend_p < 1.0:
+                out_f = cv2.addWeighted(out_f, 1.0 - blend_p, end_hold_state["held_bgr"], blend_p, 0)
+            else:
+                out_f = end_hold_state["held_bgr"].copy()
         # Composite foreground_overlay
         if "foreground_overlay" in z_passes and fidx in graphics_indices.get("foreground_overlay", ()):
             ok_ov, ov = z_passes["foreground_overlay"].read()
@@ -1257,7 +1324,7 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     prev_shot_frame = None
     entries = []
     vfx_body_rows: list[dict[str, Any]] = []
-    grain_last_enabled = float(comp["color_grading"].get("film_grain", 0.0)) > 0.001
+    grain_last_enabled = float(comp["color_grading"].get("film_grain", 0.0)) > 0.001 or ("noise=" in post_filtergraph)
 
     for segment in segments:
         stem = cache / segment.key
@@ -1322,10 +1389,11 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
                 if native_overlay:
                     cap_base.release()
                     _native_overlay_encode(b_video, graphics_paths["foreground_overlay"], pending_video,
-                                           segment.start, segment.stop, fps, encoder_used, bar_height)
+                                           segment.start, segment.stop, fps, encoder_used, bar_height,
+                                           post_filtergraph=post_filtergraph)
                     engines_executed.append("ffmpeg_native_overlay")
                 else:
-                    with _video_encoder(pending_video, w, h, fps, encoder_used) as video_pipe:
+                    with _video_encoder(pending_video, w, h, fps, encoder_used, post_filtergraph=post_filtergraph) as video_pipe:
                         for fidx in range(segment.start, segment.stop):
                             ok_b, base_frame = cap_base.read()
                             if not ok_b or base_frame is None:
@@ -1403,7 +1471,8 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
         with ExitStack() as seg_stack:
             native_overlay = native_overlay and base_pending is not None
             video_pipe = (None if native_overlay else
-                          seg_stack.enter_context(_video_encoder(pending_video, w, h, fps, encoder_used)))
+                          seg_stack.enter_context(_video_encoder(pending_video, w, h, fps, encoder_used,
+                                                                 post_filtergraph=post_filtergraph)))
             base_pipe = seg_stack.enter_context(_ffv1_encoder(base_pending, w, h, fps, pix_fmt="bgr24")) if base_pending else None
             mask_pipe = seg_stack.enter_context(_ffv1_encoder(mask_pending, w, h, fps, pix_fmt="gray")) if mask_pending else None
 
@@ -1626,7 +1695,8 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
 
         if native_overlay:
             _native_overlay_encode(base_pending, graphics_paths["foreground_overlay"], pending_video,
-                                   segment.start, segment.stop, fps, encoder_used, bar_height)
+                                   segment.start, segment.stop, fps, encoder_used, bar_height,
+                                   post_filtergraph=post_filtergraph)
             engines_executed.append("ffmpeg_native_overlay")
         stream = stream_signature(pending_video, resolve_ffprobe(), SAFE_SUBPROCESS_KWARGS)
         if int(stream["nb_frames"]) != segment.stop - segment.start:
@@ -1755,26 +1825,36 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     if required_closing:
         cap = cv2.VideoCapture(str(out_mp4))
         try:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, total_frames - 1)
+            stream_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            last_idx = max(0, (stream_frames - 1) if stream_frames > 0 else (total_frames - 1))
+            cap.set(cv2.CAP_PROP_POS_FRAMES, min(total_frames - 1, last_idx))
             ok, final_frame = cap.read()
+            if (not ok or final_frame is None) and last_idx > 0:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, last_idx - 1)
+                ok, final_frame = cap.read()
+                last_idx -= 1
         finally:
             cap.release()
         if not ok or final_frame is None:
             raise RuntimeError("Failed to decode the closing output frame")
         gray = cv2.cvtColor(final_frame, cv2.COLOR_BGR2GRAY)
         bright_ratio = cv2.countNonZero(cv2.compare(gray, 125, cv2.CMP_GT)) / gray.size
-        closing_output_check = {"frame": total_frames - 1, "bright_pixel_ratio": bright_ratio,
+        closing_output_check = {"frame": last_idx, "bright_pixel_ratio": bright_ratio,
                                 "duration_s": mg_layers[-1]["end_s"] - mg_layers[-1]["start_s"]}
         if closing_reference is not None:
             reference = cv2.cvtColor(closing_reference, cv2.COLOR_BGRA2GRAY)
-            glyphs = cv2.compare(reference, 180, cv2.CMP_GT)
+            ref_alpha = cv2.extractChannel(closing_reference, 3)
+            glyphs = cv2.bitwise_and(
+                cv2.compare(reference, 175, cv2.CMP_GT),
+                cv2.compare(ref_alpha, 128, cv2.CMP_GE),
+            )
             if bar_height:
                 glyphs[:bar_height] = 0
                 glyphs[-bar_height:] = 0
             expected = cv2.countNonZero(glyphs)
             covered = cv2.countNonZero(cv2.bitwise_and(glyphs, cv2.compare(gray, 100, cv2.CMP_GT)))
             closing_output_check["glyph_coverage_ratio"] = covered / max(expected, 1)
-            if covered / max(expected, 1) < 0.75:
+            if expected > 0 and covered / max(expected, 1) < 0.75:
                 raise RuntimeError("Closing card did not survive final compositing")
         if bright_ratio < 0.00015 or closing_output_check["duration_s"] < 1.2:
             raise RuntimeError("Closing card failed final output sanity gate")
@@ -1783,7 +1863,9 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     peak_rss_mb = round(getattr(mem_info, "peak_wset", mem_info.rss) / (1024.0 * 1024.0), 1)
     return {
         **({"design_tokens": str(tmp_dir / "design_tokens.json"),
-            "editorial_overlay_report": str(diagnostics_path)} if "tokens" in design else {}),
+            "editorial_overlay_report": str(diagnostics_path),
+            "visual_lint": lint_report} if "tokens" in design else {}),
+        "post_composite_filtergraph": post_filtergraph or None,
         "camera_transition_report": str(cam_report_path),
         "vfx_body_report": str(vfx_report_path),
         "rendered_pixel_checks": pixel_checks,

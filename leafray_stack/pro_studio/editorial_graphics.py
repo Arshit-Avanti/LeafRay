@@ -4,9 +4,107 @@ from __future__ import annotations
 
 from functools import lru_cache
 import gzip
+import json
 from math import ceil, floor
+import os
 from pathlib import Path
 import re
+
+
+ASSETS_FONTS_DIR = Path(os.environ.get("LEAFRAY_FONTS_DIR") or r"D:\LeafRayData\assets\fonts")
+DESIGN_TOKENS_PATH = Path(__file__).with_name("design_tokens.json")
+
+FONT_TTF_FILES = {
+    ("Cormorant Garamond", 400, "normal"): "CormorantGaramond-Regular.ttf",
+    ("Cormorant Garamond", 500, "normal"): "CormorantGaramond-Medium.ttf",
+    ("Cormorant Garamond", 400, "italic"): "CormorantGaramond-Italic.ttf",
+    ("IBM Plex Mono", 300, "normal"): "IBMPlexMono-Light.ttf",
+    ("IBM Plex Mono", 400, "normal"): "IBMPlexMono-Regular.ttf",
+    ("Inter", 400, "normal"): "Inter-Regular.ttf",
+    ("Inter", 500, "normal"): "Inter-Medium.ttf",
+    ("Inter", 600, "normal"): "Inter-SemiBold.ttf",
+    ("Space Mono", 400, "normal"): "SpaceMono-Regular.ttf",
+    ("Marcellus", 400, "normal"): "Marcellus-Regular.ttf",
+    ("Work Sans", 300, "normal"): "WorkSans-Light.ttf",
+    ("Work Sans", 400, "normal"): "WorkSans-Regular.ttf",
+    ("Archivo", 700, "normal"): "Archivo-Bold.ttf",
+    ("Archivo", 800, "normal"): "Archivo-ExtraBold.ttf",
+}
+
+
+@lru_cache(maxsize=1)
+def load_studio_archetypes() -> dict:
+    if DESIGN_TOKENS_PATH.is_file():
+        return json.loads(DESIGN_TOKENS_PATH.read_text(encoding="utf-8"))
+    return {"schemaVersion": 1, "templateDefaultMapping": {}, "archetypes": {}}
+
+
+def resolve_local_font_path(family: str, weight: int = 400, style: str = "normal") -> Path | None:
+    if not ASSETS_FONTS_DIR.is_dir():
+        return None
+    exact = FONT_TTF_FILES.get((family, weight, style))
+    if exact and (ASSETS_FONTS_DIR / exact).is_file():
+        return ASSETS_FONTS_DIR / exact
+    for (fam, _w, st), fname in FONT_TTF_FILES.items():
+        if fam.casefold() == family.casefold() and st == style and (ASSETS_FONTS_DIR / fname).is_file():
+            return ASSETS_FONTS_DIR / fname
+    for fname in FONT_TTF_FILES.values():
+        cand = ASSETS_FONTS_DIR / fname
+        if cand.is_file():
+            return cand
+    return None
+
+
+def srgb_luma(hex_color: str) -> float:
+    raw = str(hex_color or "").strip().lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    if len(raw) != 6:
+        return 0.5
+    try:
+        r, g, b = int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
+    except ValueError:
+        return 0.5
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+
+
+def clamp_lifted_hex(hex_color: str, *, dark_fallback: str = "#141312", light_fallback: str = "#F4F0EA") -> str:
+    luma = srgb_luma(hex_color)
+    if luma < 0.04:
+        return dark_fallback
+    if luma > 0.96:
+        return light_fallback
+    return hex_color
+
+
+def resolve_studio_archetype(
+    template_id: str = "",
+    family: str = "",
+    visual_archetype: str = "auto",
+    prompt: str = "",
+) -> dict:
+    data = load_studio_archetypes()
+    archetypes = data.get("archetypes", {})
+    req = str(visual_archetype or "auto").strip()
+    if req in archetypes:
+        return archetypes[req]
+    mapping = data.get("templateDefaultMapping", {})
+    if template_id and template_id != "ai-auto-director" and template_id in mapping:
+        mapped = mapping[template_id]
+        if mapped in archetypes:
+            return archetypes[mapped]
+    hint = f"{family} {prompt}".casefold()
+    if any(k in hint for k in ("cinema", "documentary", "a24", "film", "editorial")):
+        cand = "quiet_editorial_a24"
+    elif any(k in hint for k in ("sport", "fitness", "vfx_cinematic", "action", "reel", "short", "kinetic", "hype")):
+        cand = "punchy_kinetic_reels"
+    elif any(k in hint for k in ("coffee", "espresso", "latte", "cafe", "food", "restaurant", "craft", "bakery", "roast")):
+        cand = "swiss_minimalist_coffee"
+    elif any(k in hint for k in ("luxury", "aesop", "boutique", "fashion", "perfume", "commercial", "skincare")):
+        cand = "high_contrast_luxury_aesop"
+    else:
+        cand = mapping.get(template_id, "swiss_minimalist_coffee")
+    return archetypes.get(cand) or next(iter(archetypes.values()))
 
 
 PLACED_TYPES = {
@@ -138,28 +236,333 @@ def enforce_copy(layers, glossary):
                 parent[key] = repair(value)
 
 
-def design_tokens(palette, family, requested_display, easing, *, template_id=""):
-    template_families = {
-        "commercial-ads": "commercial", "restaurant-food": "craft", "cinematic": "luxury",
-        "high-energy-motion": "action", "viral-shorts": "kinetic", "educational": "data",
-        "podcast": "dialogue", "documentary": "editorial", "personal-branding": "editorial",
-    }
-    family = template_families.get(template_id, family.casefold())
-    if any(tag in family for tag in ("sport", "fitness", "vfx_cinematic", "action")):
-        display, body = "Barlow Condensed", "Inter"
-    elif any(tag in family for tag in ("tech", "kinetic", "hud", "data")):
-        display, body = "Syne", "JetBrains Mono"
-    elif any(tag in family for tag in ("commercial", "luxury", "craft", "coffee", "fashion")):
-        display, body = ("Instrument Serif" if requested_display == "Instrument Serif" else "Cormorant Garamond"), "Inter"
-    else:
-        display, body = "Instrument Serif", "Inter"
+def design_tokens(palette, family, requested_display, easing, *, template_id="", visual_archetype="auto", prompt=""):
+    arch = resolve_studio_archetype(
+        template_id=template_id, family=family, visual_archetype=visual_archetype, prompt=prompt,
+    )
+    arch_pal = dict(arch.get("palette") or {})
+    surface_dark = clamp_lifted_hex(
+        arch_pal.get("matteBlack", "#141312"), dark_fallback="#141312", light_fallback="#F4F0EA"
+    )
+    surface_light = clamp_lifted_hex(
+        arch_pal.get("warmPaperWhite") or arch_pal.get("warmParchment") or "#F4F0EA",
+        dark_fallback="#141312", light_fallback="#F4F0EA",
+    )
+    primary = clamp_lifted_hex(palette.get("primary") or surface_dark, dark_fallback=surface_dark, light_fallback=surface_light)
+    accent = clamp_lifted_hex(palette.get("accent") or arch_pal.get("accent") or "#3C6E71", dark_fallback=surface_dark, light_fallback=surface_light)
+    brand_mark = dict(arch.get("brandMark") or {})
+    subline = dict(arch.get("subline") or {})
+    in_shot = dict(arch.get("inShotChapter") or {})
+    safe_margins = dict(arch.get("safeMargins") or {})
+    motion = dict(arch.get("motion") or {})
+    end_card = dict(arch.get("endCard") or {})
+    display_font = brand_mark.get("fontFamily") or "Inter"
+    sub_font = subline.get("fontFamily") or "Space Mono"
     return {
-        "primary": palette["primary"], "accent": palette["accent"], "surface_dark": "#111318",
-        "surface_light": "#f7f2ea", "radius_px": 16, "stroke_px": 1, "shadow": "0 14px 36px #0007",
-        "grid_px": 8, "easing": easing, "display_font": display, "body_font": body,
-        "mono_font": "JetBrains Mono", "script_fallback": "Noto Sans Devanagari",
+        "archetype_id": arch.get("id", "swiss_minimalist_coffee"),
+        "archetype_label": arch.get("label", "Swiss Minimalist Packaging / Specialty Coffee"),
+        "primary": primary,
+        "accent": accent,
+        "surface_dark": surface_dark,
+        "surface_light": surface_light,
+        "radius_px": 0,
+        "stroke_px": 1,
+        "shadow": "none",
+        "grid_px": 8,
+        "easing": motion.get("easing") or easing,
+        "display_font": display_font,
+        "body_font": display_font if "Mono" in sub_font else sub_font,
+        "mono_font": sub_font if "Mono" in sub_font else (in_shot.get("fontFamily") if "Mono" in str(in_shot.get("fontFamily", "")) else "Space Mono"),
+        "script_fallback": "Noto Sans Devanagari",
         "numeric_variant": "tabular-nums",
+        "maxFontFamilies": int(arch.get("maxFontFamilies", 2)),
+        "brandMark": brand_mark,
+        "subline": subline,
+        "inShotChapter": in_shot,
+        "safeMargins": safe_margins,
+        "palette": arch_pal,
+        "motion": motion,
+        "endCard": end_card,
+        "ffmpegFiltergraph": str(arch.get("ffmpegFiltergraph") or ""),
     }
+
+
+def _wcag_ratio(hex_a: str, hex_b: str) -> float:
+    def rel_lum(hex_c: str) -> float:
+        raw = str(hex_c or "#141312").strip().lstrip("#")
+        if len(raw) == 3:
+            raw = "".join(c * 2 for c in raw)
+        if len(raw) != 6:
+            return 0.05
+        vals = []
+        for idx in (0, 2, 4):
+            s = int(raw[idx:idx + 2], 16) / 255.0
+            vals.append(s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2]
+
+    la, lb = rel_lum(hex_a), rel_lum(hex_b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def lint_scene(scene_spec: dict, tokens: dict | None = None, *, mutate: bool = True) -> dict:
+    """Enforce the 10-rule Anti-AI-Slop visual linter before rendering."""
+    spec = scene_spec if mutate else json.loads(json.dumps(scene_spec))
+    design = spec.setdefault("design_system", {})
+    tok = dict(tokens or design.get("tokens") or {})
+    pal = dict(design.get("palette") or {})
+    arch_pal = dict(tok.get("palette") or {})
+    dark_lifted = clamp_lifted_hex(
+        tok.get("surface_dark") or arch_pal.get("matteBlack") or "#141312",
+        dark_fallback="#141312", light_fallback="#F4F0EA",
+    )
+    light_lifted = clamp_lifted_hex(
+        tok.get("surface_light") or arch_pal.get("warmPaperWhite") or arch_pal.get("warmParchment") or "#F4F0EA",
+        dark_fallback="#141312", light_fallback="#F4F0EA",
+    )
+    violations: list[dict] = []
+    clamped: list[dict] = []
+    layers = spec.get("motion_graphics", {}).get("layers", [])
+
+    def record(rule: str, layer_id: str, detail: str, *, severity: str = "clamped"):
+        entry = {"rule": rule, "layer_id": layer_id, "severity": severity, "detail": detail}
+        clamped.append(entry)
+        if severity == "rejected":
+            violations.append(entry)
+
+    # Rule 1 (no-slop-fx): Ban text-shadow blur glow, neon halos, metallic gradients, 3D bevels, sparkles, crests
+    for key in ("textShadow", "text_shadow", "textGlow", "neonHalo", "metallicGradient", "bevel3d"):
+        if tok.get(key):
+            tok.pop(key, None)
+            record("no-slop-fx", "design_tokens", f"Stripped banned slop effect token '{key}'.")
+    if tok.get("shadow") not in (None, "", "none"):
+        tok["shadow"] = "none"
+        record("no-slop-fx", "design_tokens", "Stripped CSS box-shadow glow on editorial tokens.")
+    for lyr in layers:
+        c = lyr.setdefault("content", {})
+        lid = str(lyr.get("id") or lyr.get("type"))
+        for bad_k in ("textShadow", "text_shadow", "textGlow", "neonHalo", "metallicGradient", "bevel3d", "sparkles", "lensFlare", "filigree"):
+            if c.get(bad_k):
+                c.pop(bad_k, None)
+                record("no-slop-fx", lid, f"Stripped slop fx '{bad_k}'.")
+        if c.get("show_rings"):
+            c["show_rings"] = False
+            record("no-slop-fx", lid, "Disabled ornamental diamond/rings on end card.")
+        if lyr.get("type") == "end_card" and c.get("monogram"):
+            c.pop("monogram", None)
+            record("max-frame-density", lid, "Removed diamond crest monogram from end card (max 3 elements).")
+
+    # Rule 2 (no-web-ui-chrome): Ban borderRadius > 2px, backdrop-filter, floating corner pills, stray dots
+    if (tok.get("radius_px") or 0) > 2:
+        tok["radius_px"] = 0
+        record("no-web-ui-chrome", "design_tokens", "Clamped radius_px > 2px to 0px.")
+    for lyr in layers:
+        c = lyr.setdefault("content", {})
+        lid = str(lyr.get("id") or lyr.get("type"))
+        if float(c.get("borderRadius") or c.get("radius_px") or 0) > 2:
+            c["borderRadius"] = 0
+            c["radius_px"] = 0
+            record("no-web-ui-chrome", lid, "Clamped rounded-rectangle borderRadius > 2px to 0px.")
+        if c.get("backdropFilter") or c.get("backdrop_filter"):
+            c.pop("backdropFilter", None)
+            c.pop("backdrop_filter", None)
+            record("no-web-ui-chrome", lid, "Stripped frosted backdrop-filter pill chrome.")
+        if c.get("showDot"):
+            c["showDot"] = False
+            record("no-web-ui-chrome", lid, "Stripped decorative status dot artifact.")
+        if lyr.get("type") == "chapter_badge":
+            cstyle = str(c.get("containerStyle") or (tok.get("inShotChapter") or {}).get("containerStyle") or "none")
+            if cstyle not in ("none", "hairline_rule"):
+                c["containerStyle"] = "none"
+                record("no-web-ui-chrome", lid, f"Replaced '{cstyle}' badge box with bare editorial text.")
+
+    # Rule 3 (no-clipped-bw): Ban pure #000000 (luma < 0.04) and #FFFFFF (luma > 0.96)
+    for store_name, store in (("design_tokens", tok), ("palette", pal)):
+        for ck in ("primary", "surface", "surface_dark", "surface_light", "ink", "matteBlack", "warmPaperWhite", "warmParchment"):
+            val = store.get(ck)
+            if isinstance(val, str) and val.startswith("#"):
+                luma = srgb_luma(val)
+                if luma < 0.04 or luma > 0.96:
+                    fixed = dark_lifted if luma < 0.04 else light_lifted
+                    store[ck] = fixed
+                    record("no-clipped-bw", store_name, f"Clamped clipped color {ck}={val} (luma={luma:.3f}) -> {fixed}.")
+    for lyr in layers:
+        c = lyr.get("content", {})
+        lc = c.get("local_contrast")
+        if isinstance(lc, dict):
+            for ck in ("ink", "scrim", "accent"):
+                val = lc.get(ck)
+                if isinstance(val, str) and val.startswith("#"):
+                    luma = srgb_luma(val)
+                    if luma < 0.04 or luma > 0.96:
+                        fixed = dark_lifted if luma < 0.04 else light_lifted
+                        lc[ck] = fixed
+                        record("no-clipped-bw", str(lyr.get("id")), f"Clamped local_contrast.{ck}={val} -> {fixed}.")
+
+    # Rule 4 (no-muddy-radials): Ban CSS radial-gradient() backgrounds on end cards & intertitles
+    for lyr in layers:
+        c = lyr.get("content", {})
+        lid = str(lyr.get("id") or lyr.get("type"))
+        for bg_k in ("background", "bg", "scrim"):
+            v = str(c.get(bg_k) or "")
+            if "radial-gradient(" in v.lower():
+                c[bg_k] = dark_lifted
+                record("no-muddy-radials", lid, f"Replaced radial-gradient() in '{bg_k}' with flat matte plate.")
+    if "radial-gradient(" in str(tok.get("background", "")).lower():
+        tok["background"] = dark_lifted
+        record("no-muddy-radials", "design_tokens", "Stripped radial-gradient() from design tokens.")
+
+    # Rule 5 (safe-margins): Enforce >= 6.5% X (125px) and >= 7.5% Y (81px) margins on 1920x1080
+    sm = tok.get("safeMargins") or {}
+    min_x = max(0.065, float(sm.get("marginXPct", 6.5)) / 100.0)
+    min_y = max(0.075, float(sm.get("marginYPct", 7.5)) / 100.0)
+    for lyr in layers:
+        c = lyr.get("content", {})
+        lid = str(lyr.get("id") or lyr.get("type"))
+        box = c.get("editorial_box")
+        if isinstance(box, list) and len(box) == 4 and lyr.get("type") not in ("end_card", "monumental_behind"):
+            x1, y1, x2, y2 = [float(v) for v in box]
+            nx1, ny1 = max(min_x, x1), max(min_y, y1)
+            nx2, ny2 = min(1.0 - min_x, x2), min(1.0 - min_y, y2)
+            if nx2 <= nx1 + 0.05:
+                nx2 = min(1.0 - min_x, nx1 + 0.22)
+            if ny2 <= ny1 + 0.04:
+                ny2 = min(1.0 - min_y, ny1 + 0.12)
+            if [nx1, ny1, nx2, ny2] != [x1, y1, x2, y2]:
+                c["editorial_box"] = [round(nx1, 4), round(ny1, 4), round(nx2, 4), round(ny2, 4)]
+                record("safe-margins", lid, f"Clamped editorial_box inside safe margins ({min_x:.3f}, {min_y:.3f}).")
+
+    # Rule 6 (max-frame-density): Max 2 font families per project, >= 70% negative space, <= 3 elements on end card
+    typo = design.get("typography") or {}
+    fams = [f for f in dict.fromkeys([
+        typo.get("display_font") or tok.get("display_font"),
+        typo.get("body_font") or tok.get("body_font"),
+        typo.get("mono_font") or tok.get("mono_font"),
+    ]) if f]
+    if len(fams) > 2:
+        keep = fams[:2]
+        if tok.get("mono_font") not in keep:
+            tok["mono_font"] = keep[1]
+        if typo.get("mono_font") and typo["mono_font"] not in keep:
+            typo["mono_font"] = keep[1]
+        record("max-frame-density", "design_tokens", f"Clamped font families {fams} -> max 2 ({keep}).")
+    neg_pct = float(sm.get("minNegativeSpacePct", 72))
+    if neg_pct < 70:
+        sm["minNegativeSpacePct"] = 70
+        record("max-frame-density", "safeMargins", "Clamped minNegativeSpacePct to >= 70%.")
+
+    # Rule 7 (wcag-legibility): >= 4.5:1 for sublines/chapters, >= 3.0:1 for display >= 48px
+    for lyr in layers:
+        c = lyr.get("content", {})
+        lc = c.get("local_contrast")
+        if isinstance(lc, dict) and lc.get("ink"):
+            min_ratio = 3.0 if (lyr.get("type") == "kinetic_title" and not c.get("subtitle")) else 4.5
+            bg = lc.get("scrim") or dark_lifted
+            ratio = _wcag_ratio(lc["ink"], bg)
+            if ratio < min_ratio:
+                lc["ink"] = light_lifted if _wcag_ratio(light_lifted, bg) >= _wcag_ratio(dark_lifted, bg) else dark_lifted
+                lc["ratio"] = round(_wcag_ratio(lc["ink"], bg), 4)
+                record("wcag-legibility", str(lyr.get("id")), f"Adjusted ink contrast to {lc['ratio']}:1 (>= {min_ratio}:1).")
+
+    # Rule 8 (no-canva-bounce): Ban overshoot bezier (y2>1 or y1<0), elastic/bounce presets, 3D flips, zoom>1.05, translate>32px, duration outside 650-2000ms
+    motion = tok.setdefault("motion", {})
+    ease_str = str(tok.get("easing") or motion.get("easing") or "")
+    m_bez = re.match(r"cubic-bezier\(\s*([-.\d]+)\s*,\s*([-.\d]+)\s*,\s*([-.\d]+)\s*,\s*([-.\d]+)\s*\)", ease_str)
+    if m_bez:
+        y1, y2 = float(m_bez.group(2)), float(m_bez.group(4))
+        if y1 < 0.0 or y2 > 1.0:
+            safe_ez = "cubic-bezier(0.16, 1.0, 0.3, 1.0)"
+            tok["easing"] = safe_ez
+            motion["easing"] = safe_ez
+            record("no-canva-bounce", "motion", f"Clamped overshoot bezier ({y1}, {y2}) -> {safe_ez}.")
+    elif any(bad in ease_str.lower() for bad in ("bounce", "elastic", "back", "overshoot")):
+        tok["easing"] = "cubic-bezier(0.16, 1.0, 0.3, 1.0)"
+        motion["easing"] = tok["easing"]
+        record("no-canva-bounce", "motion", f"Replaced banned preset '{ease_str}' with smooth settle.")
+    dur_ms = int(motion.get("durationMs", 1400))
+    if dur_ms < 650 or dur_ms > 2000:
+        motion["durationMs"] = max(650, min(2000, dur_ms))
+        record("no-canva-bounce", "motion", f"Clamped motion.durationMs {dur_ms} -> {motion['durationMs']}.")
+    in_shot_m = motion.get("inShot") if isinstance(motion.get("inShot"), dict) else {}
+    if float(in_shot_m.get("risePx") or 0) > 32:
+        in_shot_m["risePx"] = 32
+        record("no-canva-bounce", "motion.inShot", "Clamped risePx > 32px to 32px.")
+    if float(in_shot_m.get("scaleFrom") or 1.0) > 1.05:
+        in_shot_m["scaleFrom"] = 1.05
+        record("no-canva-bounce", "motion.inShot", "Clamped scaleFrom > 1.05x to 1.05x.")
+    ec_m = motion.get("endCard") if isinstance(motion.get("endCard"), dict) else {}
+    if float(ec_m.get("scaleFrom") or 1.0) > 1.05:
+        ec_m["scaleFrom"] = 1.05
+        record("no-canva-bounce", "motion.endCard", "Clamped endCard scaleFrom > 1.05x to 1.05x.")
+    for lyr in layers:
+        c = lyr.get("content", {})
+        if c.get("rotateX") or c.get("rotateY"):
+            c.pop("rotateX", None)
+            c.pop("rotateY", None)
+            record("no-canva-bounce", str(lyr.get("id")), "Removed banned 3D flip rotation.")
+
+    # Rule 9 (hierarchy-ratio): brandMark / subline >= 3.0 and uppercase <= 24px tracking >= 0.08em
+    bm = tok.get("brandMark") or {}
+    sl = tok.get("subline") or {}
+    bm_px = float(bm.get("fontSizePx") or 68)
+    sl_px = float(sl.get("fontSizePx") or 17)
+    if sl_px > 0 and (bm_px / sl_px) < 3.0:
+        sl["fontSizePx"] = max(14, int(bm_px // 3.0))
+        sl["scaleRatio"] = round(bm_px / sl["fontSizePx"], 2)
+        record("hierarchy-ratio", "subline", f"Adjusted subline fontSizePx so ratio >= 3.0x ({sl['scaleRatio']}x).")
+    for section_name in ("subline", "inShotChapter"):
+        sec = tok.get(section_name)
+        if isinstance(sec, dict) and str(sec.get("textTransform", "")).lower() == "uppercase" and float(sec.get("fontSizePx") or 18) <= 24:
+            if float(sec.get("letterSpacingEm") or 0.0) < 0.08:
+                sec["letterSpacingEm"] = 0.08
+                record("hierarchy-ratio", section_name, "Clamped uppercase small-text tracking to >= 0.08em.")
+
+    # Rule 10 (filmic-finish-guard): Ensure post-composite grain + gradfun anti-banding dither configured
+    fg = str(tok.get("ffmpegFiltergraph") or "")
+    if fg and ("noise=" not in fg or "gradfun=" not in fg):
+        if "noise=" not in fg:
+            fg = (fg + "," if fg else "") + "noise=c0s=3:c1s=1:c2s=1:allf=t+u"
+        if "gradfun=" not in fg:
+            fg = (fg + "," if fg else "") + "gradfun=strength=1.0:radius=16"
+        tok["ffmpegFiltergraph"] = fg
+        record("filmic-finish-guard", "design_tokens", "Appended post-composite noise + gradfun filtergraph.")
+
+    design["tokens"] = tok
+    if pal:
+        design["palette"] = pal
+    return {
+        "passed": len(violations) == 0,
+        "rules_checked": 10,
+        "violations": violations,
+        "clamped": clamped,
+    }
+
+
+def ground_chapter_copy(
+    label: str,
+    vision_summary: str = "",
+    role: str = "",
+    shot_idx: int = 0,
+) -> str:
+    """Ground in-shot chapter labels in the actual visual action of the owning shot."""
+    raw = str(label or "").strip()
+    vis = str(vision_summary or "").lower()
+    r = str(role or "").lower()
+    low = raw.lower()
+    premature_pour = any(tok in low for tok in ("latte", "milk", "microfoam", "foam", "final cup", "serve"))
+    vis_is_pour = any(tok in vis for tok in ("latte", "milk", "pitcher", "microfoam", "finished cup", "mug"))
+    vis_is_prep_extract = any(tok in vis for tok in ("portafilter", "tamp", "espresso", "extract", "machine", "grinder", "beans", "brew"))
+    if (premature_pour and not vis_is_pour and (vis_is_prep_extract or r in ("prep", "process", "hook") or shot_idx == 0)) or not raw:
+        if "tamp" in vis or r == "prep":
+            return "ESPRESSO PREP"
+        if "grind" in vis or "bean" in vis:
+            return "FRESH GRIND"
+        if any(k in vis for k in ("portafilter", "espresso", "extract", "machine", "brew", "crema")):
+            return "EXTRACTION"
+        if vis_is_pour or r in ("reveal", "climax"):
+            return "LATTE ART"
+        return raw or "OPENING"
+    return raw
 
 
 def kinetic_timing(word_count, available_frames, fps, *, line_count=1, extra_word_frames=0):
@@ -269,7 +672,7 @@ def schedule_kinetic_layers(layers, shots, fps):
 
 def overlay_regions(width, height, *, vertical_inset=0.0):
     portrait = height > width
-    x1, y1, x2, y2 = (0.055, 0.10, 0.83, 0.79) if portrait else (0.055, 0.07, 0.945, 0.93)
+    x1, y1, x2, y2 = (0.065, 0.10, 0.83, 0.79) if portrait else (0.065, 0.075, 0.935, 0.925)
     y1, y2 = max(y1, vertical_inset), min(y2, 1 - vertical_inset)
     if y2 - y1 < 0.18:
         return {}
@@ -314,8 +717,8 @@ def choose_compact_overlay_zone(preferred, boxes, width, height, *, vertical_ins
             return name, box
     # Search the whole title-safe area for a readable compact card, including
     # top-center space overlooked by the six left/right editorial zones.
-    x_min, x_max = 0.055, 0.83 if height > width else 0.945
-    y_min, y_max = max(0.07, vertical_inset), min(0.93, 1 - vertical_inset)
+    x_min, x_max = 0.065, 0.83 if height > width else 0.935
+    y_min, y_max = max(0.075, vertical_inset), min(0.925, 1 - vertical_inset)
     bw, bh = 0.27 if height > width else 0.23, 0.10
     candidates = []
     if y_max - y_min >= bh:
@@ -334,13 +737,13 @@ def choose_compact_overlay_zone(preferred, boxes, width, height, *, vertical_ins
 
 
 # Rendered pixel checks operate on decoded BGRA, independent of browser telemetry.
-def rendered_pixel_stats(plate, *, end_card=False, compact_card=True, expected_chars=0):
+def rendered_pixel_stats(plate, *, end_card=False, compact_card=True, expected_chars=0, transparent_end_card=False):
     import cv2
 
     if plate is None or plate.ndim != 3 or plate.shape[2] != 4:
         return {"passed": False, "opaque_pixel_ratio": 0.0}
     alpha = cv2.extractChannel(plate, 3)
-    opaque = cv2.compare(alpha, 240 if end_card else 128, cv2.CMP_GE)
+    opaque = cv2.compare(alpha, 240 if (end_card and not transparent_end_card) else 128, cv2.CMP_GE)
     ratio = cv2.countNonZero(opaque) / alpha.size
     bx, by, bw, bh = cv2.boundingRect(opaque)
     if not bw or not bh:
@@ -366,7 +769,8 @@ def rendered_pixel_stats(plate, *, end_card=False, compact_card=True, expected_c
         glyph_components = sum(1 for component in components[1:count]
                                if component[cv2.CC_STAT_AREA] >= 3)
         collapsed = glyph_components < 2
-    passed = ratio >= (0.95 if end_card else 0.001) and bright >= 0.00015 and not dead_space and not collapsed
+    min_ratio = 0.95 if (end_card and not transparent_end_card) else 0.00025
+    passed = ratio >= min_ratio and bright >= 0.00015 and not dead_space and not collapsed
     return {"passed": passed, "opaque_pixel_ratio": ratio, "bright_pixel_ratio": bright,
             "card_area_ratio": card_area, "collapsed_glyphs": collapsed}
 
@@ -376,9 +780,15 @@ def editorial_fallback_plate(layer, design, width, height, concept):
     import numpy as np
     import cv2
 
+    tokens = design.get("tokens") or {}
     palette = design.get("palette", {})
     content = layer.get("content", {})
     end_card = layer["type"] == "end_card"
+    transparent_ec = end_card and (tokens.get("endCard") or {}).get("plateMode") == "footage_hold"
+    dark_bg = clamp_lifted_hex(tokens.get("surface_dark") or palette.get("primary") or "#141312",
+                               dark_fallback="#141312", light_fallback="#F4F0EA")
+    ink_fg = clamp_lifted_hex(tokens.get("surface_light") or palette.get("ink") or "#F4F0EA",
+                              dark_fallback="#141312", light_fallback="#F4F0EA")
     lines = ([content.get("brand") or concept.get("brand_or_subject"), content.get("tagline")]
              if end_card else [content.get("label"), content.get("headline"), *(content.get("lines") or []),
                                content.get("name"), content.get("title"), content.get("metric"),
@@ -386,14 +796,17 @@ def editorial_fallback_plate(layer, design, width, height, concept):
     lines = [str(line).strip() for line in lines if line and str(line).strip()]
     if not lines:
         lines = [concept.get("brand_or_subject") or "LEAFRAY"]
-    image = Image.new("RGBA", (width, height), "#111318" if end_card else (0, 0, 0, 0))
+    image = Image.new("RGBA", (width, height), dark_bg if (end_card and not transparent_ec) else (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    font_path = Path(r"C:\Windows\Fonts\segoeuib.ttf")
-    max_width = int(width * (0.84 if end_card else 0.44))
+    bm = tokens.get("brandMark") or {}
+    req_family = str(bm.get("fontFamily") or tokens.get("display_font") or "Inter")
+    req_weight = int(bm.get("fontWeight") or (500 if req_family == "Inter" else 400))
+    font_path = resolve_local_font_path(req_family, req_weight, "normal") or Path(r"C:\Windows\Fonts\segoeuib.ttf")
+    max_width = int(width * (0.80 if end_card else 0.44))
     if not end_card and content.get("editorial_box"):
         box = content["editorial_box"]
         max_width = min(max_width, max(60, int((box[2] - box[0]) * width) - 48))
-    size = max(24, int(height * (0.085 if end_card else 0.045)))
+    size = max(24, int(height * (0.070 if end_card else 0.032)))
     while True:
         font = ImageFont.truetype(str(font_path), size)
         text_width = max(draw.textlength(line, font=font) for line in lines)
@@ -407,26 +820,32 @@ def editorial_fallback_plate(layer, design, width, height, concept):
     if end_card:
         x, y = (width - card_width) // 2, (height - card_height) // 2
     else:
-        box = content.get("editorial_box", [0.06, 0.08, 0.5, 0.4])
-        x = min(width - card_width - pad, max(pad, int(box[0] * width)))
-        y = min(height - card_height - pad, max(pad, int(box[1] * height)))
-        draw.rounded_rectangle((x, y, x + card_width, y + card_height), radius=pad,
-                               fill="#111318", outline=palette.get("accent", "#e0a964"), width=2)
+        margin_x = max(pad, int(width * 0.065))
+        margin_y = max(pad, int(height * 0.075))
+        box = content.get("editorial_box", [0.075, 0.08, 0.5, 0.4])
+        x = min(width - card_width - margin_x, max(margin_x, int(box[0] * width)))
+        y = min(height - card_height - margin_y, max(margin_y, int(box[1] * height)))
+        # Clean linear dark scrim + 1px Swiss hairline rule (no rounded pill boxes)
+        draw.rectangle((x, y, x + card_width, y + card_height), fill=(20, 19, 18, 128))
+        draw.line((x + pad, y + card_height - 2, x + card_width - pad, y + card_height - 2),
+                  fill=ink_fg, width=1)
     for i, line in enumerate(lines):
         tx = x + (card_width - draw.textlength(line, font=font)) / 2 if end_card else x + pad
-        draw.text((tx, y + pad + i * line_height), line, font=font, fill="#ffffff")
+        draw.text((tx, y + pad + i * line_height), line, font=font, fill=ink_fg)
     return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGBA2BGRA)
 
 
 def verify_editorial_plate(plate, layer, design, width, height, concept):
     """Validate an editorial BGRA plate and regenerate visible copy if needed."""
     end_card = layer["type"] == "end_card"
-    stats = rendered_pixel_stats(plate, end_card=end_card,
+    tokens = (design or {}).get("tokens") or {}
+    transparent_ec = end_card and (tokens.get("endCard") or {}).get("plateMode") == "footage_hold"
+    stats = rendered_pixel_stats(plate, end_card=end_card, transparent_end_card=transparent_ec,
                                  compact_card=layer["type"] in {"chapter_badge", "glass_card", "emphasis_card", "lower_third"})
     if stats["passed"]:
         return stats, None
     fallback = editorial_fallback_plate(layer, design, width, height, concept)
-    checked = rendered_pixel_stats(fallback, end_card=end_card)
+    checked = rendered_pixel_stats(fallback, end_card=end_card, transparent_end_card=transparent_ec)
     if not checked["passed"]:
         raise RuntimeError(f"Editorial fallback failed pixel gate: {layer.get('id', layer['type'])}")
     return {**stats, "fallback": checked}, fallback

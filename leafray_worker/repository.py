@@ -257,16 +257,22 @@ class ProjectRepository:
                 ).fetchone()
         choices_payload = CreativeChoicesModel().model_dump(mode="json")
         bollywood_sounds = False
+        visual_archetype = "auto"
         if choices_row is not None:
             try:
                 raw_c = json.loads(choices_row["choices_json"])
                 if isinstance(raw_c, dict):
                     bollywood_sounds = bool(raw_c.pop("bollywood_sounds", False))
+                    visual_archetype = str(raw_c.pop("visual_archetype", "auto") or "auto")
                 choices_payload = CreativeChoicesModel.model_validate(raw_c).model_dump(mode="json")
             except Exception:
                 pass
         if row is None:
-            return CreativeIntent(creative_choices=choices_payload, bollywood_sounds=bollywood_sounds).model_dump(mode="json") | {"updated_at": None}
+            return CreativeIntent(
+                creative_choices=choices_payload,
+                bollywood_sounds=bollywood_sounds,
+                visual_archetype=visual_archetype,
+            ).model_dump(mode="json") | {"updated_at": None}
         return {
             "prompt": row["prompt"],
             "niche": row["niche"],
@@ -283,6 +289,7 @@ class ProjectRepository:
             "render_quality_preset": row["render_quality_preset"],
             "creative_choices": choices_payload,
             "bollywood_sounds": bollywood_sounds,
+            "visual_archetype": visual_archetype,
             "updated_at": row["updated_at"],
         }
 
@@ -362,7 +369,10 @@ class ProjectRepository:
                     project_id,
                     json.dumps(
                         intent.creative_choices.model_dump(mode="json")
-                        | {"bollywood_sounds": bool(intent.bollywood_sounds)}
+                        | {
+                            "bollywood_sounds": bool(intent.bollywood_sounds),
+                            "visual_archetype": str(getattr(intent, "visual_archetype", "auto") or "auto"),
+                        }
                     ),
                     now,
                 ),

@@ -49,7 +49,7 @@ from .creative_knowledge import (
     summarize_capabilities_for_director,
 )
 from .creative_contracts import CreativeChoices
-from .editorial_graphics import template_allows_overlay, ensure_closing_card, copy_glossary, design_tokens, enforce_copy, schedule_kinetic_layers, validate_copy
+from .editorial_graphics import template_allows_overlay, ensure_closing_card, copy_glossary, design_tokens, enforce_copy, ground_chapter_copy, lint_scene, schedule_kinetic_layers, validate_copy
 from .grader import compute_shot_lab_correction, select_sequence_wb_anchor
 from .math_motion import build_parametric_svg_spec
 from .narrative_editor import (
@@ -1075,6 +1075,21 @@ def _write_camera_transition_report(path: Path, comp: dict[str, Any]) -> None:
     staging.replace(path)
 
 
+def _ground_chapter_copy(
+    label: str,
+    owner_shot: dict[str, Any] | None,
+    by_path: dict[str, Any],
+    shot_idx: int = 0,
+) -> str:
+    """Ground in-shot chapter labels in the actual visual action of the owning shot."""
+    if owner_shot is None:
+        return str(label or "").strip()
+    src = by_path.get(owner_shot.get("source_path", ""))
+    vis = str(getattr(src, "vision_summary", "") or "")
+    role = str(owner_shot.get("role") or "")
+    return ground_chapter_copy(label, vision_summary=vis, role=role, shot_idx=shot_idx)
+
+
 def _compile_blueprint_to_composition(
     bp: dict[str, Any],
     analyses: list[SourceAnalysis],
@@ -1090,6 +1105,7 @@ def _compile_blueprint_to_composition(
     denoise_dialogue: bool = False,
     enable_depth_parallax: bool = False,
     creative_choices: dict[str, Any] | CreativeChoices | None = None,
+    visual_archetype: str = "auto",
 ) -> dict[str, Any]:
     by_alias = {a.alias: a for a in analyses if a.kind == "video"}
     video_clips = list(by_alias.values())
@@ -1599,8 +1615,15 @@ def _compile_blueprint_to_composition(
     else:
         pal["surface"] = primary_bg
     family = " ".join(str(bp.get(key, "")) for key in ("production_type", "niche", "art_style"))
-    tokens = design_tokens(pal, family, bp["display_font"], bp.get("motion_ease", "softLand"),
-                           template_id=template_id)
+    eff_archetype = str(visual_archetype or os.environ.get("LEAFRAY_VISUAL_ARCHETYPE", "auto") or "auto")
+    tokens = design_tokens(
+        pal, family, bp["display_font"], bp.get("motion_ease", "softLand"),
+        template_id=template_id, visual_archetype=eff_archetype, prompt=user_prompt,
+    )
+    pal["primary"] = tokens["primary"]
+    pal["accent"] = tokens["accent"]
+    pal["surface"] = tokens["surface_dark"]
+    pal["ink"] = tokens["surface_light"]
 
     # Build graphics layers
     layers_out: list[dict[str, Any]] = []
@@ -1677,10 +1700,19 @@ def _compile_blueprint_to_composition(
                 "tokens": tokens,
             }
         elif gtype == "chapter_badge":
+            owner = _find_best_owning_shot(g_start, g_end, shots_out)
+            owner_idx = shots_out.index(owner) if owner in shots_out else 0
+            ch_tok = tokens.get("inShotChapter") or {}
+            anchor = ch_tok.get("anchor", "bottom-left")
+            zone = "bottom_left" if "bottom" in anchor else ("top_left" if "left" in zone else "top_right")
+            grounded_label = _ground_chapter_copy(
+                _clean_copy(g["headline"] or g["kicker"]), owner, by_path, owner_idx,
+            )
             content = {
-                "align": "top_left" if "left" in zone else "top_right",
+                "align": anchor,
                 "code": _clean_metric(g.get("metric", ""), f"{idx + 1:02d}"),
-                "label": _clean_copy(g["headline"] or g["kicker"]),
+                "label": grounded_label,
+                "containerStyle": ch_tok.get("containerStyle", "none"),
                 "tokens": tokens,
             }
         elif gtype == "emphasis_card":
@@ -1762,11 +1794,10 @@ def _compile_blueprint_to_composition(
             min_hero_end = (last_shot_start + min(1.85, max(1.15, last_dur * 0.48))) if last_dur >= 2.2 else max(0.0, total_dur - 1.8)
             g_start = max(min_hero_end, min(total_dur - 1.65, total_dur - ec_len))
             content = {
-                "monogram": _clean_copy(bp["monogram"]) or "LR",
                 "brand": _clean_copy(bp["brand_or_subject"]),
                 "tagline": _clean_copy(bp["tagline"]),
                 "intensity": 0.78,
-                "show_rings": True,
+                "show_rings": False,
             }
 
         layers_out.append({
@@ -1789,10 +1820,16 @@ def _compile_blueprint_to_composition(
         opening = next((layer for layer in layers_out if layer["type"] == "kinetic_title"), None)
         if opening is not None:
             content = opening["content"]
-            label = " ".join(content.get("lines") or []) or bp["brand_or_subject"]
+            raw_lbl = " ".join(content.get("lines") or []) or bp["brand_or_subject"]
+            owner = _find_best_owning_shot(opening["start_s"], opening["end_s"], shots_out)
+            owner_idx = shots_out.index(owner) if owner in shots_out else 0
+            ch_tok = tokens.get("inShotChapter") or {}
             opening.update(type="chapter_badge", content={
-                "label": label, "code": "01", "preferred_zone": content.get("preferred_zone", "top_left"),
-                "align": "top_left",
+                "label": _ground_chapter_copy(raw_lbl, owner, by_path, owner_idx),
+                "code": "01",
+                "preferred_zone": "bottom_left" if "bottom" in str(ch_tok.get("anchor", "bottom-left")) else content.get("preferred_zone", "bottom_left"),
+                "align": ch_tok.get("anchor", "bottom-left"),
+                "containerStyle": ch_tok.get("containerStyle", "none"),
             })
 
     # Add perspective ground telemetry ONLY when explicitly allowed by niche/template
@@ -1817,7 +1854,7 @@ def _compile_blueprint_to_composition(
             "content": {"label": _clean_copy(vfx_cfg["ground_label"]) or "KINETIC TRACK", "tokens": tokens},
         })
 
-    # Ensure commercial / brand edits always land with a crisp opaque closing end_card
+    # Ensure commercial / brand edits always land with a crisp closing end_card
     if not any(l.get("type") == "end_card" for l in layers_out) and (
         bp["production_type"] == "commercial" or template_id in ("commercial-ads", "restaurant-food", "personal-branding")
     ):
@@ -1830,11 +1867,10 @@ def _compile_blueprint_to_composition(
             "end_s": round(total_dur, 3),
             "z_layer": "foreground_overlay",
             "content": {
-                "monogram": _clean_copy(bp.get("monogram") or "LR") or "LR",
                 "brand": _clean_copy(bp.get("brand_or_subject") or "LEAFRAY"),
                 "tagline": _clean_copy(bp.get("tagline") or ""),
                 "intensity": 0.85,
-                "show_rings": True,
+                "show_rings": False,
                 "preferred_zone": "center",
             },
         })
@@ -2069,13 +2105,14 @@ def _compile_blueprint_to_composition(
             else:
                 creative_fields["meme_planning_status"] = "optional_planner_unavailable"
 
-    return {
+    compiled_comp = {
         **creative_fields,
         "meta": {
             "id": comp_id,
             "title": f"{bp['brand_or_subject']} — {bp['theme'][:60]}",
             "production_type": bp["production_type"],
             "template_id": template_id,
+            "visual_archetype": tokens.get("archetype_id", "swiss_minimalist_coffee"),
             "version": version,
             "width": width,
             "height": height,
@@ -2107,20 +2144,20 @@ def _compile_blueprint_to_composition(
         },
         "design_system": {
             "tokens": tokens,
-            "palette": {**pal, "muted": "#9aa4b2"},
+            "palette": {**pal, "muted": tokens.get("palette", {}).get("mutedInkSecondary", "#9aa4b2")},
             "typography": {
                 "display_font": tokens["display_font"],
                 "body_font": tokens["body_font"],
                 "mono_font": tokens["mono_font"],
-                "display_tracking_em": 0.04,
+                "display_tracking_em": float(tokens.get("brandMark", {}).get("letterSpacingEm", 0.04)),
                 "uppercase_headers": bp["production_type"] != "dialogue_short",
             },
             "materials": {
-                "glass_blur_px": 16,
-                "glass_opacity": 0.76,
-                "specular_intensity": 0.65,
+                "glass_blur_px": 0,
+                "glass_opacity": 0.85,
+                "specular_intensity": 0.0,
                 "letterbox_ratio": float(bp["letterbox_ratio"]) if width >= height else 0.0,
-                "motion_ease": bp.get("motion_ease", "softLand"),
+                "motion_ease": tokens.get("easing", bp.get("motion_ease", "softLand")),
                 "art_style": bp.get("art_style", "cinematic_editorial"),
             },
         },
@@ -2134,6 +2171,8 @@ def _compile_blueprint_to_composition(
         "color_grading": color_cfg,
         "audio_design": audio_cfg,
     }
+    lint_scene(compiled_comp, compiled_comp["design_system"]["tokens"], mutate=True)
+    return compiled_comp
 
 
 def _generate_ai_blueprint(
@@ -2210,6 +2249,7 @@ def _generate_ai_blueprint(
         f"Use candidate_windows in/out. Role targets: {json.dumps(ROLE_DURATION_S, separators=(',', ':'))}.\n"
         "Scales: contrast 1.08..1.24, saturation 1.00..1.16, zoom_end 1.06..1.16, temperature -0.22..+0.22, bpm 88..136, music_gain_db -14..-8.\n"
         "Concise natural copy (2-5 words, <=4 graphics). Never use 'POWER', 'none', 'Daily Roised', or underscores.\n"
+        "CHAPTER COPY GROUNDING: Match every chapter_badge/title strictly to the visual action of its owning shot (e.g. '01 — ESPRESSO PREP' or '01 — EXTRACTION' on portafilter/brewing shots; NEVER label a prep/extraction shot 'LATTE ART' before milk is poured).\n"
         f"Brief: {user_prompt}\n"
         f"Niche: {json.dumps(niche_brief, separators=(',', ':'))}\n"
         f"Clips: {json.dumps(clip_summaries, separators=(',', ':'))}\n"
@@ -2400,6 +2440,7 @@ def run_pro_studio_workflow(
     asr_backend: str = "auto",
     llm_backend: str = "llama_cpp",
     creative_choices: dict[str, Any] | CreativeChoices | None = None,
+    visual_archetype: str = "auto",
 ) -> dict[str, Any]:
     """Execute the full 9-step autonomous Pro Studio workflow and deliver initial + revised final 1080p MP4s."""
     configure_runtime_paths()
@@ -2436,7 +2477,7 @@ def run_pro_studio_workflow(
         bp_v1, analyses, comp_id=benchmark_id, version="v1_initial",
         output_mp4=v1_mp4, width=width, height=height, user_prompt=user_prompt, template_id=template_id,
         voiceover_text=voiceover_text, denoise_dialogue=denoise_dialogue, enable_depth_parallax=enable_depth_parallax,
-        creative_choices=creative_choices,
+        creative_choices=creative_choices, visual_archetype=visual_archetype,
     )
     selection_path = work_dir / "clip_selection_report.json"
     _write_clip_selection_report(selection_path, comp_v1, comp_v1)
@@ -2511,7 +2552,7 @@ def run_pro_studio_workflow(
             bp_v2, analyses, comp_id=benchmark_id, version="v2_final",
             output_mp4=v2_mp4, width=width, height=height, user_prompt=user_prompt, template_id=template_id,
             voiceover_text=voiceover_text, denoise_dialogue=denoise_dialogue, enable_depth_parallax=enable_depth_parallax,
-            creative_choices=creative_choices,
+            creative_choices=creative_choices, visual_archetype=visual_archetype,
         )
 
         pre_veto = validate_revision_candidate(

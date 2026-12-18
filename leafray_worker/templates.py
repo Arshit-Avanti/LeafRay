@@ -12,6 +12,13 @@ MemeStyleChoice = Literal["global", "indian_desi", "gaming_sports", "reaction_on
 SfxPackChoice = Literal["off", "editorial", "creator_meme", "cinematic"]
 SfxIntensityChoice = Literal["low", "medium", "high"]
 MusicBedModeChoice = Literal["auto_cc0", "off", "custom"]
+VisualArchetypeChoice = Literal[
+    "auto",
+    "swiss_minimalist_coffee",
+    "quiet_editorial_a24",
+    "high_contrast_luxury_aesop",
+    "punchy_kinetic_reels",
+]
 
 ShortLabel = Annotated[str, Field(min_length=1, max_length=120)]
 ShortNotes = Annotated[str, Field(max_length=500)]
@@ -64,6 +71,7 @@ class CreativeIntent(StrictTemplateModel):
     llm_backend: Literal["llama_cpp", "openvino_genai"] = "llama_cpp"
     creative_choices: CreativeChoicesModel = Field(default_factory=CreativeChoicesModel)
     bollywood_sounds: bool = False
+    visual_archetype: VisualArchetypeChoice = "auto"
 
 
 class TemplateDefinition(StrictTemplateModel):

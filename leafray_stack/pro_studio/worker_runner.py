@@ -29,8 +29,11 @@ def main() -> int:
     else:
         os.environ.pop("LEAFRAY_BOLLYWOOD_SOUNDS", None)
     extra_kwargs = {}
-    if "creative_choices" in inspect.signature(run_pro_studio_workflow).parameters:
+    sig_params = inspect.signature(run_pro_studio_workflow).parameters
+    if "creative_choices" in sig_params:
         extra_kwargs["creative_choices"] = creative_choices
+    if "visual_archetype" in sig_params:
+        extra_kwargs["visual_archetype"] = str(cfg.get("visual_archetype", "auto") or "auto")
     with wait_for_inference_slot(300):
         report = run_pro_studio_workflow(
             benchmark_id=str(cfg["benchmark_id"]),

@@ -66,12 +66,12 @@
             "surface_light": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
             "radius_px": { "type": "number", "minimum": 0, "maximum": 64 },
             "stroke_px": { "type": "number", "minimum": 0, "maximum": 8 },
-            "shadow": { "const": "0 14px 36px #0007" },
+            "shadow": { "type": "string" },
             "grid_px": { "type": "number", "minimum": 4, "maximum": 32 },
-            "easing": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9]*$" },
-            "display_font": { "enum": ["Cormorant Garamond", "Instrument Serif", "Syne", "Barlow Condensed"] },
-            "body_font": { "enum": ["Inter", "JetBrains Mono"] },
-            "mono_font": { "const": "JetBrains Mono" },
+            "easing": { "type": "string" },
+            "display_font": { "enum": ["Cormorant Garamond", "Inter", "Marcellus", "Archivo", "Instrument Serif", "Syne", "Barlow Condensed"] },
+            "body_font": { "enum": ["IBM Plex Mono", "Space Mono", "Work Sans", "Inter", "Cormorant Garamond", "Marcellus", "Archivo", "JetBrains Mono"] },
+            "mono_font": { "enum": ["IBM Plex Mono", "Space Mono", "JetBrains Mono"] },
             "script_fallback": { "const": "Noto Sans Devanagari" },
             "numeric_variant": { "const": "tabular-nums" }
           }
@@ -414,7 +414,7 @@
         "music_bed": {
           "type": "object",
           "properties": {
-            "style": { "type": "string", "enum": ["luxury_pulse", "cinematic_percussion", "warm_documentary", "minimal_ambient", "epiano_lofi", "none"] },
+            "style": { "type": "string", "enum": ["luxury_pulse", "cinematic_percussion", "warm_documentary", "minimal_ambient", "epiano_lofi", "cafe_lofi", "upbeat_commercial", "cinematic_warm", "high_energy_pulse", "podcast_ambient", "none"] },
             "bpm": { "type": "number" },
             "root_hz": { "type": "number" },
             "gain_db": { "type": "number" },

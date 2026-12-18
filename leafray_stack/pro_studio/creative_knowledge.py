@@ -58,28 +58,30 @@ MOTION_DESIGN_LAWS: dict[str, Any] = {
         "page_transition": [400, 600],
         "dramatic_reveal": [600, 1200],
     },
-    "overshoot_budget": {"premium": 0.0, "feedback": 0.05, "success": 0.10, "celebration": 0.20},
+    "overshoot_budget": {"premium": 0.0, "feedback": 0.0, "success": 0.0, "celebration": 0.0},
     "restraint_rules": [
         "One lit focal element per frame — never scatter competing headlines.",
         "At most 25% of beats carry climax emphasis; endings grow quieter or cleaner.",
         "Hold stillness before important turns so motion carries meaning.",
+        "Zero Canva bounce/overshoot, zero radial gradients, zero rounded frosted pills.",
     ],
 }
 
-# 4. Vincentwei1021/mg-styles-15 + huashu-art-motion + anidoodle — Visual & Art Styles
+# 4. Studio Archetypes (design_tokens.json) + Visual & Art Styles
 ART_MOTION_STYLES: dict[str, dict[str, str]] = {
+    "quiet_editorial_a24": {"look": "Cormorant Garamond + IBM Plex Mono, bare bottom-left chapter, 84% negative space, A24 cadence", "source": "design_tokens.json"},
+    "swiss_minimalist_coffee": {"look": "Inter Medium + Space Mono, 12-col Swiss grid, 1px hairline rule, warm paper & matte espresso", "source": "design_tokens.json"},
+    "high_contrast_luxury_aesop": {"look": "Marcellus + Work Sans Light, 86% negative space, apothecary umber & warm parchment", "source": "design_tokens.json"},
+    "punchy_kinetic_reels": {"look": "Archivo ExtraBold + Inter Medium, tight baseline clip-mask snap, matte carbon & vermilion", "source": "design_tokens.json"},
     "cinematic_editorial": {"look": "Filmic S-curve, clean serif/sans contrast, subtle halation, restrained typography", "source": "pro_studio + cinetic"},
-    "luxury_glass": {"look": "Warm obsidian glassmorphic cards, specular rim sweeps, Cormorant Garamond", "source": "pro_studio + motionmaxxing"},
-    "kinetic_hud": {"look": "Crisp telemetry reticles, monospace readouts, velocity/pose callouts", "source": "mg-styles-15 (22-hud) + teardown"},
+    "kinetic_hud": {"look": "Crisp telemetry reticles, monospace readouts, velocity/pose callouts (sports/action only)", "source": "mg-styles-15 (22-hud) + teardown"},
     "cel_boil": {"look": "Hand-drawn SVG/ink turbulence jitter on twos/fours with warm paper grain", "source": "mg-styles-15 (05-cel-boil) + anidoodle"},
     "collage_editorial": {"look": "Cut-paper layering, tactile grain, halftone dot accents", "source": "mg-styles-15 (06-collage) + huashu-art-motion"},
     "bauhaus_geometric": {"look": "Bold primary geometric planes, rhythmic grid wipes, crisp sans", "source": "mg-styles-15 (09-bauhaus)"},
     "liquid_fluid": {"look": "Navier-Stokes WebGL fluid swirls and liquid distortion wipes", "source": "WebGL-Fluid-Simulation + mg-styles-15 (07-liquid)"},
-    "aurora_glass": {"look": "Soft luminous gradients, floating glass panels, gentle ambient drift", "source": "mg-styles-15 (12-aurora-glass)"},
     "isometric_anatomy": {"look": "4-tone directional isometric cutaway parts with exploded assembly", "source": "anatomy-reveal-skill + teardown"},
     "math_3b1b": {"look": "Dark slate geometric grid, glowing parametric curves & GSAP stroke draw-on", "source": "manim + huashu-art-motion + motion-canvas"},
     "ink_wash": {"look": "Sumi-e/wash bleed, organic paper grain, poetic negative space", "source": "huashu-art-motion + anidoodle"},
-    "synthwave_chrome": {"look": "Horizon perspective grid, anamorphic specular streak, warm-cyan contrast", "source": "mg-styles-15 (10-synthwave)"},
 }
 
 # 5. JuneYaooo/rea-video — Cinematography Breakdown Vocabulary

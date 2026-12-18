@@ -1,0 +1,340 @@
+{
+  "schemaVersion": 1,
+  "canvasReference": {
+    "width": 1920,
+    "height": 1080
+  },
+  "templateDefaultMapping": {
+    "cinematic": "quiet_editorial_a24",
+    "documentary": "quiet_editorial_a24",
+    "restaurant-food": "swiss_minimalist_coffee",
+    "commercial-ads": "high_contrast_luxury_aesop",
+    "personal-branding": "high_contrast_luxury_aesop",
+    "high-energy-motion": "punchy_kinetic_reels",
+    "viral-shorts": "punchy_kinetic_reels",
+    "podcast": "swiss_minimalist_coffee",
+    "educational": "swiss_minimalist_coffee",
+    "ai-auto-director": "swiss_minimalist_coffee"
+  },
+  "archetypes": {
+    "quiet_editorial_a24": {
+      "id": "quiet_editorial_a24",
+      "label": "Quiet Editorial / A24 Cinema",
+      "uiLabel": "Quiet Editorial A24",
+      "description": "Cormorant Garamond + IBM Plex Mono, generous 84% negative space, bare bottom-left chapter type, optical-center title plate.",
+      "maxFontFamilies": 2,
+      "brandMark": {
+        "fontFamily": "Cormorant Garamond",
+        "fontWeight": 400,
+        "fontSizePx": 84,
+        "letterSpacingEm": 0.14,
+        "lineHeight": 1.08,
+        "textTransform": "uppercase"
+      },
+      "subline": {
+        "fontFamily": "IBM Plex Mono",
+        "fontWeight": 300,
+        "fontSizePx": 18,
+        "letterSpacingEm": 0.22,
+        "textTransform": "uppercase",
+        "scaleRatio": 4.67
+      },
+      "inShotChapter": {
+        "fontFamily": "IBM Plex Mono",
+        "fontWeight": 400,
+        "fontSizePx": 20,
+        "letterSpacingEm": 0.18,
+        "textTransform": "uppercase",
+        "anchor": "bottom-left",
+        "xPx": 154,
+        "yPx": 955,
+        "containerStyle": "none",
+        "scrim": "linear-gradient(0deg, rgba(15,14,13,0.42) 0%, rgba(15,14,13,0.0) 32%)",
+        "maxLines": 1
+      },
+      "safeMargins": {
+        "marginXPct": 8.0,
+        "marginYPct": 9.0,
+        "marginXPx": 154,
+        "marginYPx": 97,
+        "minNegativeSpacePct": 84
+      },
+      "palette": {
+        "matteBlack": "#0F0E0D",
+        "charcoalPlate": "#181614",
+        "warmPaperWhite": "#F2ECE1",
+        "mutedInkSecondary": "#B8B0A4",
+        "accent": "#8C6F56"
+      },
+      "motion": {
+        "durationMs": 1800,
+        "easing": "cubic-bezier(0.22, 1.0, 0.36, 1.0)",
+        "inShot": {
+          "opacityFrom": 0.0,
+          "opacityTo": 0.92,
+          "blurPxFrom": 2.5,
+          "blurPxTo": 0.0,
+          "durationMs": 1200
+        },
+        "endCard": {
+          "trackingFromEm": 0.18,
+          "trackingToEm": 0.14,
+          "sublineDelayMs": 320
+        },
+        "exitFadeMs": 900
+      },
+      "endCard": {
+        "alignment": "optical-center",
+        "offsetY": -18,
+        "gapPx": 26,
+        "plateMode": "footage_hold",
+        "allowMattePlate": true,
+        "footageHoldTreatment": {
+          "exposureEv": -1.4,
+          "saturation": 0.72,
+          "gaussianBlurPx": 0.0
+        }
+      },
+      "ffmpegFiltergraph": "eq=brightness=0.015:contrast=0.98:saturation=0.94,vignette=angle=PI/5:mode=forward,noise=c0s=5:c1s=2:c2s=2:allf=t+u,gradfun=strength=1.2:radius=16"
+    },
+    "swiss_minimalist_coffee": {
+      "id": "swiss_minimalist_coffee",
+      "label": "Swiss Minimalist Packaging / Specialty Coffee",
+      "uiLabel": "Swiss Minimalist Coffee",
+      "description": "Inter Medium + Space Mono, 12-column Swiss grid, 1px hairline rule chapter marker, left-col-2 end card.",
+      "maxFontFamilies": 2,
+      "brandMark": {
+        "fontFamily": "Inter",
+        "fontWeight": 500,
+        "fontSizePx": 68,
+        "letterSpacingEm": -0.02,
+        "lineHeight": 1.05,
+        "textTransform": "none"
+      },
+      "subline": {
+        "fontFamily": "Space Mono",
+        "fontWeight": 400,
+        "fontSizePx": 17,
+        "letterSpacingEm": 0.12,
+        "textTransform": "uppercase",
+        "scaleRatio": 4.0
+      },
+      "inShotChapter": {
+        "fontFamily": "Space Mono",
+        "fontWeight": 400,
+        "fontSizePx": 18,
+        "letterSpacingEm": 0.10,
+        "textTransform": "uppercase",
+        "anchor": "bottom-left",
+        "xPx": 144,
+        "yPx": 960,
+        "containerStyle": "hairline_rule",
+        "hairlineRuleColor": "rgba(244,240,234,0.45)",
+        "scrim": "linear-gradient(0deg, rgba(20,19,18,0.36) 0%, rgba(20,19,18,0.0) 28%)",
+        "maxLines": 1
+      },
+      "safeMargins": {
+        "marginXPct": 7.5,
+        "marginYPct": 8.0,
+        "marginXPx": 144,
+        "marginYPx": 86,
+        "minNegativeSpacePct": 80,
+        "gridCols": 12,
+        "gutterPx": 24
+      },
+      "palette": {
+        "matteBlack": "#141312",
+        "warmPaperWhite": "#F4F0EA",
+        "oatNeutral": "#E5DDD2",
+        "roastSlate": "#5E5852",
+        "accent": "#3C6E71"
+      },
+      "motion": {
+        "durationMs": 1400,
+        "easing": "cubic-bezier(0.16, 1.0, 0.3, 1.0)",
+        "inShot": {
+          "clipWipeUp": true,
+          "risePx": 16,
+          "hairlineScaleX": true,
+          "sublineDelayMs": 180
+        },
+        "endCard": {
+          "sublineDelayMs": 180
+        },
+        "exitFadeMs": 600
+      },
+      "endCard": {
+        "alignment": "left-col-2",
+        "xPx": 280,
+        "yPx": 490,
+        "gapPx": 22,
+        "plateMode": "footage_hold",
+        "allowMattePlate": true,
+        "footageHoldTreatment": {
+          "exposureEv": -0.9,
+          "saturation": 0.85,
+          "gaussianBlurPx": 12.0
+        }
+      },
+      "ffmpegFiltergraph": "eq=brightness=0.01:contrast=1.01:saturation=0.96,vignette=angle=PI/6:mode=forward,noise=c0s=3:c1s=1:c2s=1:allf=t+u,gradfun=strength=1.0:radius=16"
+    },
+    "high_contrast_luxury_aesop": {
+      "id": "high_contrast_luxury_aesop",
+      "label": "Modern High-Contrast Luxury / Aesop-Style",
+      "uiLabel": "High-Contrast Luxury",
+      "description": "Marcellus + Work Sans Light, expansive 86% negative space, bottom-center chapter line, slow tracking breathe.",
+      "maxFontFamilies": 2,
+      "brandMark": {
+        "fontFamily": "Marcellus",
+        "fontWeight": 400,
+        "fontSizePx": 76,
+        "letterSpacingEm": 0.16,
+        "lineHeight": 1.12,
+        "textTransform": "uppercase"
+      },
+      "subline": {
+        "fontFamily": "Work Sans",
+        "fontWeight": 300,
+        "fontSizePx": 19,
+        "letterSpacingEm": 0.14,
+        "textTransform": "none",
+        "scaleRatio": 4.0
+      },
+      "inShotChapter": {
+        "fontFamily": "Work Sans",
+        "fontWeight": 400,
+        "fontSizePx": 18,
+        "letterSpacingEm": 0.16,
+        "textTransform": "uppercase",
+        "anchor": "bottom-center",
+        "xPx": 960,
+        "yPx": 950,
+        "containerStyle": "none",
+        "scrim": "linear-gradient(0deg, rgba(22,20,18,0.40) 0%, rgba(22,20,18,0.0) 30%)",
+        "maxLines": 1
+      },
+      "safeMargins": {
+        "marginXPct": 9.5,
+        "marginYPct": 10.0,
+        "marginXPx": 182,
+        "marginYPx": 108,
+        "minNegativeSpacePct": 86
+      },
+      "palette": {
+        "matteBlack": "#161412",
+        "apothecaryUmber": "#26211D",
+        "warmParchment": "#EFE9DC",
+        "stoneMuted": "#8C8378",
+        "accent": "#7A5C3E"
+      },
+      "motion": {
+        "durationMs": 2000,
+        "easing": "cubic-bezier(0.25, 0.1, 0.25, 1.0)",
+        "inShot": {
+          "opacityFrom": 0.0,
+          "opacityTo": 0.94,
+          "scaleFrom": 1.015,
+          "scaleTo": 1.0,
+          "durationMs": 1400
+        },
+        "endCard": {
+          "trackingFromEm": 0.20,
+          "trackingToEm": 0.16,
+          "sublineDelayMs": 360
+        },
+        "exitFadeMs": 1000
+      },
+      "endCard": {
+        "alignment": "optical-center",
+        "offsetY": -12,
+        "gapPx": 28,
+        "plateMode": "footage_hold",
+        "allowMattePlate": true,
+        "footageHoldTreatment": {
+          "exposureEv": -1.6,
+          "saturation": 0.65,
+          "gaussianBlurPx": 18.0
+        }
+      },
+      "ffmpegFiltergraph": "eq=brightness=0.01:contrast=0.99:saturation=0.90,vignette=angle=PI/4.8:mode=forward,noise=c0s=4:c1s=1:c2s=1:allf=t+u,gradfun=strength=1.2:radius=16"
+    },
+    "punchy_kinetic_reels": {
+      "id": "punchy_kinetic_reels",
+      "label": "Punchy Kinetic Reels / Creator Ad",
+      "uiLabel": "Punchy Kinetic Reels",
+      "description": "Archivo ExtraBold + Inter Medium, tight baseline clip-mask snap, 72% negative space, crisp carbon hold.",
+      "maxFontFamilies": 2,
+      "brandMark": {
+        "fontFamily": "Archivo",
+        "fontWeight": 800,
+        "fontSizePx": 96,
+        "letterSpacingEm": -0.03,
+        "lineHeight": 0.96,
+        "textTransform": "uppercase"
+      },
+      "subline": {
+        "fontFamily": "Inter",
+        "fontWeight": 500,
+        "fontSizePx": 22,
+        "letterSpacingEm": 0.06,
+        "textTransform": "uppercase",
+        "scaleRatio": 4.36
+      },
+      "inShotChapter": {
+        "fontFamily": "Archivo",
+        "fontWeight": 700,
+        "fontSizePx": 32,
+        "letterSpacingEm": -0.01,
+        "textTransform": "uppercase",
+        "anchor": "bottom-left",
+        "xPx": 125,
+        "yPx": 965,
+        "containerStyle": "none",
+        "hairlineRuleColor": "rgba(245,243,238,0.55)",
+        "scrim": "linear-gradient(0deg, rgba(16,16,18,0.45) 0%, rgba(16,16,18,0.0) 30%)",
+        "maxLines": 1
+      },
+      "safeMargins": {
+        "marginXPct": 6.5,
+        "marginYPct": 7.5,
+        "marginXPx": 125,
+        "marginYPx": 81,
+        "minNegativeSpacePct": 72
+      },
+      "palette": {
+        "matteBlack": "#101012",
+        "warmPaperWhite": "#F5F3EE",
+        "graphiteSecondary": "#A6A39D",
+        "accent": "#E04F2E"
+      },
+      "motion": {
+        "durationMs": 1200,
+        "easing": "cubic-bezier(0.19, 1.0, 0.22, 1.0)",
+        "inShot": {
+          "clipWipeUp": true,
+          "risePx": 28,
+          "durationMs": 650
+        },
+        "endCard": {
+          "scaleFrom": 1.04,
+          "scaleTo": 1.0,
+          "sublineDelayMs": 140
+        },
+        "exitFadeMs": 120
+      },
+      "endCard": {
+        "alignment": "optical-center",
+        "offsetY": -10,
+        "gapPx": 20,
+        "plateMode": "footage_hold",
+        "allowMattePlate": true,
+        "footageHoldTreatment": {
+          "exposureEv": -1.2,
+          "saturation": 0.92,
+          "gaussianBlurPx": 0.0
+        }
+      },
+      "ffmpegFiltergraph": "eq=contrast=1.03:saturation=1.02,vignette=angle=PI/7:mode=forward,noise=c0s=2:c1s=1:c2s=1:allf=t+u,gradfun=strength=0.9:radius=16"
+    }
+  }
+}
