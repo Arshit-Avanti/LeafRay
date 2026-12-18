@@ -12,15 +12,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from leafray_stack.engines.python import FFMPEG_DEFAULT as FFMPEG_EXE, NODE_STACK_DIR as NODE_STACK
+from leafray_stack.runtime_paths import browser_subprocess_env, configure_runtime_paths
+
 STACK_ROOT = Path(__file__).resolve().parents[1]
-NODE_STACK = Path(r"D:\LeafRayData\ag02\node_stack")
-FFMPEG_EXE = Path(
-    r"C:\Users\Arshit Anand\AppData\Local\Microsoft\WinGet\Packages"
-    r"\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\ffmpeg.exe"
-)
 
 
 def main() -> int:
+    configure_runtime_paths()
     results: dict[str, str] = {}
 
     # 1. Python multimedia packages
@@ -49,7 +52,7 @@ def main() -> int:
 
     # 4. FFmpeg 9.1 presence & HyperFrames CLI version
     hf = NODE_STACK / "node_modules" / ".bin" / "hyperframes.cmd"
-    hf_ver = subprocess.check_output([str(hf), "--version"], text=True).strip()
+    hf_ver = subprocess.check_output([str(hf), "--version"], text=True, env=browser_subprocess_env()).strip()
     ff_ver = subprocess.check_output([str(FFMPEG_EXE), "-version"], text=True).splitlines()[0]
     results["hyperframes_cli"] = hf_ver
     results["ffmpeg_pinned"] = ff_ver

@@ -7,11 +7,13 @@ from pathlib import Path
 import sys
 
 from leafray_stack.autonomous.local_inference import wait_for_inference_slot
+from leafray_stack.runtime_paths import configure_runtime_paths
 
 from .pro_director import run_pro_studio_workflow
 
 
 def main() -> int:
+    configure_runtime_paths()
     if len(sys.argv) < 2:
         print("Usage: python -B -m leafray_stack.pro_studio.worker_runner <config.json>", file=sys.stderr)
         return 2

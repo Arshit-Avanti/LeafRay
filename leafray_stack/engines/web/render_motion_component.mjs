@@ -9,11 +9,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { prepareBrowserProfile } from "./browser_profile.mjs";
 
 const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const NODE_STACK = "D:/LeafRayData/ag02/node_stack";
+const NODE_STACK = process.env.LEAFRAY_NODE_STACK_DIR || "D:/LeafRayData/ag02/node_stack";
 const { chromium } = require(path.join(NODE_STACK, "node_modules/playwright-core"));
 const sharp = require(path.join(NODE_STACK, "node_modules/sharp"));
 
@@ -30,9 +31,21 @@ const VENDOR_VIRTUAL_MAP = {
   "vendor/d3.min.js": path.resolve(__dirname, "motion/editorial_callout/vendor/d3.min.js"),
 };
 
-const CHROME_PATH = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const CHROME_PATH = process.env.LEAFRAY_BROWSER_EXE || "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const FFMPEG_PATH =
-  "C:/Users/Arshit Anand/AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-9.1-full_build/bin/ffmpeg.exe";
+  process.env.LEAFRAY_FFMPEG_EXE ||
+  (process.env.LOCALAPPDATA
+    ? path.join(
+        process.env.LOCALAPPDATA,
+        "Microsoft",
+        "WinGet",
+        "Packages",
+        "Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe",
+        "ffmpeg-9.1-full_build",
+        "bin",
+        "ffmpeg.exe"
+      )
+    : "ffmpeg");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -91,21 +104,26 @@ export async function renderMotionAlphaWebm({
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const port = srv.address().port;
 
+  const browserProfile = prepareBrowserProfile("pw-motion-");
   const args = [
     "--headless=new",
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, localhost",
     "--disable-extensions",
     "--disable-background-networking",
+    ...browserProfile.profileArgs,
     ...(enableWebgl ? ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--enable-webgl"] : ["--disable-gpu"]),
   ];
-  const browser = await chromium.launch({
+  const context = await chromium.launchPersistentContext(browserProfile.userDataDir, {
     executablePath: fs.existsSync(CHROME_PATH) ? CHROME_PATH : undefined,
+    headless: true,
+    viewport: { width: 1920, height: 1080 },
+    env: browserProfile.browserEnv,
     args,
   });
 
   const runtimeErrors = [];
   try {
-    const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    const page = await context.newPage();
     page.on("pageerror", (err) => runtimeErrors.push(`pageerror: ${String(err.message || err).slice(0, 180)}`));
     page.on("console", (msg) => {
       if (msg.type() === "error") runtimeErrors.push(`console.error: ${msg.text().slice(0, 180)}`);
@@ -192,8 +210,9 @@ export async function renderMotionAlphaWebm({
     }
     return { ...meta, totalFrames, outWebm, runtimeErrors, midAlphaFraction };
   } finally {
-    await browser.close();
+    await context.close();
     srv.close();
+    browserProfile.cleanup();
   }
 }
 

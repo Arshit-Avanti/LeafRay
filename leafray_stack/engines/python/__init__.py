@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
@@ -19,9 +20,10 @@ PY_ENV_PYTHON = PY_ENV_ROOT / "Scripts" / "python.exe"
 PY_ENV_SITE_PACKAGES = PY_ENV_ROOT / "Lib" / "site-packages"
 NODE_STACK_DIR = AG02_DATA_ROOT / "node_stack"
 HYPERFRAMES_CMD = NODE_STACK_DIR / "node_modules" / ".bin" / "hyperframes.cmd"
-FFMPEG_DEFAULT = Path(
-    r"C:\Users\Arshit Anand\AppData\Local\Microsoft\WinGet\Packages"
-    r"\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\ffmpeg.exe"
+FFMPEG_DEFAULT = (
+    Path(os.environ.get("LOCALAPPDATA") or r"D:\LeafRayData\tools")
+    / "Microsoft/WinGet/Packages"
+    / "Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-9.1-full_build/bin/ffmpeg.exe"
 )
 FFPROBE_DEFAULT = FFMPEG_DEFAULT.with_name("ffprobe.exe")
 

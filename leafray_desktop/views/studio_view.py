@@ -939,7 +939,9 @@ class UnifiedStudioView(QWidget):
             return
         aid = self._last_artifact["artifact_id"]
         pid = self._last_artifact["project_id"]
-        dest, _ = QFileDialog.getSaveFileName(self, "Save Finished Video", f"leafray-{aid}.mp4", "MP4 Video (*.mp4)")
+        from leafray_stack.runtime_paths import outputs_dir
+
+        dest, _ = QFileDialog.getSaveFileName(self, "Save Finished Video", str(outputs_dir() / f"leafray-{aid}.mp4"), "MP4 Video (*.mp4)")
         if dest:
             self.export_artifact_requested.emit(pid, aid, str(Path(dest)))
 
@@ -948,10 +950,12 @@ class UnifiedStudioView(QWidget):
             return
         aid = self._last_artifact["artifact_id"]
         pid = self._last_artifact["project_id"]
+        from leafray_stack.runtime_paths import outputs_dir
+
         dest, selected_filter = QFileDialog.getSaveFileName(
             self,
             "Export Pro NLE Timeline",
-            f"leafray-{aid}.xml",
+            str(outputs_dir() / f"leafray-{aid}.xml"),
             "FCP7 XML (DaVinci Resolve / Premiere) (*.xml);;CMX 3600 EDL (*.edl)",
         )
         if dest:

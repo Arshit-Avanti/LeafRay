@@ -33,6 +33,7 @@ from leafray_stack.engines.python import (
     resolve_ffmpeg,
     resolve_ffprobe,
 )
+from leafray_stack.runtime_paths import browser_subprocess_env
 
 from .ai_provider import AIProviderHub
 
@@ -506,7 +507,7 @@ def author_and_verify_component(
                 probe_cmd.append("webgl")
             if engine_tag.startswith("leafray:fx-"):
                 probe_cmd.append("repeat")
-            pr = subprocess.run(probe_cmd, cwd=str(NODE_STACK_DIR), capture_output=True, text=True, timeout=60, **SAFE_SUBPROCESS_KWARGS)
+            pr = subprocess.run(probe_cmd, cwd=str(NODE_STACK_DIR), env=browser_subprocess_env(), capture_output=True, text=True, timeout=60, **SAFE_SUBPROCESS_KWARGS)
             if pr.returncode != 0:
                 return False, CreativeArtifactResult(
                     False, spec.component_id, spec.kind, "chromium_cdp_probe",
@@ -533,7 +534,7 @@ def author_and_verify_component(
             full_cmd = [_resolve_node_exe(), str(RENDER_SCRIPT), "--cli", str(comp_dir), str(out_webm), str(frames_dir)]
             if use_webgl:
                 full_cmd.append("webgl")
-            fr = subprocess.run(full_cmd, cwd=str(NODE_STACK_DIR), capture_output=True, text=True, timeout=140, **SAFE_SUBPROCESS_KWARGS)
+            fr = subprocess.run(full_cmd, cwd=str(NODE_STACK_DIR), env=browser_subprocess_env(), capture_output=True, text=True, timeout=140, **SAFE_SUBPROCESS_KWARGS)
             if fr.returncode != 0 or not out_webm.is_file():
                 return False, CreativeArtifactResult(
                     False, spec.component_id, spec.kind, "chromium_cdp_vp9",
@@ -587,7 +588,7 @@ def author_and_verify_component(
             )
             mjs = work_dir / f"{spec.component_id}_gl.mjs"
             mjs.write_text(node_code, encoding="utf-8")
-            proc = subprocess.run([_resolve_node_exe(), str(mjs)], cwd=str(NODE_STACK_DIR), capture_output=True, text=True, timeout=60, **SAFE_SUBPROCESS_KWARGS)
+            proc = subprocess.run([_resolve_node_exe(), str(mjs)], cwd=str(NODE_STACK_DIR), env=browser_subprocess_env(), capture_output=True, text=True, timeout=60, **SAFE_SUBPROCESS_KWARGS)
             if proc.returncode != 0 or not (frames_dir / "frame_0000.png").is_file():
                 return False, CreativeArtifactResult(
                     False, spec.component_id, spec.kind, "webgl2_glsl",

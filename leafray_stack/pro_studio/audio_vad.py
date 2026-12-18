@@ -31,6 +31,9 @@ def _get_vad_model() -> Any:
         if _VAD_MODEL is not None:
             return _VAD_MODEL
         try:
+            from leafray_stack.runtime_paths import configure_runtime_paths
+
+            configure_runtime_paths()
             from silero_vad import load_silero_vad
 
             _VAD_MODEL = load_silero_vad(onnx=True)

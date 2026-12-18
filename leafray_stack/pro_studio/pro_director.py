@@ -31,6 +31,7 @@ from leafray_stack.autonomous.local_inference import (
     run_qwen_vision_json,
 )
 from leafray_stack.engines.python import SAFE_SUBPROCESS_KWARGS, studio_python_command
+from leafray_stack.runtime_paths import browser_subprocess_env, configure_runtime_paths
 
 from .body_vfx import (
     enforce_body_fx_cap,
@@ -87,6 +88,7 @@ def _run_py_env_module(module: str, args: list[str], *, timeout: int = 900) -> N
     proc = subprocess.run(
         studio_python_command(module, *args),
         cwd=str(REPO_ROOT),
+        env=browser_subprocess_env(),
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -2233,6 +2235,7 @@ def run_pro_studio_workflow(
     llm_backend: str = "llama_cpp",
 ) -> dict[str, Any]:
     """Execute the full 9-step autonomous Pro Studio workflow and deliver initial + revised final 1080p MP4s."""
+    configure_runtime_paths()
     t_start = time.monotonic()
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir = out_dir / "work"

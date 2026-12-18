@@ -36,8 +36,9 @@ class LeafRayWorker:
         lease_seconds: float = 10.0,
         vision_provider: VisionProvider | None = None,
     ):
-        self.data_root = data_root
-        self.data_root.mkdir(parents=True, exist_ok=True)
+        from leafray_stack.runtime_paths import configure_runtime_paths
+
+        self.data_root = configure_runtime_paths(data_root)
         self.db_path = db_path or (self.data_root / "projects" / "leafray.sqlite3")
         self.db = Database(self.db_path)
         self.worker_id = f"worker-{secrets.token_hex(6)}"

@@ -348,7 +348,11 @@ class DropMediaZone(QFrame):
         lay.addWidget(self._pick_btn)
 
     def _browse(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add Footage to Project", "", FILE_DIALOG_FILTER)
+        from leafray_stack.runtime_paths import resolve_data_root
+
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Add Footage to Project", str(resolve_data_root()), FILE_DIALOG_FILTER,
+        )
         valid = [p for p in paths if Path(p).suffix.lower() in ALLOWLISTED_EXTENSIONS]
         if valid:
             self.files_selected.emit(valid)

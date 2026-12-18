@@ -6,13 +6,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { prepareBrowserProfile } from "../browser_profile.mjs";
 
-const NODE_STACK = "D:/LeafRayData/ag02/node_stack";
+const NODE_STACK = process.env.LEAFRAY_NODE_STACK_DIR || "D:/LeafRayData/ag02/node_stack";
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(NODE_STACK, "node_modules/playwright-core"));
 const glTransitions = require(path.join(NODE_STACK, "node_modules/gl-transitions"));
 
-const CHROME_PATH = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const CHROME_PATH = process.env.LEAFRAY_BROWSER_EXE || "C:/Program Files/Google/Chrome/Application/chrome.exe";
 
 export function listGlTransitions() {
   return glTransitions.map((t) => ({ name: t.name, author: t.author, paramsTypes: t.paramsTypes }));
@@ -55,8 +56,12 @@ export async function renderGlTransitionSequence({
     uniforms = { ...(found.defaultParams || {}), ...uniforms };
   }
 
-  const browser = await chromium.launch({
+  const browserProfile = prepareBrowserProfile("pw-gl-");
+  const context = await chromium.launchPersistentContext(browserProfile.userDataDir, {
     executablePath: fs.existsSync(CHROME_PATH) ? CHROME_PATH : undefined,
+    headless: true,
+    viewport: { width, height },
+    env: browserProfile.browserEnv,
     args: [
       "--headless=new",
       "--use-gl=angle",
@@ -65,11 +70,12 @@ export async function renderGlTransitionSequence({
       "--enable-webgl",
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, localhost",
       "--disable-extensions",
+      ...browserProfile.profileArgs,
     ],
   });
 
   try {
-    const page = await browser.newPage({ viewport: { width, height } });
+    const page = await context.newPage();
     page.on("pageerror", (err) => { throw err; });
     const cdp = await page.context().newCDPSession(page);
     const html = `<!doctype html><html><body style="margin:0;background:#000;overflow:hidden">
@@ -133,7 +139,8 @@ export async function renderGlTransitionSequence({
     }
     return paths;
   } finally {
-    await browser.close();
+    await context.close();
+    browserProfile.cleanup();
   }
 }
 

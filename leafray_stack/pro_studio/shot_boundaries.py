@@ -63,6 +63,9 @@ def detect_shot_boundaries_neural(
     if can_torch and len(frames_rgb) >= 8:
         model = None
         try:
+            from leafray_stack.runtime_paths import configure_runtime_paths
+
+            configure_runtime_paths()
             import torch
             from transnetv2_pytorch import TransNetV2
 

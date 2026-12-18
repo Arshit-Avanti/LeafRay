@@ -22,6 +22,7 @@ from ..icons import svg_icon
 from ..theme import apply_glass_shadow
 from ..widgets.common import format_bytes, format_ms
 from ..widgets.video_player import VideoPreviewPlayer
+from leafray_stack.runtime_paths import outputs_dir
 
 
 class OutputsHistoryView(QWidget):
@@ -147,7 +148,7 @@ class OutputsHistoryView(QWidget):
     def _on_export(self) -> None:
         if not self._selected:
             return
-        default_name = f"leafray-{self._selected['artifact_id']}.mp4"
+        default_name = str(outputs_dir() / f"leafray-{self._selected['artifact_id']}.mp4")
         dest, _ = QFileDialog.getSaveFileName(self, "Save Video Copy", default_name, "MP4 Video (*.mp4)")
         if dest:
             self.export_artifact_requested.emit(
@@ -163,7 +164,7 @@ class OutputsHistoryView(QWidget):
         dest, selected_filter = QFileDialog.getSaveFileName(
             self,
             "Export Pro NLE Timeline",
-            f"leafray-{aid}.xml",
+            str(outputs_dir() / f"leafray-{aid}.xml"),
             "FCP7 XML (DaVinci Resolve / Premiere) (*.xml);;CMX 3600 EDL (*.edl)",
         )
         if dest:

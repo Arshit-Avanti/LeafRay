@@ -468,6 +468,9 @@ def separate_vocal_stem(in_audio_path: str | Path, out_dir: str | Path, *, min_a
         pass
     try:
         import gc
+        from leafray_stack.runtime_paths import browser_subprocess_env, configure_runtime_paths
+
+        configure_runtime_paths()
         import torch
         from demucs import separate as _demucs_sep  # noqa: F401
 
@@ -478,6 +481,7 @@ def separate_vocal_stem(in_audio_path: str | Path, out_dir: str | Path, *, min_a
                 "demucs.separate", "-n", "htdemucs", "--two-stems", "vocals",
                 "-d", "cpu", "-o", str(dst_dir), str(src_p),
             ),
+            env=browser_subprocess_env(),
             capture_output=True, text=True, timeout=300, **SAFE_SUBPROCESS_KWARGS,
         )
         gc.collect()

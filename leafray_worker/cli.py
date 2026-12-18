@@ -378,8 +378,11 @@ def _application_command(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from leafray_stack.runtime_paths import configure_runtime_paths
+
     configure_worker_logging()
     args = build_parser().parse_args(argv)
+    configure_runtime_paths(args.data_root)
     if args.command in {"application-discover", "application-vpn", "application-schema",
                         "application-run", "application-providers", "application-plan", "application-launch-capcut"}:
         return _application_command(args)

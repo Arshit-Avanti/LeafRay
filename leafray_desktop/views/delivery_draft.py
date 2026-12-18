@@ -60,7 +60,9 @@ def show_delivery_draft(parent, draft: dict) -> None:
     layout.addLayout(actions)
 
     def save_thumbnail():
-        target, _ = QFileDialog.getSaveFileName(dialog, "Save YouTube Thumbnail", "leafray-thumbnail.jpg", "JPEG (*.jpg)")
+        from leafray_stack.runtime_paths import outputs_dir
+
+        target, _ = QFileDialog.getSaveFileName(dialog, "Save YouTube Thumbnail", str(outputs_dir() / "leafray-thumbnail.jpg"), "JPEG (*.jpg)")
         if not target:
             return
         try:
@@ -70,7 +72,9 @@ def show_delivery_draft(parent, draft: dict) -> None:
             QMessageBox.warning(dialog, "Thumbnail could not be saved", "Choose a new file in a writable folder.")
 
     def export_draft():
-        target, _ = QFileDialog.getSaveFileName(dialog, "Save Local Draft", "leafray-draft.json", "JSON (*.json)")
+        from leafray_stack.runtime_paths import outputs_dir
+
+        target, _ = QFileDialog.getSaveFileName(dialog, "Save Local Draft", str(outputs_dir() / "leafray-draft.json"), "JSON (*.json)")
         if not target:
             return
         payload = {

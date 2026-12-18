@@ -8,6 +8,8 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
+from leafray_stack.runtime_paths import configure_runtime_paths, models_dir, runtime_tmp_dir
+
 SHERPA_MODELS_DIR = Path(r"D:\LeafRayData\models\sherpa_onnx")
 
 
@@ -50,15 +52,17 @@ def _transcribe_faster_whisper(
     model_size: str = "small",
     language: str = "auto",
 ) -> dict[str, Any]:
+    configure_runtime_paths()
     from faster_whisper import WhisperModel
 
-    os.environ.setdefault("HF_HOME", r"D:\LeafRayData\temp\pkg_cache\hf")
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+    fw_root = models_dir() / "faster_whisper"
+    fw_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False, dir=str(runtime_tmp_dir())) as tf:
         tf.write(pcm_wav)
         wav_path = tf.name
     model = None
     try:
-        model = WhisperModel(model_size, device="cpu", compute_type="int8", cpu_threads=6)
+        model = WhisperModel(model_size, device="cpu", compute_type="int8", cpu_threads=6, download_root=str(fw_root))
         lang_arg = None if language in ("", "auto") else language
         segments, info = model.transcribe(wav_path, language=lang_arg, word_timestamps=True, vad_filter=False)
         words: list[dict[str, Any]] = []

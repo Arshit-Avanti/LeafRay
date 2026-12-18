@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
+from leafray_stack.runtime_paths import configure_runtime_paths
 from leafray_worker.desktop_ipc import DesktopPipeClient
 from leafray_worker.errors import WorkerError
 
@@ -52,7 +53,7 @@ class WorkerBridge(QObject):
 
     def __init__(self, data_root: Path | None = None, parent: QObject | None = None):
         super().__init__(parent)
-        self.data_root = data_root or Path(r"D:\LeafRayData")
+        self.data_root = configure_runtime_paths(data_root)
         self._proc: subprocess.Popen | None = None
         self._client: DesktopPipeClient | None = None
         self._lock = threading.Lock()

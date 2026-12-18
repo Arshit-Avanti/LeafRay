@@ -33,6 +33,9 @@ def _get_ocr_engine() -> Any:
         try:
             import logging
 
+            from leafray_stack.runtime_paths import configure_runtime_paths
+
+            configure_runtime_paths()
             logging.getLogger("RapidOCR").setLevel(logging.ERROR)
             from rapidocr import RapidOCR
 

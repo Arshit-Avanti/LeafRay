@@ -192,7 +192,7 @@ def _launch(
         # AppContainer creation requires LOCALAPPDATA in the env block; pass a non-existent placeholder
         # instead of leaking real user profile/temp paths into the sandboxed child.
         env = ct.create_unicode_buffer(
-            f"LOCALAPPDATA=C:\\NonExistent\0PATH={system}\0SystemRoot={Path(system).parent}\0\0"
+            f"LOCALAPPDATA=D:\\NonExistent\0PATH={system}\0SystemRoot={Path(system).parent}\0\0"
         )
         flags = 0x80000 | subprocess.CREATE_NO_WINDOW | 0x400  # extended startup + Unicode env
         _checked(_create(str(executable), command, None, None, True, flags, env, str(cwd),

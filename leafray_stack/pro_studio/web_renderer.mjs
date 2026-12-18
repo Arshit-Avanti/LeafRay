@@ -10,6 +10,7 @@ import path from 'path';
 import { execFileSync, spawn } from 'child_process';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
+import { prepareBrowserProfile } from '../engines/web/browser_profile.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -79,9 +80,21 @@ function resolveBrowserExecutable() {
 }
 
 function resolveFfmpegExecutable() {
+  const wingetFfmpeg = process.env.LOCALAPPDATA
+    ? path.join(
+        process.env.LOCALAPPDATA,
+        'Microsoft',
+        'WinGet',
+        'Packages',
+        'Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe',
+        'ffmpeg-9.1-full_build',
+        'bin',
+        'ffmpeg.exe'
+      )
+    : '';
   const candidates = [
     process.env.LEAFRAY_FFMPEG_EXE,
-    'C:\\Users\\Arshit Anand\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.1-full_build\\bin\\ffmpeg.exe',
+    wingetFfmpeg,
     'ffmpeg',
   ].filter(Boolean);
   for (const c of candidates) {
@@ -1681,6 +1694,7 @@ async function main() {
   const { server, baseUrl } = await startLocalAssetServer();
   const exePath = resolveBrowserExecutable();
   const ffmpegExe = resolveFfmpegExecutable();
+  const browserProfile = prepareBrowserProfile('puppeteer-');
 
   let browser;
   try {
@@ -1691,6 +1705,7 @@ async function main() {
       '--ignore-gpu-blocklist',
       '--disable-dev-shm-usage',
       '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+      ...browserProfile.profileArgs,
     ];
     if (process.platform === 'win32') {
       launchArgs.push('--use-gl=angle', '--use-angle=d3d11');
@@ -1701,6 +1716,8 @@ async function main() {
     browser = await puppeteer.launch({
       executablePath: exePath,
       headless: 'new',
+      userDataDir: browserProfile.userDataDir,
+      env: browserProfile.browserEnv,
       args: launchArgs,
     });
 
@@ -1719,6 +1736,7 @@ async function main() {
   } finally {
     if (browser) await browser.close();
     server.close();
+    browserProfile.cleanup();
   }
 }
 

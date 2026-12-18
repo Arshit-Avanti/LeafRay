@@ -115,11 +115,22 @@ def read_gemini_credential(target: str = GEMINI_CREDENTIAL_TARGET) -> str | None
 
 def _clean_agy_env() -> dict[str, str]:
     """Strip inherited nested agent session variables so headless agy.exe boots cleanly."""
-    return {
+    from leafray_stack.runtime_paths import runtime_tmp_dir
+
+    tmp = str(runtime_tmp_dir())
+    env = {
         k: v
         for k, v in os.environ.items()
         if not k.startswith("ANTIGRAVITY_") and k != "AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP"
     }
+    env.setdefault("TEMP", tmp)
+    env.setdefault("TMP", tmp)
+    if Path(env["TEMP"]).drive.upper() == "C:":
+        env["TEMP"] = tmp
+    if Path(env["TMP"]).drive.upper() == "C:":
+        env["TMP"] = tmp
+    env["TMPDIR"] = env["TEMP"]
+    return env
 
 
 @dataclass(frozen=True)
@@ -638,7 +649,9 @@ class AIProviderHub:
         selected_model, selected_effort = self._select_agy_model_and_effort(eff, quota)
         t0 = time.monotonic()
         try:
-            with tempfile.TemporaryDirectory(prefix="leafray-agy-") as td:
+            from leafray_stack.runtime_paths import runtime_tmp_dir
+
+            with tempfile.TemporaryDirectory(prefix="leafray-agy-", dir=str(runtime_tmp_dir())) as td:
                 work = Path(td).resolve()
                 frames_dir = (work / "frames").resolve()
                 staged_media: list[tuple[str, int, Path]] = []

@@ -37,6 +37,7 @@ from leafray_stack.engines.python import (
     resolve_ffmpeg,
     resolve_ffprobe,
 )
+from leafray_stack.runtime_paths import browser_subprocess_env, configure_runtime_paths
 from leafray_worker.studio_segments import (
     active, concat_segments, digest, file_digest, plan_segments, qsv_runtime_error, stream_signature,
 )
@@ -818,8 +819,9 @@ def _render_pass(comp_path: str | Path, work_root: Path | None, encoder_used: st
     browser_launches = 0
 
     if needed_z:
+        configure_runtime_paths()
         node_exe = _resolve_node_exe()
-        env = dict(os.environ)
+        env = browser_subprocess_env(os.environ)
         env["LEAFRAY_NODE_MODULES"] = str(NODE_STACK_MODULES)
         env["LEAFRAY_FFMPEG_EXE"] = resolve_ffmpeg()
         env["LEAFRAY_EDITORIAL_PYTHON"] = sys.executable
